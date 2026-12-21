@@ -20,7 +20,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 |---|---|---|
 | 0 | Setup checklist (Windows/Parallels, MT5, API keys) | — |
 | 1 | Foundation: Django project, settings-in-DB, encryption, auth, audit log, mock MT5 client, base UI | ✅ Done |
-| 2 | Market data + live dashboard | 🚧 In progress |
+| 2 | Market data + live dashboard | ✅ Done |
 | 3 | Risk engine | ⏳ |
 | 4 | Strategy + execution + journal | ⏳ |
 | 5 | News, calendar, AI scoring, briefing | ⏳ |
@@ -32,19 +32,23 @@ Built in phases; each phase only starts once the previous one's tests pass.
 ## Architecture
 
 - **Django** project, SQLite database, two processes:
-  1. **Web app** (Django + Channels, served by Daphne) — UI, login, settings.
+  1. **Web app** (Django + Channels, served by Daphne) — UI, login, settings,
+     and a WebSocket connection per browser tab that pushes live prices.
   2. **Bot engine** (`python manage.py run_bot`) — the only component that
-     talks to MT5 and sends orders, gated by the risk engine.
-- Live updates travel over Django Channels (in-memory layer, no Redis) and
-  WebSockets.
+     talks to MT5. It writes ticks, account info and candle history to
+     SQLite; the web process reads that (no Redis needed) and relays it
+     over WebSockets. Order placement lands with the execution phase, gated
+     by the risk engine.
 - The official `MetaTrader5` Python package only works on Windows with the
   MT5 terminal installed on the same machine. A **mock MT5 client** lets the
-  whole app run on macOS/Linux in demo mode with simulated prices, so UI and
-  logic work can happen without a Windows box.
-- Modules: `core/` (settings, encryption, audit), `mt5/` (real + mock
-  client), `dashboard/` (views, templates), with `marketdata/`, `news/`,
-  `calendar/`, `ai/`, `strategy/`, `risk/`, `execution/`, `journal/`,
-  `analysis/`, `launcher/` and `packaging/` added as their phases land.
+  whole app run on macOS/Linux in demo mode with simulated prices and candle
+  history, so UI and logic work can happen without a Windows box.
+- Modules: `core/` (settings, encryption, audit, the bot engine command,
+  WAL-mode SQLite setup), `mt5/` (real + mock client), `marketdata/` (tick
+  streaming, candle cache, the WebSocket consumer), `dashboard/` (views,
+  templates), with `news/`, `calendar/`, `ai/`, `strategy/`, `risk/`,
+  `execution/`, `journal/`, `analysis/`, `launcher/` and `packaging/` added
+  as their phases land.
 
 ## Running it locally (mock mode, any OS)
 
@@ -56,18 +60,24 @@ source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py createsuperuser
-python manage.py runserver
+```
+
+Then run these two **in separate terminals** (both need the venv active):
+
+```bash
+python manage.py run_bot      # the bot engine — connects to MT5 (mock here)
+python manage.py runserver    # the web dashboard
 ```
 
 Open `http://127.0.0.1:8000/` and sign in. On any non-Windows machine the
-app automatically uses the simulated MT5 client, so there's nothing else to
-configure to explore the dashboard.
+app automatically uses the simulated MT5 client with live simulated prices,
+so there's nothing else to configure to see the dashboard working.
 
 ### Running tests
 
 ```bash
 python -m pytest
-python -m pytest --cov=core --cov=mt5 --cov=dashboard --cov-report=term-missing
+python -m pytest --cov=core --cov=mt5 --cov=marketdata --cov=dashboard --cov-report=term-missing
 ```
 
 ## Running it for real (Windows + MetaTrader 5)

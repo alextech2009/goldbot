@@ -1,8 +1,10 @@
 """The interface every MT5 client (real or mock) implements (NFR-MNT-02).
 
-Only connection, read-only account/symbol/tick methods and candle history
-exist so far (Foundation + market-data phases). Order placement and
-positions are added to this interface when the execution phase lands.
+Connection, read-only account/symbol/tick/position methods, candle history
+and margin calculation exist so far (Foundation + market-data + risk-engine
+phases). Order placement is added when the execution phase lands — nothing
+in this codebase calls it before then, and even then only through the risk
+engine (architecture section 2, FR-RISK intro).
 """
 
 from abc import ABC, abstractmethod
@@ -19,6 +21,9 @@ class AccountInfo:
     currency: str
     leverage: int
     is_demo: bool
+    margin: float = 0.0
+    margin_free: float = 0.0
+    margin_level: float = 0.0  # percent; 0 means "no open positions"
 
 
 @dataclass
@@ -26,6 +31,25 @@ class SymbolInfo:
     name: str
     description: str
     digits: int
+    point: float = 0.01
+    contract_size: float = 100.0
+    tick_value: float = 1.0  # account-currency value of one point move, one lot
+    trade_stops_level: int = 0  # points; broker's minimum SL/TP distance
+    volume_min: float = 0.01
+    volume_max: float = 100.0
+    volume_step: float = 0.01
+
+
+@dataclass
+class Position:
+    ticket: int
+    symbol: str
+    direction: str  # "buy" or "sell"
+    volume: float
+    open_price: float
+    sl: float
+    tp: float
+    profit: float
 
 
 @dataclass
@@ -81,3 +105,11 @@ class MT5Client(ABC):
 
         `timeframe` is one of TIMEFRAMES.
         """
+
+    @abstractmethod
+    def positions_get(self) -> list[Position]:
+        """Returns every position currently open on the account."""
+
+    @abstractmethod
+    def order_calc_margin(self, symbol: str, direction: str, volume: float, price: float) -> float:
+        """Returns the margin (in account currency) a trade of this size would require."""

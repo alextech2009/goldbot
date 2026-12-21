@@ -25,6 +25,8 @@ INSTALLED_APPS = [
     "core",
     "mt5",
     "marketdata",
+    "journal",
+    "risk",
     "dashboard",
 ]
 

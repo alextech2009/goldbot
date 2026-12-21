@@ -37,6 +37,20 @@ def test_update_account_snapshot_upserts_single_row(connected_client):
 
 
 @pytest.mark.django_db
+def test_peak_equity_never_shrinks(connected_client):
+    connected_client.open_position("XAUUSDm", "buy", 0.1, 2650.0, profit=50.0)
+    update_account_snapshot(connected_client)
+    peak_after_gain = AccountSnapshot.objects.get(pk=1).peak_equity
+
+    connected_client._positions[0].profit = -20.0  # floating loss
+    update_account_snapshot(connected_client)
+    snap = AccountSnapshot.objects.get(pk=1)
+
+    assert snap.equity < peak_after_gain
+    assert snap.peak_equity == peak_after_gain
+
+
+@pytest.mark.django_db
 def test_refresh_candles_replaces_old_rows(connected_client):
     refresh_candles(connected_client, ["XAUUSDm"], timeframes=["M15"], count=50)
     assert CandleBar.objects.filter(symbol="XAUUSDm", timeframe="M15").count() == 50

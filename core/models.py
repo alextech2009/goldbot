@@ -95,9 +95,15 @@ class Tick(models.Model):
 
 
 class AccountSnapshot(models.Model):
-    """Latest known balance/equity, written by run_bot (FR-DASH-02)."""
+    """Latest known balance/equity, written by run_bot (FR-DASH-02).
+
+    peak_equity only ever grows: it feeds the FR-RISK-09 drawdown kill
+    switch (equity 15% below its peak), so it must survive every snapshot,
+    not just the most recent one.
+    """
 
     balance = models.FloatField()
     equity = models.FloatField()
     currency = models.CharField(max_length=8)
+    peak_equity = models.FloatField(default=0.0)
     updated_at = models.DateTimeField(default=timezone.now)

@@ -4,7 +4,9 @@ Imported lazily inside each method so this module can exist in the codebase
 without the MetaTrader5 package being installed on a non-Windows machine.
 """
 
-from mt5.client import AccountInfo, Candle, MT5Client, MT5ClientError, SymbolInfo, Tick
+from mt5.client import AccountInfo, Candle, MT5Client, MT5ClientError, Position, SymbolInfo, Tick
+
+_DIRECTION_BY_POSITION_TYPE = {0: "buy", 1: "sell"}
 
 _TIMEFRAME_ATTRS = {
     "M1": "TIMEFRAME_M1",
@@ -50,13 +52,30 @@ class RealMT5Client(MT5Client):
             currency=info.currency,
             leverage=info.leverage,
             is_demo=info.trade_mode == 0,
+            margin=info.margin,
+            margin_free=info.margin_free,
+            margin_level=info.margin_level,
         )
 
     def symbols_get(self):
         symbols = self._mt5.symbols_get()
         if symbols is None:
             raise MT5ClientError(_plain_error(self._mt5.last_error()))
-        return [SymbolInfo(name=s.name, description=s.description, digits=s.digits) for s in symbols]
+        return [
+            SymbolInfo(
+                name=s.name,
+                description=s.description,
+                digits=s.digits,
+                point=s.point,
+                contract_size=s.trade_contract_size,
+                tick_value=s.trade_tick_value,
+                trade_stops_level=s.trade_stops_level,
+                volume_min=s.volume_min,
+                volume_max=s.volume_max,
+                volume_step=s.volume_step,
+            )
+            for s in symbols
+        ]
 
     def symbol_info_tick(self, symbol):
         tick = self._mt5.symbol_info_tick(symbol)
@@ -73,3 +92,28 @@ class RealMT5Client(MT5Client):
             Candle(time=r["time"], open=r["open"], high=r["high"], low=r["low"], close=r["close"], volume=r["tick_volume"])
             for r in rates
         ]
+
+    def positions_get(self):
+        positions = self._mt5.positions_get()
+        if positions is None:
+            raise MT5ClientError(_plain_error(self._mt5.last_error()))
+        return [
+            Position(
+                ticket=p.ticket,
+                symbol=p.symbol,
+                direction=_DIRECTION_BY_POSITION_TYPE.get(p.type, "buy"),
+                volume=p.volume,
+                open_price=p.price_open,
+                sl=p.sl,
+                tp=p.tp,
+                profit=p.profit,
+            )
+            for p in positions
+        ]
+
+    def order_calc_margin(self, symbol, direction, volume, price):
+        order_type = self._mt5.ORDER_TYPE_BUY if direction == "buy" else self._mt5.ORDER_TYPE_SELL
+        margin = self._mt5.order_calc_margin(order_type, symbol, volume, price)
+        if margin is None:
+            raise MT5ClientError(_plain_error(self._mt5.last_error()))
+        return margin

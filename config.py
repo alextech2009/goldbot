@@ -10,4 +10,28 @@ DEFAULTS = {
     "session_idle_timeout_minutes": 30,  # NFR-SEC-03
     "active_symbols": ["XAUUSDm", "EURUSDm"],
     "tick_stream_interval_ms": 500,  # FR-DATA-01
+    # --- Risk engine (FR-RISK): configurable, but never past the hard
+    # ceilings hardcoded in risk/constants.py.
+    "risk_max_risk_pct": 2.0,  # FR-RISK-03
+    "risk_max_risk_abs_usd": 50.0,  # FR-RISK-03
+    "risk_reward_min": 1.5,  # FR-RISK-06
+    "risk_daily_loss_pct": 5.0,  # FR-RISK-07
+    "risk_weekly_loss_pct": 10.0,  # FR-RISK-08
+    "risk_drawdown_pct": 15.0,  # FR-RISK-09
+    "risk_losing_streak_count": 3,  # FR-RISK-10
+    "risk_losing_streak_cooldown_minutes": 60,  # FR-RISK-10
+    "risk_revenge_cooldown_minutes": 15,  # FR-RISK-11
+    "risk_max_positions_per_symbol": 1,  # FR-RISK-12
+    "risk_max_positions_total": 2,  # FR-RISK-12
+    "risk_margin_level_min_pct": 300.0,  # FR-RISK-13
+    "risk_margin_usage_max_pct": 20.0,  # FR-RISK-13
+    "risk_spread_max_points": {"XAUUSDm": 50, "EURUSDm": 20},  # FR-RISK-14
+    "risk_balance_floor_usd": 10.0,  # FR-RISK-17
+    "risk_ai_confidence_min_pct": 60.0,  # FR-RISK-18
+    "risk_min_demo_trades_for_live": 20,  # FR-RISK-20
+    "risk_max_trades_per_day": 5,  # FR-RISK-21
+    "risk_sl_atr_min_mult": 0.5,  # FR-RISK-04
+    "risk_sl_atr_max_mult": 3.0,  # FR-RISK-05
+    "live_trading_enabled": False,  # FR-RISK-20 — off until explicitly turned on
+    "risk_kill_switch_locked": False,  # FR-RISK-09 — set True on trip, cleared by manual reset
 }

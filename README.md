@@ -21,7 +21,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 | 0 | Setup checklist (Windows/Parallels, MT5, API keys) | — |
 | 1 | Foundation: Django project, settings-in-DB, encryption, auth, audit log, mock MT5 client, base UI | ✅ Done |
 | 2 | Market data + live dashboard | ✅ Done |
-| 3 | Risk engine | ⏳ |
+| 3 | Risk engine | ✅ Done |
 | 4 | Strategy + execution + journal | ⏳ |
 | 5 | News, calendar, AI scoring, briefing | ⏳ |
 | 6 | Trade impact analysis, AI report card, analytics, backtester | ⏳ |
@@ -77,7 +77,10 @@ so there's nothing else to configure to see the dashboard working.
 
 ```bash
 python -m pytest
-python -m pytest --cov=core --cov=mt5 --cov=marketdata --cov=dashboard --cov-report=term-missing
+python -m pytest --cov=core --cov=mt5 --cov=marketdata --cov=journal --cov=risk --cov=dashboard --cov-report=term-missing
+
+# The risk engine specifically needs 100% coverage, not just the ≥80% overall bar:
+python -m pytest risk/ --cov=risk --cov-report=term-missing
 ```
 
 ## Running it for real (Windows + MetaTrader 5)
@@ -107,12 +110,63 @@ which is itself gated by the risk engine (see below).
 
 ## Risk engine
 
-One gatekeeper module sits between every order (bot, AI, dashboard or
-manual) and MetaTrader 5. A stop loss is mandatory and can only tighten,
-per-trade and daily/weekly loss limits are enforced, a drawdown kill switch
-exists, and every rejection is logged with the rule ID and a plain-English
-reason. Hard ceilings (e.g. 5% max risk per trade) are hardcoded and cannot
-be raised from settings.
+One gatekeeper module (`risk/engine.py`) sits between every order — bot, AI,
+dashboard or manual — and MetaTrader 5. `evaluate_trade()` is a pure
+function: given a proposed trade and a `RiskContext` snapshot of the
+account, it runs all 19 active rule checks and returns every rule's
+pass/fail verdict, never stopping at the first failure, so a future
+dashboard can preview the full picture before a trade is even submitted
+(FR-RISK-23).
+
+Rules enforced (`FR-RISK-01` to `FR-RISK-21`, skipping `FR-RISK-19` and
+`FR-RISK-22`, handled separately below):
+
+- Mandatory stop loss, tighten-only edits (01, 02)
+- Max risk per trade as a % of balance and in absolute USD, whichever is
+  lower (03), with the stop loss required to clear both the broker's
+  minimum distance and a minimum/maximum multiple of ATR(14) (04, 05)
+- Minimum reward:risk ratio (06)
+- Daily and weekly loss limits measured against the day's/week's starting
+  balance, so a losing open position counts too, not just closed trades
+  (07, 08)
+- A drawdown kill switch that locks trading once equity falls a configured
+  % below its peak, until manually reset (09)
+- Losing-streak and revenge-trading cooldowns, including a rule that a lot
+  size can never increase on the trade right after a loss (10, 11)
+- Exposure limits: one position per symbol, two in total, and gold +
+  EUR/USD in the same direction treated as one combined bet rather than
+  two independent ones (12)
+- Margin-level and margin-usage checks before any new trade (13)
+- Spread, high-impact-news and weekend-edge filters (14, 15, 16)
+- An account balance floor below which trading stops entirely (17)
+- A minimum AI confidence score for AI-driven trades (18)
+- Live trading locked until explicitly enabled and until 20 demo trades are
+  completed (20)
+- A cap on trades opened per day (21)
+
+Every configurable threshold is clamped against a hard ceiling hardcoded in
+`risk/constants.py` — a setting can only ever be *more* conservative than
+its ceiling, never less, no matter what's stored in the database.
+
+A pure SL/TP-tightening edit on an already-open position skips the
+new-exposure rules (07, 08, 09 and onward) automatically, since shrinking a
+stop never adds risk — only the mandatory-SL and tighten-only checks still
+apply.
+
+**FR-RISK-19** (settings can tighten immediately, but only loosen from the
+next trading day) lives in `risk/settings_gate.py`'s `set_risk_setting()`,
+which compares the new value against the current one per-setting
+direction and picks the effective date accordingly.
+
+**FR-RISK-22** (goals must never affect risk decisions) is enforced by
+omission: no goal-related field exists anywhere in `TradeRequest` or
+`RiskContext`, and a guard test asserts this directly against the
+dataclasses.
+
+`risk/context_builder.py` assembles a `RiskContext` from the real system —
+account info, symbol/tick data, cached candles (for ATR), open positions,
+and trade-history stats from the new `journal` app — so the engine itself
+never has to touch MT5 or the database.
 
 ## Security notes
 

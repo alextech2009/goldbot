@@ -78,3 +78,51 @@ def test_copy_rates_rejects_unknown_timeframe():
     client.connect(login=12345, password="hunter2", server="Exness-Demo")
     with pytest.raises(MT5ClientError):
         client.copy_rates("XAUUSDm", "M30", 10)
+
+
+def test_no_positions_means_full_margin_level_zero():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    info = client.account_info()
+    assert info.margin == 0
+    assert info.margin_level == 0
+    assert info.equity == info.balance
+
+
+def test_open_position_affects_equity_and_margin():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    client.open_position("XAUUSDm", "buy", 0.1, 2650.0, profit=5.0)
+
+    info = client.account_info()
+    assert info.equity == pytest.approx(info.balance + 5.0)
+    assert info.margin > 0
+    assert info.margin_level > 0
+
+    positions = client.positions_get()
+    assert len(positions) == 1
+    assert positions[0].symbol == "XAUUSDm"
+    assert positions[0].profit == 5.0
+
+
+def test_order_calc_margin_scales_with_volume():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    small = client.order_calc_margin("XAUUSDm", "buy", 0.01, 2650.0)
+    large = client.order_calc_margin("XAUUSDm", "buy", 0.1, 2650.0)
+    assert large == pytest.approx(small * 10)
+
+
+def test_order_calc_margin_rejects_unknown_symbol():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    with pytest.raises(MT5ClientError):
+        client.order_calc_margin("BTCUSD", "buy", 0.01, 1000.0)
+
+
+def test_symbols_get_includes_trade_metadata():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    gold = next(s for s in client.symbols_get() if s.name == "XAUUSDm")
+    assert gold.contract_size == 100.0
+    assert gold.trade_stops_level == 50

@@ -24,9 +24,15 @@ def stream_ticks(client, symbols):
 
 def update_account_snapshot(client):
     account = client.account_info()
+    existing_peak = AccountSnapshot.objects.filter(pk=1).values_list("peak_equity", flat=True).first() or 0.0
     AccountSnapshot.objects.update_or_create(
         pk=1,
-        defaults={"balance": account.balance, "equity": account.equity, "currency": account.currency},
+        defaults={
+            "balance": account.balance,
+            "equity": account.equity,
+            "currency": account.currency,
+            "peak_equity": max(existing_peak, account.equity),
+        },
     )
 
 

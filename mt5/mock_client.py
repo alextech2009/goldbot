@@ -3,11 +3,44 @@
 import random
 import time
 
-from mt5.client import TIMEFRAMES, AccountInfo, Candle, MT5Client, MT5ClientError, SymbolInfo, Tick
+from mt5.client import (
+    TIMEFRAMES,
+    AccountInfo,
+    Candle,
+    MT5Client,
+    MT5ClientError,
+    Position,
+    SymbolInfo,
+    Tick,
+)
 
 _MOCK_SYMBOLS = {
-    "XAUUSDm": {"description": "Gold vs US Dollar", "digits": 2, "price": 2650.00, "spread_points": 30},
-    "EURUSDm": {"description": "Euro vs US Dollar", "digits": 5, "price": 1.05000, "spread_points": 10},
+    "XAUUSDm": {
+        "description": "Gold vs US Dollar",
+        "digits": 2,
+        "price": 2650.00,
+        "spread_points": 30,
+        "point": 0.01,
+        "contract_size": 100.0,
+        "tick_value": 1.0,
+        "trade_stops_level": 50,
+        "volume_min": 0.01,
+        "volume_max": 50.0,
+        "volume_step": 0.01,
+    },
+    "EURUSDm": {
+        "description": "Euro vs US Dollar",
+        "digits": 5,
+        "price": 1.05000,
+        "spread_points": 10,
+        "point": 0.00001,
+        "contract_size": 100000.0,
+        "tick_value": 1.0,
+        "trade_stops_level": 100,
+        "volume_min": 0.01,
+        "volume_max": 100.0,
+        "volume_step": 0.01,
+    },
 }
 
 _TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400}
@@ -18,6 +51,24 @@ class MockMT5Client(MT5Client):
         self._connected = False
         self._login = None
         self._prices = {name: data["price"] for name, data in _MOCK_SYMBOLS.items()}
+        self._positions: list[Position] = []
+        self._next_ticket = 1
+
+    def open_position(self, symbol, direction, volume, open_price, sl=0.0, tp=0.0, profit=0.0):
+        """Test helper: simulates an already-open position (no execution phase yet)."""
+        position = Position(
+            ticket=self._next_ticket,
+            symbol=symbol,
+            direction=direction,
+            volume=volume,
+            open_price=open_price,
+            sl=sl,
+            tp=tp,
+            profit=profit,
+        )
+        self._next_ticket += 1
+        self._positions.append(position)
+        return position
 
     def connect(self, login, password, server, terminal_path=None):
         if not password:
@@ -37,21 +88,42 @@ class MockMT5Client(MT5Client):
 
     def account_info(self):
         self._require_connected()
+        balance = 33.0
+        used_margin = sum(self.order_calc_margin(p.symbol, p.direction, p.volume, p.open_price) for p in self._positions)
+        floating_pnl = sum(p.profit for p in self._positions)
+        equity = balance + floating_pnl
+        margin_free = equity - used_margin
+        margin_level = (equity / used_margin * 100) if used_margin else 0.0
         return AccountInfo(
             login=self._login,
-            balance=33.0,
-            equity=33.0,
+            balance=balance,
+            equity=equity,
             currency="USD",
             leverage=500,
             is_demo=True,
+            margin=used_margin,
+            margin_free=margin_free,
+            margin_level=margin_level,
         )
 
     def symbols_get(self):
         self._require_connected()
-        return [
-            SymbolInfo(name=name, description=data["description"], digits=data["digits"])
-            for name, data in _MOCK_SYMBOLS.items()
-        ]
+        return [self._symbol_info(name) for name in _MOCK_SYMBOLS]
+
+    def _symbol_info(self, symbol):
+        meta = _MOCK_SYMBOLS[symbol]
+        return SymbolInfo(
+            name=symbol,
+            description=meta["description"],
+            digits=meta["digits"],
+            point=meta["point"],
+            contract_size=meta["contract_size"],
+            tick_value=meta["tick_value"],
+            trade_stops_level=meta["trade_stops_level"],
+            volume_min=meta["volume_min"],
+            volume_max=meta["volume_max"],
+            volume_step=meta["volume_step"],
+        )
 
     def symbol_info_tick(self, symbol):
         self._require_connected()
@@ -101,3 +173,15 @@ class MockMT5Client(MT5Client):
             )
             prev_close = close
         return candles
+
+    def positions_get(self):
+        self._require_connected()
+        return list(self._positions)
+
+    def order_calc_margin(self, symbol, direction, volume, price):
+        self._require_connected()
+        if symbol not in _MOCK_SYMBOLS:
+            raise MT5ClientError(f"Symbol {symbol} is not available on this account.")
+        meta = _MOCK_SYMBOLS[symbol]
+        leverage = 500  # matches account_info(); no BrokerAccount model yet to vary this
+        return (volume * meta["contract_size"] * price) / leverage

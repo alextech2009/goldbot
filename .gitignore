@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+devdata/
+staticfiles/
+.pytest_cache/
+.coverage
+htmlcov/
+*.sqlite3
+portable.flag
+.DS_Store

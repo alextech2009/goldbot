@@ -55,3 +55,49 @@ class LoginAttempt(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class BotHeartbeat(models.Model):
+    """One row, updated by `run_bot` so the dashboard can show it offline (NFR-REL-04).
+
+    If the row is older than a few seconds the bot engine process has
+    stopped or hung, even though the web app itself is fine.
+    """
+
+    last_seen = models.DateTimeField()
+    mt5_connected = models.BooleanField(default=False)
+    detail = models.CharField(max_length=200, blank=True)
+
+    @classmethod
+    def beat(cls, mt5_connected: bool, detail: str = ""):
+        obj, _ = cls.objects.update_or_create(
+            pk=1, defaults={"last_seen": timezone.now(), "mt5_connected": mt5_connected, "detail": detail}
+        )
+        return obj
+
+
+class Tick(models.Model):
+    """Recent prices (FR-DATA-01), written by run_bot and read by the dashboard.
+
+    Short retention only (run_bot prunes rows older than an hour): this
+    table is the cross-process handoff from the bot engine — the only
+    thing allowed to talk to MT5 (architecture section 2) — to the web
+    process, over SQLite in WAL mode (NFR-REL-03), with no Redis needed.
+    """
+
+    symbol = models.CharField(max_length=20, db_index=True)
+    bid = models.FloatField()
+    ask = models.FloatField()
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class AccountSnapshot(models.Model):
+    """Latest known balance/equity, written by run_bot (FR-DASH-02)."""
+
+    balance = models.FloatField()
+    equity = models.FloatField()
+    currency = models.CharField(max_length=8)
+    updated_at = models.DateTimeField(default=timezone.now)

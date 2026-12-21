@@ -13,6 +13,7 @@ SECRET_KEY = get_or_create_secret_key()
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
 INSTALLED_APPS = [
+    "daphne",  # must be first so `runserver` serves ASGI/WebSockets, not WSGI-only
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -23,6 +24,7 @@ INSTALLED_APPS = [
     "channels",
     "core",
     "mt5",
+    "marketdata",
     "dashboard",
 ]
 

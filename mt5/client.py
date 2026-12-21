@@ -1,12 +1,14 @@
 """The interface every MT5 client (real or mock) implements (NFR-MNT-02).
 
-Only connection and read-only account/symbol/tick methods exist so far
-(Foundation + market-data phases). Order placement, positions and candle
-history are added to this interface when the phases that need them land.
+Only connection, read-only account/symbol/tick methods and candle history
+exist so far (Foundation + market-data phases). Order placement and
+positions are added to this interface when the execution phase lands.
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+
+TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4")
 
 
 @dataclass
@@ -32,6 +34,16 @@ class Tick:
     bid: float
     ask: float
     time: float
+
+
+@dataclass
+class Candle:
+    time: float
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
 
 
 class MT5ClientError(Exception):
@@ -62,3 +74,10 @@ class MT5Client(ABC):
     @abstractmethod
     def symbol_info_tick(self, symbol: str) -> Tick:
         ...
+
+    @abstractmethod
+    def copy_rates(self, symbol: str, timeframe: str, count: int) -> list[Candle]:
+        """Returns up to `count` most recent closed candles, oldest first.
+
+        `timeframe` is one of TIMEFRAMES.
+        """

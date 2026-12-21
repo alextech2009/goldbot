@@ -1,12 +1,61 @@
 {% extends "dashboard/base.html" %}
+{% load static %}
 {% block title %}Overview — GoldBot{% endblock %}
 {% block content %}
-  <div class="card">
-    <h1>Overview</h1>
-    <p class="text-muted">
-      Foundation phase is running: auth, settings, audit log and the mock MT5
-      client are in place. Live prices, positions and news will appear here
-      starting with the next build phase.
-    </p>
+  <div id="connection-health" class="health-bar card">
+    <span class="health-item"><span class="dot" id="dot-mt5"></span> MT5: <span id="status-mt5">checking…</span></span>
+    <span class="health-item"><span class="dot" id="dot-bot"></span> Bot: <span id="status-bot">checking…</span></span>
+    <span class="health-item text-muted">Last tick: <span id="status-last-tick">—</span></span>
   </div>
+  <div id="stale-banner" class="card stale-banner" style="display:none;">
+    No new prices for a while. The bot engine may be offline — run
+    <code>python manage.py run_bot</code> to start it.
+  </div>
+
+  <div class="ticker-bar card" id="ticker-bar">
+    {% for symbol in active_symbols %}
+      <div class="ticker-item" data-symbol="{{ symbol }}">
+        <span class="ticker-symbol">{{ symbol }}</span>
+        <span class="ticker-price" data-field="price">—</span>
+        <span class="ticker-change" data-field="change">—</span>
+        <canvas class="ticker-spark" data-field="spark" width="100" height="26"></canvas>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="account-cards">
+    <div class="card account-card">
+      <div class="text-muted">Balance</div>
+      <div class="account-value" id="account-balance" data-field="balance">—</div>
+    </div>
+    <div class="card account-card">
+      <div class="text-muted">Equity</div>
+      <div class="account-value" id="account-equity" data-field="equity">—</div>
+    </div>
+    <div class="card account-card">
+      <div class="text-muted">Open positions</div>
+      <div class="account-value text-muted">None yet</div>
+    </div>
+  </div>
+
+  <div class="card chart-card">
+    <div class="chart-toolbar">
+      <select id="chart-symbol">
+        {% for symbol in active_symbols %}
+          <option value="{{ symbol }}">{{ symbol }}</option>
+        {% endfor %}
+      </select>
+      <div class="timeframe-switcher" id="timeframe-switcher">
+        <button data-tf="M1">M1</button>
+        <button data-tf="M5">M5</button>
+        <button data-tf="M15" class="active">M15</button>
+        <button data-tf="H1">H1</button>
+        <button data-tf="H4">H4</button>
+      </div>
+    </div>
+    <div id="price-chart" style="height:420px;"></div>
+  </div>
+
+  <script src="{% static 'dashboard/vendor/lightweight-charts.js' %}"></script>
+  <script src="{% static 'dashboard/js/market.js' %}" defer></script>
 {% endblock %}

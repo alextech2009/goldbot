@@ -4,7 +4,15 @@ Imported lazily inside each method so this module can exist in the codebase
 without the MetaTrader5 package being installed on a non-Windows machine.
 """
 
-from mt5.client import AccountInfo, MT5Client, MT5ClientError, SymbolInfo, Tick
+from mt5.client import AccountInfo, Candle, MT5Client, MT5ClientError, SymbolInfo, Tick
+
+_TIMEFRAME_ATTRS = {
+    "M1": "TIMEFRAME_M1",
+    "M5": "TIMEFRAME_M5",
+    "M15": "TIMEFRAME_M15",
+    "H1": "TIMEFRAME_H1",
+    "H4": "TIMEFRAME_H4",
+}
 
 
 def _plain_error(mt5_error) -> str:
@@ -55,3 +63,13 @@ class RealMT5Client(MT5Client):
         if tick is None:
             raise MT5ClientError(f"Symbol {symbol} is not available on this account.")
         return Tick(symbol=symbol, bid=tick.bid, ask=tick.ask, time=tick.time)
+
+    def copy_rates(self, symbol, timeframe, count):
+        tf = getattr(self._mt5, _TIMEFRAME_ATTRS[timeframe])
+        rates = self._mt5.copy_rates_from_pos(symbol, tf, 0, count)
+        if rates is None:
+            raise MT5ClientError(_plain_error(self._mt5.last_error()))
+        return [
+            Candle(time=r["time"], open=r["open"], high=r["high"], low=r["low"], close=r["close"], volume=r["tick_volume"])
+            for r in rates
+        ]

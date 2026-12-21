@@ -51,3 +51,30 @@ def test_disconnect_blocks_further_reads():
     assert not client.is_connected()
     with pytest.raises(MT5ClientError):
         client.account_info()
+
+
+def test_copy_rates_returns_requested_count_oldest_first():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    candles = client.copy_rates("XAUUSDm", "M15", 50)
+    assert len(candles) == 50
+    times = [c.time for c in candles]
+    assert times == sorted(times)
+    for c in candles:
+        assert c.low <= c.open <= c.high
+        assert c.low <= c.close <= c.high
+
+
+def test_copy_rates_last_close_matches_live_price():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    candles = client.copy_rates("XAUUSDm", "M5", 10)
+    tick = client.symbol_info_tick("XAUUSDm")
+    assert candles[-1].close == pytest.approx(tick.bid, abs=5)
+
+
+def test_copy_rates_rejects_unknown_timeframe():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    with pytest.raises(MT5ClientError):
+        client.copy_rates("XAUUSDm", "M30", 10)

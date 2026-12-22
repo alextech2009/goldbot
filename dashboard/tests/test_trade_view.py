@@ -79,3 +79,47 @@ class TradeViewTests(TestCase):
         Command.objects.create(created_by=self.user, action="pause")
         response = self.client.get(self.url)
         self.assertContains(response, "Pause")
+
+    def test_preview_without_cached_data_shows_a_graceful_message(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url, {"preview_symbol": "XAUUSDm", "preview_direction": "buy"})
+        self.assertIsNone(response.context["impact"])
+        self.assertContains(response, "Not enough cached market data")
+
+    def test_preview_with_cached_data_shows_the_impact_analysis(self):
+        from django.utils import timezone
+
+        from core.models import AccountSnapshot, Tick
+        from marketdata.models import CandleBar, SymbolSpec
+
+        AccountSnapshot.objects.update_or_create(
+            pk=1, defaults={
+                "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
+                "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
+            },
+        )
+        SymbolSpec.objects.update_or_create(
+            symbol="XAUUSDm", defaults={
+                "point": 0.01, "contract_size": 100.0, "tick_value": 1.0, "trade_stops_level": 50,
+                "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01,
+            },
+        )
+        Tick.objects.create(symbol="XAUUSDm", bid=2650.0, ask=2650.3)
+        now = timezone.now()
+        for i in range(40):
+            CandleBar.objects.create(
+                symbol="XAUUSDm", timeframe="M15", time=int(now.timestamp()) - (40 - i) * 900,
+                open=2630 + i * 0.5, high=2631 + i * 0.5, low=2629 + i * 0.5, close=2630 + i * 0.5,
+            )
+
+        self.client.force_login(self.user)
+        response = self.client.get(self.url, {"preview_symbol": "XAUUSDm", "preview_direction": "buy"})
+        self.assertIsNotNone(response.context["impact"])
+        self.assertTrue(response.context["impact"].available)
+        self.assertContains(response, "Trade impact analysis")
+        self.assertContains(response, "verdict-badge")
+
+    def test_no_preview_params_shows_no_impact_card(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertNotIn("impact", response.context)

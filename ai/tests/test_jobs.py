@@ -3,8 +3,8 @@ from unittest.mock import Mock, patch
 import pytest
 from django.utils import timezone
 
-from ai.jobs import generate_briefing_now, refresh_trade_plans_and_briefings
-from ai.models import Briefing, TradePlan
+from ai.jobs import evaluate_ai_accuracy, generate_briefing_now, refresh_trade_plans_and_briefings
+from ai.models import Briefing, PredictionOutcome, TradePlan
 from core.settings_store import set_setting
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
@@ -133,3 +133,26 @@ def test_generate_briefing_now_forces_a_fresh_one(mock_get_client):
     ok = generate_briefing_now(client, "XAUUSDm")
     assert ok is True
     assert Briefing.objects.filter(symbol="XAUUSD").count() == 2
+
+
+def test_evaluate_ai_accuracy_runs_both_evaluators():
+    from datetime import timedelta
+
+    from core.models import Tick
+
+    plan = TradePlan.objects.create(symbol="XAUUSD", bias="bullish", confidence_pct=70.0, reason="r", price_at_call=2650.0)
+    TradePlan.objects.filter(pk=plan.pk).update(created_at=timezone.now() - timedelta(hours=5))
+    Tick.objects.create(symbol="XAUUSDm", bid=2660.0, ask=2660.3)
+
+    evaluate_ai_accuracy()
+
+    outcome = PredictionOutcome.objects.get(trade_plan=plan)
+    assert outcome.evaluated_4h is True
+
+
+def test_evaluate_ai_accuracy_never_raises(monkeypatch):
+    def boom(**kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("ai.jobs.evaluate_predictions", boom)
+    evaluate_ai_accuracy()  # should log and swallow, not raise

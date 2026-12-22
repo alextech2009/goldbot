@@ -1,0 +1,97 @@
+{% extends "dashboard/base.html" %}
+{% block title %}History & Analytics — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Filters</h2>
+    <form method="get" class="filters-bar">
+      <select name="symbol">
+        <option value="">All symbols</option>
+        {% for symbol in active_symbols %}
+          <option value="{{ symbol }}" {% if symbol == filter_symbol %}selected{% endif %}>{{ symbol }}</option>
+        {% endfor %}
+      </select>
+      <select name="direction">
+        <option value="">Both directions</option>
+        <option value="buy" {% if filter_direction == "buy" %}selected{% endif %}>Buy</option>
+        <option value="sell" {% if filter_direction == "sell" %}selected{% endif %}>Sell</option>
+      </select>
+      <select name="account_type">
+        <option value="">Demo + live</option>
+        <option value="demo" {% if filter_account_type == "demo" %}selected{% endif %}>Demo only</option>
+        <option value="live" {% if filter_account_type == "live" %}selected{% endif %}>Live only</option>
+      </select>
+      <button type="submit" class="btn btn-secondary">Apply</button>
+      <a href="?symbol={{ filter_symbol }}&direction={{ filter_direction }}&account_type={{ filter_account_type }}&export=csv" class="btn btn-secondary">Export CSV</a>
+    </form>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Summary</h2>
+    {% if summary.count == 0 %}
+      <p class="text-muted">No closed trades yet: waiting for the bot (or a manual trade) to complete one.</p>
+    {% else %}
+      <div class="stat-grid">
+        <div class="stat-tile"><div class="stat-tile-label">Closed trades</div><div class="stat-tile-value">{{ summary.count }}</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Win rate</div><div class="stat-tile-value">{{ summary.win_rate_pct|floatformat:1 }}%</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Avg win</div><div class="stat-tile-value text-green">${{ summary.avg_win_usd|floatformat:2 }}</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Avg loss</div><div class="stat-tile-value text-red">${{ summary.avg_loss_usd|floatformat:2 }}</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Profit factor</div><div class="stat-tile-value">{{ summary.profit_factor|floatformat:2 }}</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Expectancy</div><div class="stat-tile-value">${{ summary.expectancy_usd|floatformat:2 }}</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Max drawdown</div><div class="stat-tile-value text-red">${{ summary.max_drawdown_usd|floatformat:2 }}</div></div>
+      </div>
+
+      <h3>P/L by symbol</h3>
+      <div class="bar-chart">
+        {% for bar in pnl_by_symbol_bars %}
+          <div class="bar-chart-col">
+            <div class="bar-chart-bar {% if bar.value >= 0 %}positive{% else %}negative{% endif %}" style="height:{{ bar.height_pct }}%;"></div>
+            <div class="bar-chart-label">{{ bar.label }}: ${{ bar.value|floatformat:0 }}</div>
+          </div>
+        {% endfor %}
+      </div>
+
+      <h3>R-multiple distribution</h3>
+      <div class="bar-chart">
+        {% for bar in r_multiple_bars %}
+          <div class="bar-chart-col">
+            <div class="bar-chart-bar positive" style="height:{{ bar.height_pct }}%;"></div>
+            <div class="bar-chart-label">{{ bar.label }} ({{ bar.value|floatformat:0 }})</div>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Trades</h2>
+    {% if trades %}
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Opened</th><th>Closed</th><th>Symbol</th><th>Dir</th><th>Volume</th>
+            <th>Open</th><th>Close</th><th>P/L</th><th>R</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for trade in trades %}
+            <tr>
+              <td>{{ trade.opened_at|date:"M j, H:i" }}</td>
+              <td>{{ trade.closed_at|date:"M j, H:i"|default:"—" }}</td>
+              <td>{{ trade.symbol }}</td>
+              <td><span class="badge badge-{{ trade.direction }}">{{ trade.direction|upper }}</span></td>
+              <td>{{ trade.volume }}</td>
+              <td>{{ trade.open_price }}</td>
+              <td>{{ trade.close_price|default:"—" }}</td>
+              <td class="{% if trade.pnl > 0 %}text-green{% elif trade.pnl < 0 %}text-red{% endif %}">
+                {% if trade.pnl is not None %}${{ trade.pnl|floatformat:2 }}{% else %}—{% endif %}
+              </td>
+              <td>{{ trade.r_multiple|floatformat:2|default:"—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No trades match these filters yet.</p>
+    {% endif %}
+  </div>
+{% endblock %}

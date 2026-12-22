@@ -26,6 +26,28 @@
 
       <hr style="border-color:var(--border);margin:20px 0;">
 
+      <h2 style="margin-top:0;">Trade impact analysis</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        A preview only — nothing is submitted. Uses the same ATR/structure
+        sizing the bot would use right now.
+      </p>
+      <form method="get">
+        <div class="field-group">
+          <label for="preview_symbol">Symbol</label>
+          <select name="preview_symbol" id="preview_symbol">
+            {% for symbol in active_symbols %}
+              <option value="{{ symbol }}" {% if symbol == preview_symbol %}selected{% endif %}>{{ symbol }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="btn-row">
+          <button type="submit" name="preview_direction" value="buy" class="btn btn-buy">Preview buy</button>
+          <button type="submit" name="preview_direction" value="sell" class="btn btn-sell">Preview sell</button>
+        </div>
+      </form>
+
+      <hr style="border-color:var(--border);margin:20px 0;">
+
       <h2 style="margin-top:0;">Controls</h2>
       <form method="post" class="field-group">
         {% csrf_token %}
@@ -54,6 +76,88 @@
     </div>
 
     <div>
+      {% if preview_symbol %}
+        <div class="card" style="margin-bottom:16px;">
+          <h2 style="margin-top:0;">
+            Impact preview: {{ preview_direction|upper }} {{ preview_symbol }}
+          </h2>
+          {% if impact is None %}
+            <p class="text-muted">Not enough cached market data yet for {{ preview_symbol }} — wait for run_bot to warm up, or check it's running.</p>
+          {% elif not impact.available %}
+            <p class="text-muted">{{ impact.reason }}</p>
+          {% else %}
+            <p>
+              <span class="verdict-badge verdict-{{ impact.verdict|lower }}">{{ impact.verdict }}</span>
+              <span class="text-muted">{{ impact.verdict_reason }}</span>
+            </p>
+
+            <h3>Money (FR-ANL-01)</h3>
+            <table class="data-table">
+              <tr><td>Loss at SL</td><td>${{ impact.money.loss_at_sl_usd|floatformat:2 }} (₦{{ impact.money.loss_at_sl_ngn|floatformat:0 }}) — {{ impact.money.loss_pct_of_balance|floatformat:1 }}% of balance</td></tr>
+              <tr><td>Gain at TP</td><td>${{ impact.money.gain_at_tp_usd|floatformat:2 }} (₦{{ impact.money.gain_at_tp_ngn|floatformat:0 }}) — {{ impact.money.gain_pct_of_balance|floatformat:1 }}% of balance</td></tr>
+              <tr><td>Reward:risk</td><td>{{ impact.money.reward_risk|floatformat:2 }}</td></tr>
+            </table>
+
+            <h3>Distance (FR-ANL-02)</h3>
+            <table class="data-table">
+              <tr><td>SL distance</td><td>{{ impact.distance.sl_distance_price|floatformat:2 }} price ({{ impact.distance.sl_distance_atr|floatformat:2 }}×ATR)</td></tr>
+              <tr><td>TP distance</td><td>{{ impact.distance.tp_distance_price|floatformat:2 }} price ({{ impact.distance.tp_distance_atr|floatformat:2 }}×ATR)</td></tr>
+              <tr><td>Spread share of SL</td><td>{{ impact.distance.spread_share_of_sl_pct|floatformat:1 }}%</td></tr>
+            </table>
+
+            <h3>Historical probability (FR-ANL-03)</h3>
+            {% if impact.historical.available %}
+              <p>TP-before-SL in {{ impact.historical.tp_first_rate|floatformat:0 }}% of {{ impact.historical.sample_size }} similar historical setups, averaging {{ impact.historical.avg_bars_to_resolve|floatformat:0 }} M15 bars to resolve.
+              <span class="text-muted">{{ impact.historical.label }}</span></p>
+            {% else %}
+              <p class="text-muted">No historical sample yet for this setup. {{ impact.historical.label }}</p>
+            {% endif %}
+
+            <h3>Expected value (FR-ANL-04)</h3>
+            {% if impact.ev.ev_per_trade_usd is not None %}
+              <p>${{ impact.ev.ev_per_trade_usd|floatformat:2 }} per trade, ${{ impact.ev.ev_per_20_trades_usd|floatformat:2 }} per 20 trades.
+              Breakeven win rate {{ impact.ev.breakeven_win_rate_pct|floatformat:1 }}% vs. historical {{ impact.ev.historical_win_rate_pct|floatformat:1 }}%.</p>
+            {% else %}
+              <p class="text-muted">Not enough historical samples to estimate EV yet.</p>
+            {% endif %}
+
+            <h3>Survival (FR-ANL-05)</h3>
+            <p class="text-muted" style="font-size:0.85rem;">
+              {{ impact.survival.losses_to_hit_daily_limit|default:"—" }} losses in a row would hit the daily limit,
+              {{ impact.survival.losses_to_hit_weekly_limit|default:"—" }} the weekly limit,
+              {{ impact.survival.losses_to_hit_kill_switch|default:"—" }} the drawdown kill switch.
+            </p>
+
+            <h3>News risk (FR-ANL-06)</h3>
+            <p class="text-muted" style="font-size:0.85rem;">
+              News score {{ impact.news.news_score|floatformat:0 }}, which {{ impact.news.agreement }} with this direction.
+              {{ impact.news.events_before_resolution|length }} calendar event(s) expected before this trade likely resolves.
+            </p>
+
+            <h3>Human view (FR-ANL-07)</h3>
+            <p class="text-muted" style="font-size:0.85rem;">{{ impact.human.text }}{% if impact.human.age_minutes %} (from an AI view {{ impact.human.age_minutes|floatformat:0 }} minutes old){% endif %}</p>
+
+            <h3>Risk rule preview (FR-RISK-23)</h3>
+            {% if impact.risk_checks %}
+              <table class="data-table">
+                <thead><tr><th>Rule</th><th>Result</th><th>Message</th></tr></thead>
+                <tbody>
+                  {% for check in impact.risk_checks %}
+                    <tr>
+                      <td>{{ check.rule_id }}</td>
+                      <td>{% if check.passed %}<span class="text-green">Pass</span>{% else %}<span class="text-red">Fail</span>{% endif %}</td>
+                      <td class="text-muted">{{ check.message }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            {% else %}
+              <p class="text-muted">Not enough cached account data yet to verify every risk rule.</p>
+            {% endif %}
+          {% endif %}
+        </div>
+      {% endif %}
+
       <div class="card" style="margin-bottom:16px;">
         <h2 style="margin-top:0;">Open trades</h2>
         {% if open_trades %}

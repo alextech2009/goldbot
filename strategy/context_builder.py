@@ -18,7 +18,7 @@ _SETTING_KEYS = [
 ]
 
 
-def _load_strategy_settings() -> dict:
+def load_strategy_settings() -> dict:
     settings = {key: get_setting(f"strategy_{key}") for key in _SETTING_KEYS}
     settings["spread_max_points"] = get_setting("risk_spread_max_points")  # FR-STRAT-07/FR-RISK-14 share one limit
     settings["reward_risk_min"] = get_setting("risk_reward_min")  # FR-STRAT-10 clamps against FR-RISK-06 too
@@ -63,5 +63,5 @@ def build_context(
         news_confidence_pct=news_confidence_pct,
         ai_suggested_sl=ai_suggested_sl,
         ai_suggested_tp=ai_suggested_tp,
-        settings=_load_strategy_settings(),
+        settings=load_strategy_settings(),
     )

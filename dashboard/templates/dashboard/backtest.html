@@ -1,0 +1,80 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Backtest — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Run a backtest</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Runs the ATR/structure strategy (FR-STRAT-01/03/04/06/09) and
+      sizing/trade-management (FR-EXEC-01/03) over real historical MT5
+      data. News can't be backtested, so it's always off here. A run is
+      queued for run_bot — it can take a little while; refresh this page
+      to see it finish.
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <div class="field-group">
+        <label for="symbol">Symbol</label>
+        <select name="symbol" id="symbol">
+          {% for symbol in active_symbols %}
+            <option value="{{ symbol }}">{{ symbol }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field-group">
+        <label for="months">Months of history</label>
+        <input type="number" name="months" id="months" value="3" min="1" max="6">
+      </div>
+      <button type="submit" class="btn btn-buy">Run backtest</button>
+    </form>
+  </div>
+
+  {% for run in runs %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">
+        {{ run.symbol }} — {{ run.months }} month(s)
+        <span class="badge badge-{{ run.status }}">{{ run.get_status_display }}</span>
+      </h2>
+      <p class="text-muted" style="font-size:0.8rem;">Requested {{ run.requested_at|date:"M j, H:i" }}</p>
+
+      {% if run.status == "failed" %}
+        <p class="text-red">{{ run.error }}</p>
+      {% elif run.status == "done" %}
+        <p>Starting balance ${{ run.results.starting_balance|floatformat:2 }} → ending balance ${{ run.results.ending_balance|floatformat:2 }}</p>
+
+        <h3>Overall</h3>
+        <div class="stat-grid">
+          <div class="stat-tile"><div class="stat-tile-label">Trades</div><div class="stat-tile-value">{{ run.results.overall.count }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Win rate</div><div class="stat-tile-value">{{ run.results.overall.win_rate_pct|floatformat:1 }}%</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Profit factor</div><div class="stat-tile-value">{{ run.results.overall.profit_factor|floatformat:2 }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Expectancy</div><div class="stat-tile-value">${{ run.results.overall.expectancy_usd|floatformat:2 }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Max drawdown</div><div class="stat-tile-value text-red">${{ run.results.overall.max_drawdown_usd|floatformat:2 }}</div></div>
+        </div>
+
+        <h3>Walk-forward split <span class="text-muted" style="font-size:0.75rem;">(first 70% in-sample vs. last 30% out-of-sample)</span></h3>
+        <table class="data-table">
+          <thead><tr><th></th><th>Trades</th><th>Win rate</th><th>Profit factor</th><th>Expectancy</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>In-sample</td>
+              <td>{{ run.results.in_sample.count }}</td>
+              <td>{{ run.results.in_sample.win_rate_pct|floatformat:1 }}%</td>
+              <td>{{ run.results.in_sample.profit_factor|floatformat:2 }}</td>
+              <td>${{ run.results.in_sample.expectancy_usd|floatformat:2 }}</td>
+            </tr>
+            <tr>
+              <td>Out-of-sample</td>
+              <td>{{ run.results.out_of_sample.count }}</td>
+              <td>{{ run.results.out_of_sample.win_rate_pct|floatformat:1 }}%</td>
+              <td>{{ run.results.out_of_sample.profit_factor|floatformat:2 }}</td>
+              <td>${{ run.results.out_of_sample.expectancy_usd|floatformat:2 }}</td>
+            </tr>
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-muted">Still {{ run.get_status_display|lower }} — refresh in a moment.</p>
+      {% endif %}
+    </div>
+  {% empty %}
+    <p class="text-muted">No backtests run yet.</p>
+  {% endfor %}
+{% endblock %}

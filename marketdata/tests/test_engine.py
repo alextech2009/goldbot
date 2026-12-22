@@ -6,10 +6,11 @@ from marketdata.engine import (
     build_snapshot,
     prune_old_ticks,
     refresh_candles,
+    refresh_symbol_specs,
     stream_ticks,
     update_account_snapshot,
 )
-from marketdata.models import CandleBar
+from marketdata.models import CandleBar, SymbolSpec
 from mt5.mock_client import MockMT5Client
 
 
@@ -48,6 +49,35 @@ def test_peak_equity_never_shrinks(connected_client):
 
     assert snap.equity < peak_after_gain
     assert snap.peak_equity == peak_after_gain
+
+
+@pytest.mark.django_db
+def test_update_account_snapshot_caches_margin_fields(connected_client):
+    update_account_snapshot(connected_client)
+    snap = AccountSnapshot.objects.get(pk=1)
+    account = connected_client.account_info()
+    assert snap.margin_used == account.margin
+    assert snap.margin_free == account.margin_free
+    assert snap.margin_level_pct == account.margin_level
+    assert snap.leverage == account.leverage
+
+
+@pytest.mark.django_db
+def test_refresh_symbol_specs_upserts_one_row_per_symbol(connected_client):
+    refresh_symbol_specs(connected_client, ["XAUUSDm", "EURUSDm"])
+    assert SymbolSpec.objects.count() == 2
+    gold = SymbolSpec.objects.get(symbol="XAUUSDm")
+    assert gold.point == 0.01
+    assert gold.contract_size == 100.0
+
+    refresh_symbol_specs(connected_client, ["XAUUSDm", "EURUSDm"])
+    assert SymbolSpec.objects.count() == 2  # upsert, not duplicate
+
+
+@pytest.mark.django_db
+def test_refresh_symbol_specs_skips_an_unknown_symbol(connected_client):
+    refresh_symbol_specs(connected_client, ["NOPE"])
+    assert SymbolSpec.objects.count() == 0
 
 
 @pytest.mark.django_db

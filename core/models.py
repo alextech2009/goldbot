@@ -106,6 +106,10 @@ class AccountSnapshot(models.Model):
     equity = models.FloatField()
     currency = models.CharField(max_length=8)
     peak_equity = models.FloatField(default=0.0)
+    margin_used = models.FloatField(default=0.0)
+    margin_free = models.FloatField(default=0.0)
+    margin_level_pct = models.FloatField(default=0.0)
+    leverage = models.IntegerField(default=100)
     updated_at = models.DateTimeField(default=timezone.now)
 
 

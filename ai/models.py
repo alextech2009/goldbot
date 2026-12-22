@@ -42,6 +42,22 @@ class TradePlan(models.Model):
         ordering = ["-created_at"]
 
 
+class PredictionOutcome(models.Model):
+    """FR-AI-07: did price move in TradePlan's predicted direction, 1h and
+    4h after the call? Written by ai/accuracy.py once each horizon has
+    passed — never retroactively changed, so this is a real out-of-sample
+    accuracy record, not a backfit one.
+    """
+
+    trade_plan = models.OneToOneField(TradePlan, on_delete=models.CASCADE, related_name="outcome")
+    price_after_1h = models.FloatField(null=True, blank=True)
+    correct_1h = models.BooleanField(null=True, blank=True)
+    evaluated_1h = models.BooleanField(default=False)
+    price_after_4h = models.FloatField(null=True, blank=True)
+    correct_4h = models.BooleanField(null=True, blank=True)
+    evaluated_4h = models.BooleanField(default=False)
+
+
 class Briefing(models.Model):
     """The latest AI market briefing per symbol (FR-AI-04)."""
 
@@ -52,6 +68,20 @@ class Briefing(models.Model):
     scenarios = models.JSONField(default=list)  # [{"label", "probability_pct", "trigger", "target_zone"}]
     key_levels = models.JSONField(default=list)  # [{"label", "price"}], from real swing data only
     stay_out_reason = models.TextField(blank=True)
+    price_at_call = models.FloatField(null=True, blank=True)  # for scenario-outcome tracking (FR-AI-07)
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class BriefingOutcome(models.Model):
+    """FR-AI-07's scenario-outcome tracking: which of a Briefing's three
+    scenarios (bullish/base/bearish) actually best matched what happened,
+    evaluated a fixed window after the briefing was written.
+    """
+
+    briefing = models.OneToOneField(Briefing, on_delete=models.CASCADE, related_name="outcome")
+    predicted_scenario = models.CharField(max_length=10)  # the scenario with the highest stated probability
+    actual_scenario = models.CharField(max_length=10)  # "bullish", "bearish" or "base", from the real price move
+    price_change_pct = models.FloatField()
+    evaluated_at = models.DateTimeField(auto_now_add=True)

@@ -354,6 +354,7 @@ table.data-table td {
 .badge-buy { background: rgba(31, 157, 85, 0.15); color: var(--green); }
 .badge-sell { background: rgba(214, 69, 69, 0.15); color: var(--red); }
 .badge-pending { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
+.badge-running { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
 .badge-done { background: rgba(31, 157, 85, 0.15); color: var(--green); }
 .badge-failed { background: rgba(214, 69, 69, 0.15); color: var(--red); }
 
@@ -514,4 +515,75 @@ table.data-table td {
   border-radius: 6px;
   padding: 4px 10px;
   font-size: 0.82rem;
+}
+
+/* --- Trade impact analysis (FR-ANL) --- */
+.verdict-badge {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  margin-right: 8px;
+}
+
+.verdict-green { background: rgba(31, 157, 85, 0.18); color: var(--green); }
+.verdict-amber { background: rgba(217, 180, 74, 0.2); color: var(--accent); }
+.verdict-red { background: rgba(214, 69, 69, 0.18); color: var(--red); }
+
+/* --- History & analytics, AI report card, backtest (FR-DASH-11/13/14) --- */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.stat-tile {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+
+.stat-tile-label {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.stat-tile-value {
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.bar-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 80px;
+  margin: 12px 0;
+}
+
+.bar-chart-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+}
+
+.bar-chart-bar {
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+}
+
+.bar-chart-bar.positive { background: var(--green); }
+.bar-chart-bar.negative { background: var(--red); }
+
+.bar-chart-label {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+  white-space: nowrap;
 }

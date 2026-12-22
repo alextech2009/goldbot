@@ -7,14 +7,18 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from ai.jobs import refresh_trade_plans_and_briefings
+from ai.jobs import evaluate_ai_accuracy, refresh_trade_plans_and_briefings
+from analysis.jobs import refresh_historical_stats
+from backtest.jobs import process_pending_backtests
 from core.models import BotHeartbeat
 from core.settings_store import get_setting
 from execution.commands import process_pending_commands
 from execution.pipeline import consider_new_trade
 from execution.recovery import recover_open_positions
 from execution.trade_management import manage_open_trades, reconcile_closed_trades
-from marketdata.engine import prune_old_ticks, refresh_candles, stream_ticks, update_account_snapshot
+from marketdata.engine import (
+    prune_old_ticks, refresh_candles, refresh_symbol_specs, stream_ticks, update_account_snapshot,
+)
 from mt5.factory import get_client
 from news.jobs import refresh_calendar, refresh_headlines_and_scores
 
@@ -23,6 +27,8 @@ CANDLE_REFRESH_SECONDS = 20
 PRUNE_EVERY_SECONDS = 60
 SIGNAL_REFRESH_SECONDS = 15  # FR-STRAT: no need to re-run the strategy at tick speed
 MANAGE_TRADES_SECONDS = 5  # FR-EXEC-03
+SYMBOL_SPEC_REFRESH_SECONDS = 300  # broker metadata barely changes
+AI_ACCURACY_REFRESH_SECONDS = 900  # FR-AI-07
 
 
 class Command(BaseCommand):
@@ -54,6 +60,9 @@ class Command(BaseCommand):
         last_news_refresh = 0.0
         last_calendar_refresh = 0.0
         last_ai_refresh = 0.0
+        last_symbol_spec_refresh = 0.0
+        last_ai_accuracy_refresh = 0.0
+        last_analysis_stats_refresh = 0.0
 
         while True:
             loop_start = time.monotonic()
@@ -100,6 +109,21 @@ class Command(BaseCommand):
                 if loop_start - last_ai_refresh >= ai_refresh_seconds:
                     refresh_trade_plans_and_briefings(client)
                     last_ai_refresh = loop_start
+
+                if loop_start - last_symbol_spec_refresh >= SYMBOL_SPEC_REFRESH_SECONDS:  # FR-ANL money/distance math
+                    refresh_symbol_specs(client, symbols)
+                    last_symbol_spec_refresh = loop_start
+
+                if loop_start - last_ai_accuracy_refresh >= AI_ACCURACY_REFRESH_SECONDS:  # FR-AI-07
+                    evaluate_ai_accuracy()
+                    last_ai_accuracy_refresh = loop_start
+
+                analysis_stats_seconds = get_setting("analysis_stats_refresh_hours") * 3600  # FR-ANL-03
+                if loop_start - last_analysis_stats_refresh >= analysis_stats_seconds:
+                    refresh_historical_stats(client)
+                    last_analysis_stats_refresh = loop_start
+
+                process_pending_backtests(client)  # FR-EXEC-07
 
                 BotHeartbeat.beat(mt5_connected=client.is_connected())
             except Exception as exc:

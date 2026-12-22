@@ -77,4 +77,5 @@ def generate_briefing(client: GeminiClient, canonical_symbol: str, ctx, *, now=N
         scenarios=data["scenarios"],
         key_levels=data.get("key_levels", []),
         stay_out_reason=data.get("stay_out_reason", ""),
+        price_at_call=ctx.bid if ctx.bid else ctx.ask,
     )

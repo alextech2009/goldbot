@@ -77,4 +77,12 @@ DEFAULTS = {
     "ai_rate_limit_per_minute": 10,  # FR-AI-01
     "ai_daily_call_cap": 200,  # FR-AI-06
     "ai_briefing_interval_minutes": 30,  # FR-AI-04
+    # --- Trade impact analysis (FR-ANL)
+    "fx_usd_ngn_rate": 1500.0,  # manual rate — no live FX feed in this app
+    "analysis_history_months": 3,  # FR-ANL-03: months of M15 history to simulate
+    "analysis_stats_refresh_hours": 24,  # FR-ANL-03
+    "analysis_reward_risk_default": 2.0,  # matches strategy_tp_reward_mult
+    # --- Backtester (FR-EXEC-07)
+    "backtest_spread_points": {"XAUUSDm": 30, "EURUSDm": 15},
+    "backtest_commission_per_lot": 7.0,  # round-turn $ per 1.0 lot
 }

@@ -9,6 +9,7 @@ import logging
 
 from django.utils import timezone
 
+from ai.accuracy import evaluate_briefings, evaluate_predictions
 from ai.briefing import generate_briefing
 from ai.gemini_client import AiClientError, get_configured_client
 from ai.models import Briefing, TradePlan
@@ -81,3 +82,14 @@ def generate_briefing_now(mt5_client, broker_symbol: str, *, now=None) -> bool:
         logger.warning("Could not build AI context for %s: %s", broker_symbol, exc)
         return False
     return generate_briefing(client, canonical, ctx, now=now) is not None
+
+
+def evaluate_ai_accuracy(*, now=None):
+    """FR-AI-07: compares past AI predictions against what actually
+    happened. Reads only cached Tick prices — no MT5 or Gemini call."""
+    now = now or timezone.now()
+    try:
+        evaluate_predictions(now=now)
+        evaluate_briefings(now=now)
+    except Exception:
+        logger.warning("AI accuracy evaluation failed", exc_info=True)

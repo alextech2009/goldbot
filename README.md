@@ -24,7 +24,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 | 3 | Risk engine | ✅ Done |
 | 4 | Strategy + execution + journal | ✅ Done |
 | 5 | News, calendar, AI scoring, briefing | ✅ Done |
-| 6 | Trade impact analysis, AI report card, analytics, backtester | ⏳ |
+| 6 | Trade impact analysis, AI report card, analytics, backtester | ✅ Done |
 | 7 | Setup wizard, accounts page, backups, help | ⏳ |
 | 8 | Packaging (installer, launcher, tray, portable mode) | ⏳ |
 | 9 | Hardening pass | ⏳ |
@@ -284,6 +284,90 @@ existing rules even if every external service is down.
   set_secret("news_finnhub_api_key", "your-key-here")
   set_secret("ai_gemini_api_key", "your-key-here")
   ```
+
+## Trade impact analysis, AI report card, history & analytics, backtester
+
+Phase 6's rule extends Phase 5's "only `run_bot` touches MT5": the Trade
+page's live impact preview and risk-rule preview need to feel instant, but
+the dashboard process still can't call MT5 itself. The fix is to cache just
+enough broker/account state (`marketdata.models.SymbolSpec` for contract
+size, tick value, stop-level and volume limits; `core.models.AccountSnapshot`
+extended with margin and leverage) that the dashboard can build an
+**approximate but honest** `RiskContext`/`StrategyContext` entirely from
+already-cached rows, and hand it to the real `risk/engine.py` and
+`strategy/sltp.py` logic unchanged — never a live MT5 call, never a
+reimplementation. Anywhere this is an approximation (open positions read
+from the journal instead of a live `positions_get()`, margin computed from a
+cached leverage instead of a live `order_calc_margin()`) it's documented in
+`analysis/risk_preview.py`'s docstring, not hidden.
+
+- **Trade impact analysis** (`/trade/`, `FR-ANL-01` to `09`) — pick a symbol
+  and direction on the Trade page and get a full preview, built from the
+  same ATR/structure sizing the bot would use right now:
+  - **Money** — loss at SL / gain at TP in account currency and ₦ (manual
+    `fx_usd_ngn_rate` setting, no live FX feed), reward:risk.
+  - **Distance** — SL/TP distance in price and in ATR multiples, spread's
+    share of the stop.
+  - **Historical probability** — how often a similar setup (same direction,
+    nearest ATR multiple, same hour of day) hit TP before SL historically.
+    This reads a dedicated `analysis.models.HistoricalProbabilityStat`
+    table, refreshed periodically by `run_bot`
+    (`analysis/jobs.py::refresh_historical_stats`, every
+    `analysis_stats_refresh_hours`) by replaying up to
+    `analysis_history_months` of real M15 history bar-by-bar
+    (`analysis/simulate.py`, `analysis/historical_stats.py`) — not computed
+    live, since the dashboard only keeps a ~300-bar rolling candle cache.
+    Labelled "Historical estimate, not a prediction" everywhere it's shown.
+  - **Expected value** — $ per trade and per 20 trades from the historical
+    hit rate, plus the breakeven win rate the trade would need.
+  - **Survival** — how many consecutive losses at this size would hit the
+    daily loss limit, the weekly limit, and the drawdown kill switch.
+  - **News risk** — whether any calendar event is expected to resolve
+    before the trade likely does, and whether the latest news score agrees
+    or conflicts with the trade's direction.
+  - **Human view** — a plain-English read, reusing the latest cached AI
+    trade plan for the symbol (labelled with its age) rather than a fresh
+    AI call per preview, which would break the "only `run_bot` calls
+    Gemini" rule.
+  - **Verdict** (`FR-ANL-08`) — GREEN (every risk rule passes, EV positive,
+    news doesn't conflict), AMBER (passes risk but EV or news is uncertain),
+    or RED (fails a risk rule outright).
+  - **Risk rule preview** (`FR-RISK-23`) — every FR-RISK-01 to 21 rule shown
+    pass/fail with its real message, from the actual `risk/engine.py`.
+  - The SL slider preview (`FR-ANL-09`, `analysis/sl_preview.py`) rejects
+    any candidate stop that isn't strictly tighter than the current one,
+    mirroring `FR-RISK-02`.
+- **AI report card** (`/ai-report-card/`, `FR-AI-07`) — tracks whether AI
+  trade-plan calls and briefing scenarios actually played out, from
+  `ai.models.PredictionOutcome`/`BriefingOutcome`, evaluated by
+  `ai/accuracy.py` (run by `run_bot` every `AI_ACCURACY_REFRESH_SECONDS`)
+  against the latest cached tick price — never retroactively changed, so
+  it's a real out-of-sample record. "Accuracy by news type" (the spec's
+  literal wording) is implemented as **accuracy by predicted direction**
+  (bullish vs. bearish), since the project has no separate news-category
+  taxonomy to split by — called out directly on the page itself, not hidden
+  in the code. Also shows confidence calibration (stated confidence band vs.
+  actual hit rate) and today's AI call budget (`FR-AI-06`).
+- **History & Analytics** (`/history/`, `FR-DASH-11`) — filterable trade
+  history (symbol/direction/demo-or-live) with win rate, average win/loss,
+  profit factor, expectancy, max drawdown, P/L by symbol, and an R-multiple
+  histogram, all from the pure `journal/analytics.py::trade_summary()`
+  function — plus a one-click CSV export of the filtered trades.
+- **Backtester** (`/backtest/`, `FR-EXEC-07`) — queue a backtest for a
+  symbol over 1-6 months of real MT5 history; `run_bot` fetches deep H1/M15/
+  M5 history and replays the **real, unmodified** `strategy/engine.py`
+  signal logic bar-by-bar, with a simplified trade manager reimplementing
+  FR-EXEC-03's breakeven/ATR-trailing rules (partial profit-taking is
+  skipped — a documented scope reduction that doesn't affect win/loss
+  classification). A constant spread (`backtest_spread_points`) and flat
+  commission (`backtest_commission_per_lot`) stand in for real historical
+  bid/ask spread, which MT5's `copy_rates()` doesn't provide. Results are
+  split 70/30 into in-sample and out-of-sample — a recency check ("does
+  performance hold up in the more recent, unseen-by-eye period"), not
+  classic walk-forward hyperparameter validation, since this fixed-rule
+  engine has no parameters to overfit. A backtest blocks `run_bot`'s main
+  loop for its duration — accepted as a deliberate trade-off for this
+  single-process engine rather than adding a second worker process.
 
 ## Security notes
 

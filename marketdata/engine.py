@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from core.models import AccountSnapshot, BotHeartbeat, Tick
 from core.settings_store import get_setting
-from marketdata.models import CandleBar
+from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import TIMEFRAMES
 
 STALE_AFTER_SECONDS = 10
@@ -32,8 +32,35 @@ def update_account_snapshot(client):
             "equity": account.equity,
             "currency": account.currency,
             "peak_equity": max(existing_peak, account.equity),
+            "margin_used": account.margin,
+            "margin_free": account.margin_free,
+            "margin_level_pct": account.margin_level,
+            "leverage": account.leverage,
         },
     )
+
+
+def refresh_symbol_specs(client, symbols):
+    """Caches static broker metadata (FR-ANL money/distance math, done in
+    the web process from this cache rather than a live MT5 call).
+    """
+    by_name = {s.name: s for s in client.symbols_get()}
+    for symbol in symbols:
+        info = by_name.get(symbol)
+        if info is None:
+            continue
+        SymbolSpec.objects.update_or_create(
+            symbol=symbol,
+            defaults={
+                "point": info.point,
+                "contract_size": info.contract_size,
+                "tick_value": info.tick_value,
+                "trade_stops_level": info.trade_stops_level,
+                "volume_min": info.volume_min,
+                "volume_max": info.volume_max,
+                "volume_step": info.volume_step,
+            },
+        )
 
 
 def refresh_candles(client, symbols, timeframes=TIMEFRAMES, count=300):

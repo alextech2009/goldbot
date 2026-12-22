@@ -5,10 +5,7 @@ from dashboard import views
 app_name = "dashboard"
 
 PLACEHOLDER_PAGES = [
-    ("history", "History & Analytics"),
     ("goal", "Goal"),
-    ("ai-report-card", "AI Report Card"),
-    ("backtest", "Backtest"),
     ("accounts", "Accounts"),
     ("settings", "Settings"),
     ("logs", "Logs"),
@@ -20,6 +17,9 @@ urlpatterns = [
     path("trade/", views.TradeView.as_view(), name="trade"),
     path("news/", views.NewsView.as_view(), name="news"),
     path("briefing/", views.BriefingView.as_view(), name="briefing"),
+    path("history/", views.HistoryView.as_view(), name="history"),
+    path("ai-report-card/", views.AiReportCardView.as_view(), name="ai_report_card"),
+    path("backtest/", views.BacktestView.as_view(), name="backtest"),
 ] + [
     path(
         f"{slug}/",

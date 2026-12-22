@@ -21,3 +21,20 @@ class CandleBar(models.Model):
             models.UniqueConstraint(fields=["symbol", "timeframe", "time"], name="unique_candle_bar")
         ]
         ordering = ["time"]
+
+
+class SymbolSpec(models.Model):
+    """A symbol's static broker metadata (point, contract size, etc.),
+    cached by run_bot so the web process can do money/distance/sizing math
+    (FR-ANL) without an MT5 round trip — only run_bot calls `symbols_get()`.
+    """
+
+    symbol = models.CharField(max_length=20, unique=True)
+    point = models.FloatField()
+    contract_size = models.FloatField()
+    tick_value = models.FloatField()
+    trade_stops_level = models.IntegerField()
+    volume_min = models.FloatField()
+    volume_max = models.FloatField()
+    volume_step = models.FloatField()
+    updated_at = models.DateTimeField(auto_now=True)

@@ -1,0 +1,117 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Setup — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h1 style="margin-top:0;">Welcome to GoldBot</h1>
+    <p class="text-muted">
+      <strong>GoldBot is a decision-support and automation tool. It does not
+      promise or imply profits. Trading carries a real risk of loss, and you
+      can lose some or all of the money in your account. Nothing here is
+      financial advice.</strong> A few quick steps and you'll be running in
+      demo mode.
+    </p>
+  </div>
+
+  {% if recovery_code %}
+    <div class="card" style="margin-bottom:16px;border-color:var(--accent);">
+      <h2 style="margin-top:0;">Your one-time recovery code</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Save this somewhere safe now — it will not be shown again.
+      </p>
+      <p style="font-size:1.4rem;font-weight:700;letter-spacing:2px;font-family:monospace;">{{ recovery_code }}</p>
+    </div>
+  {% endif %}
+
+  {% if needs_login %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">1–2. Accept the disclaimer and create your login</h2>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="create_login">
+        <div class="field-group"><label><input type="checkbox" required> I understand the risk disclaimer above.</label></div>
+        <div class="field-group"><label>Username</label><input type="text" name="username" required style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label>Password</label><input type="password" name="password1" required style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label>Confirm password</label><input type="password" name="password2" required style="width:100%;padding:8px;"></div>
+        <button type="submit" class="btn btn-buy">Create login</button>
+      </form>
+    </div>
+  {% else %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">3. Connect a demo MT5 account</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        <strong>Test connection</strong> shows the demo/live status, balance,
+        currency and leverage once the bot engine has processed it — see the
+        <a href="{% url 'dashboard:accounts' %}">Accounts page</a>. Saving
+        here queues it as the active account straight away.
+      </p>
+      {% if accounts %}
+        <p class="text-green">{{ accounts|length }} account(s) already saved — manage them on the Accounts page.</p>
+      {% endif %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="add_mt5_account">
+        <div class="field-group"><label>Nickname</label><input type="text" name="nickname" placeholder="e.g. Exness demo" style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label>Account number</label><input type="text" name="login" style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label>Password</label><input type="password" name="password" style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label>Server</label><input type="text" name="server" placeholder="e.g. Exness-MT5Trial" style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label>Terminal path (optional, Windows only)</label><input type="text" name="terminal_path" style="width:100%;padding:8px;"></div>
+        <div class="field-group"><label><input type="checkbox" name="is_demo" checked> Demo account</label></div>
+        <button type="submit" class="btn btn-buy">Save and connect</button>
+      </form>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">4. API keys</h2>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="api_keys">
+        <div class="field-group">
+          <label>Finnhub API key (<a href="https://finnhub.io/register" target="_blank" rel="noopener">get a free key</a>)</label>
+          <input type="password" name="news_finnhub_api_key" style="width:100%;padding:8px;">
+        </div>
+        <div class="field-group">
+          <label>Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">get a free key</a>)</label>
+          <input type="password" name="ai_gemini_api_key" style="width:100%;padding:8px;">
+        </div>
+        <button type="submit" class="btn btn-secondary">Save keys</button>
+      </form>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">5. Preferences</h2>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="preferences">
+        <div class="field-group">
+          <label>Display currency</label>
+          <select name="display_currency" style="width:100%;padding:8px;">
+            <option value="usd" {% if display_currency == "usd" %}selected{% endif %}>USD only</option>
+            <option value="ngn" {% if display_currency == "ngn" %}selected{% endif %}>NGN only</option>
+            <option value="both" {% if display_currency == "both" %}selected{% endif %}>Both</option>
+          </select>
+        </div>
+        <div class="field-group"><label>USD → NGN rate</label><input type="number" step="any" name="fx_usd_ngn_rate" value="{{ fx_usd_ngn_rate }}" style="width:100%;padding:8px;"></div>
+        <div class="field-group">
+          <label>Risk profile</label>
+          <select name="risk_profile" style="width:100%;padding:8px;">
+            <option value="">Leave as-is</option>
+            <option value="conservative">Conservative</option>
+            <option value="standard">Standard</option>
+          </select>
+        </div>
+        <div class="field-group"><label>Active symbols (comma-separated)</label><input type="text" name="active_symbols" value="{{ active_symbols|join:", " }}" style="width:100%;padding:8px;"></div>
+        <button type="submit" class="btn btn-secondary">Save preferences</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">6. Finish</h2>
+      <p class="text-muted" style="font-size:0.85rem;">GoldBot starts in demo mode — live trading stays off until you explicitly enable it on the Settings page.</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="step" value="finish">
+        <button type="submit" class="btn btn-buy">Finish setup</button>
+      </form>
+    </div>
+  {% endif %}
+{% endblock %}

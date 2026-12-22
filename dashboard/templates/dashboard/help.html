@@ -1,0 +1,75 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Help — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h1 style="margin-top:0;">Getting started</h1>
+
+    <h2>1. Install MetaTrader 5</h2>
+    <p>Download MT5 from your broker's website (e.g. Exness) and install it.
+      On Windows, run the installer and open MT5 once so it creates its data folder.</p>
+
+    <h2>2. Open a demo account</h2>
+    <p>In MT5: File → Open an Account → choose your broker's server →
+      "Open a demo account" → fill in the form. Note the account number,
+      password and server name shown at the end — you'll need them on the
+      <a href="{% url 'dashboard:accounts' %}">Accounts page</a>.</p>
+
+    <h2>3. Enable Algo Trading</h2>
+    <p>In MT5, click the "Algo Trading" button in the toolbar so it turns
+      green. Without this, MT5 refuses every order GoldBot sends — if a
+      trade fails with "AutoTrading disabled by client", this is the fix.</p>
+
+    <h2>4. Get free API keys</h2>
+    <p><strong>Finnhub</strong> (news headlines): sign up free at
+      <a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a>,
+      copy your API key from the dashboard, paste it on the
+      <a href="{% url 'dashboard:settings' %}">Settings page</a>.</p>
+    <p><strong>Gemini</strong> (AI scoring, trade plans, briefings): get a free
+      key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>,
+      paste it on the Settings page the same way.</p>
+
+    <h2>5. Reading each page</h2>
+    <ul>
+      <li><strong>Overview</strong> — balance, equity, P/L, bot/MT5 connection status, live chart.</li>
+      <li><strong>Trade</strong> — manual buy/sell, and a full trade impact preview before you submit anything.</li>
+      <li><strong>News</strong> — headline cards, impact scores, and a live news-score gauge per symbol.</li>
+      <li><strong>Briefing</strong> — the AI's current read on each symbol: drivers, scenarios, key levels.</li>
+      <li><strong>History &amp; Analytics</strong> — your trade record, win rate, profit factor, and more.</li>
+      <li><strong>AI Report Card</strong> — how accurate the AI's calls have actually been so far.</li>
+      <li><strong>Backtest</strong> — run the real strategy over past MT5 history.</li>
+      <li><strong>Accounts</strong> — add, test and switch between MT5 accounts.</li>
+      <li><strong>Settings</strong> — every tunable value, API keys, live trading, and the kill switch.</li>
+      <li><strong>Logs</strong> — why the bot took, or skipped, every trade; the security audit trail.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Glossary</h2>
+    <dl>
+      <dt><strong>ATR (Average True Range)</strong></dt>
+      <dd>How much a symbol typically moves in one candle — used to size stops and targets so they fit the current volatility.</dd>
+      <dt><strong>Spread</strong></dt>
+      <dd>The gap between the buy and sell price right now — a cost on every trade, paid the moment it opens.</dd>
+      <dt><strong>Lot</strong></dt>
+      <dd>The trade size unit MT5 uses (1.0 lot = 100,000 units of the base currency for forex pairs, 100 oz for gold here).</dd>
+      <dt><strong>Drawdown</strong></dt>
+      <dd>How far equity has fallen from its highest point so far — the key number the kill switch watches.</dd>
+      <dt><strong>R (R-multiple)</strong></dt>
+      <dd>Profit or loss measured in units of what was risked — a trade that made twice what it risked is "+2R".</dd>
+      <dt><strong>Pip</strong></dt>
+      <dd>A standard small price increment in forex (usually the 4th decimal place) — distinct from a "point", the smallest price step MT5 itself reports.</dd>
+      <dt><strong>Margin level</strong></dt>
+      <dd>Equity divided by margin used, as a percentage — the broker's own "how much room is left" number.</dd>
+      <dt><strong>Profit factor</strong></dt>
+      <dd>Gross profit divided by gross loss — above 1 means the winners outweigh the losers overall.</dd>
+      <dt><strong>Expectancy</strong></dt>
+      <dd>The average profit or loss per trade, across every trade taken.</dd>
+      <dt><strong>Reward:risk</strong></dt>
+      <dd>How much a trade stands to make compared with what it risks — 2:1 means the target is twice as far as the stop.</dd>
+      <dt><strong>ADX</strong></dt>
+      <dd>A trend-strength indicator — low ADX usually means a choppy, directionless market.</dd>
+      <dt><strong>RSI</strong></dt>
+      <dd>A momentum indicator (0-100) — very high or low readings flag an overbought or oversold market.</dd>
+    </dl>
+  </div>
+{% endblock %}

@@ -1,9 +1,15 @@
 import csv
+import secrets
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model, login
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.http import HttpResponse
-from django.shortcuts import redirect, render
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
@@ -13,8 +19,13 @@ from ai.models import Briefing
 from ai.report_card import accuracy_by_direction, accuracy_by_symbol, calibration_buckets, call_budget_status, scenario_accuracy
 from analysis.trade_impact import analyze_trade
 from backtest.models import BacktestRun
-from core.models import AccountSnapshot, Command, Tick
-from core.settings_store import get_setting
+from core.backups import create_backup, list_backups, restore_backup
+from core.models import AccountSnapshot, AuditLog, BrokerAccount, Command, NotificationEvent, RecoveryCode, Tick
+from core.secrets_store import get_secret, set_secret
+from core.settings_schema import SETTINGS_SCHEMA
+from core.settings_store import get_setting, set_setting
+from dashboard.reauth import password_confirmed
+from execution.accounts import set_account_password
 from execution.sizing import calculate_volume
 from journal.analytics import trade_csv_rows, trade_summary
 from journal.models import Trade
@@ -22,6 +33,7 @@ from marketdata.models import CandleBar, SymbolSpec
 from news.calendar_meaning import meaning_for_event
 from news.models import CalendarEvent, Headline, NewsScoreSnapshot
 from news.symbols import CANONICAL_SYMBOLS
+from risk.settings_gate import set_risk_setting
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
 from strategy.models import Signal
@@ -301,3 +313,366 @@ class BacktestView(LoginRequiredMixin, View):
             BacktestRun.objects.create(symbol=symbol, months=max(1, min(months, 6)), requested_by=request.user)
             messages.success(request, f"Queued a {months}-month backtest for {symbol}.")
         return redirect(reverse("dashboard:backtest"))
+
+
+class AccountsView(LoginRequiredMixin, View):
+    """FR-SET-03: add/edit/delete MT5 accounts, Test connection, Set as
+    active. The dashboard can't call MT5 itself, so Test/Set active queue
+    a Command for run_bot and the result shows up on the next page load.
+    """
+
+    template_name = "dashboard/accounts.html"
+
+    def get(self, request):
+        context = {
+            "accounts": BrokerAccount.objects.all(),
+            "recent_commands": Command.objects.filter(action__in=["test_account", "switch_account"])[:10],
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request):
+        action = request.POST.get("action")
+
+        if action == "add":
+            account = BrokerAccount(
+                nickname=request.POST.get("nickname", "").strip() or "MT5 account",
+                login=request.POST.get("login", "0").strip() or 0,
+                server=request.POST.get("server", "").strip(),
+                terminal_path=request.POST.get("terminal_path", "").strip(),
+                is_demo=request.POST.get("is_demo") == "on",
+            )
+            set_account_password(account, request.POST.get("password", ""))
+            account.save()
+            AuditLog.objects.create(user=request.user, action="account_added", detail=account.nickname)
+            messages.success(request, f"Added {account.nickname}.")
+        elif action == "edit":
+            account = get_object_or_404(BrokerAccount, pk=request.POST.get("account_id"))
+            account.nickname = request.POST.get("nickname", account.nickname).strip()
+            account.login = request.POST.get("login", account.login).strip()
+            account.server = request.POST.get("server", account.server).strip()
+            account.terminal_path = request.POST.get("terminal_path", "").strip()
+            account.is_demo = request.POST.get("is_demo") == "on"
+            new_password = request.POST.get("password", "")
+            if new_password:
+                set_account_password(account, new_password)
+            account.save()
+            AuditLog.objects.create(user=request.user, action="account_edited", detail=account.nickname)
+            messages.success(request, f"Updated {account.nickname}.")
+        elif action == "delete":
+            account = get_object_or_404(BrokerAccount, pk=request.POST.get("account_id"))
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to delete an account.")
+                return redirect(reverse("dashboard:accounts"))
+            nickname = account.nickname
+            account.delete()
+            AuditLog.objects.create(user=request.user, action="account_deleted", detail=nickname)
+            messages.success(request, f"Deleted {nickname}.")
+        elif action == "test":
+            account = get_object_or_404(BrokerAccount, pk=request.POST.get("account_id"))
+            Command.objects.create(created_by=request.user, action="test_account", account=account)
+            messages.success(request, f"Queued a connection test for {account.nickname}.")
+        elif action == "set_active":
+            account = get_object_or_404(BrokerAccount, pk=request.POST.get("account_id"))
+            Command.objects.create(created_by=request.user, action="switch_account", account=account)
+            messages.success(request, f"Queued switching to {account.nickname}.")
+        else:
+            messages.error(request, "Unknown action.")
+
+        return redirect(reverse("dashboard:accounts"))
+
+
+class SettingsView(LoginRequiredMixin, View):
+    """FR-SET-07: every tunable setting, grouped and described, with a
+    Reset to defaults button. Risk settings are routed through
+    risk/settings_gate.py's FR-RISK-19 tighten-now/loosen-next-day rule.
+    Live trading and the kill-switch reset are sensitive actions
+    (NFR-SEC-03) gated behind re-entering your password.
+    """
+
+    template_name = "dashboard/settings.html"
+
+    def get(self, request):
+        context = {
+            "groups": SETTINGS_SCHEMA,
+            "values": {f.key: get_setting(f.key) for f in (field for group in SETTINGS_SCHEMA for field in group.fields)},
+            "live_trading_enabled": get_setting("live_trading_enabled"),
+            "kill_switch_locked": get_setting("risk_kill_switch_locked"),
+            "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
+            "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request):
+        action = request.POST.get("action", "save")
+
+        if action == "reset_defaults":
+            from config import DEFAULTS
+            for field in (f for group in SETTINGS_SCHEMA for f in group.fields):
+                if field.is_risk:
+                    set_risk_setting(field.key, DEFAULTS[field.key], user=request.user)
+                else:
+                    set_setting(field.key, DEFAULTS[field.key], user=request.user)
+            messages.success(request, "All settings reset to their defaults.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "save_keys":
+            finnhub_key = request.POST.get("news_finnhub_api_key", "").strip()
+            gemini_key = request.POST.get("ai_gemini_api_key", "").strip()
+            if finnhub_key:
+                set_secret("news_finnhub_api_key", finnhub_key, user=request.user)
+                messages.success(request, "Finnhub API key saved.")
+            if gemini_key:
+                set_secret("ai_gemini_api_key", gemini_key, user=request.user)
+                messages.success(request, "Gemini API key saved.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "toggle_live":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to change live trading.")
+                return redirect(reverse("dashboard:settings"))
+            enable = request.POST.get("live_trading_enabled") == "on"
+            set_setting("live_trading_enabled", enable, user=request.user)
+            AuditLog.objects.create(user=request.user, action="live_trading_changed", detail=f"enabled={enable}")
+            messages.success(request, "Live trading enabled." if enable else "Live trading disabled.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "reset_kill_switch":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to reset the kill switch.")
+                return redirect(reverse("dashboard:settings"))
+            set_setting("risk_kill_switch_locked", False, user=request.user)
+            AuditLog.objects.create(user=request.user, action="kill_switch_reset", detail="")
+            messages.success(request, "Kill switch reset — the bot can trade again.")
+            return redirect(reverse("dashboard:settings"))
+
+        # Plain save: one or more ordinary (non-risk) or risk settings from the form.
+        for field in (f for group in SETTINGS_SCHEMA for f in group.fields):
+            if field.key not in request.POST:
+                continue
+            raw = request.POST.get(field.key)
+            if field.kind == "bool":
+                value = raw == "on"
+            elif field.kind == "int":
+                value = int(raw)
+            elif field.kind == "float":
+                value = float(raw)
+            elif field.kind == "symbol_list":
+                value = [s.strip() for s in raw.split(",") if s.strip()]
+            else:
+                value = raw
+            if field.is_risk:
+                set_risk_setting(field.key, value, user=request.user)
+            else:
+                set_setting(field.key, value, user=request.user)
+        messages.success(request, "Settings saved.")
+        return redirect(reverse("dashboard:settings"))
+
+
+class BackupsView(LoginRequiredMixin, View):
+    """FR-SET-08: Backup now, Restore (password-gated — NFR-SEC-03),
+    automatic daily backups (run by run_bot, see core/backups.py) keeping
+    the last 7. A pure database-file operation, so unlike MT5 this is
+    safe for the dashboard process to do directly.
+    """
+
+    template_name = "dashboard/backups.html"
+
+    def get(self, request):
+        return render(request, self.template_name, {"backups": list_backups()})
+
+    def post(self, request):
+        action = request.POST.get("action")
+        if action == "backup_now":
+            path = create_backup()
+            AuditLog.objects.create(user=request.user, action="backup_created", detail=path.name)
+            messages.success(request, f"Backup created: {path.name}")
+        elif action == "restore":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to restore a backup.")
+                return redirect(reverse("dashboard:backups"))
+            filename = request.POST.get("filename", "")
+            backup_path = next((p for p in list_backups() if p.name == filename), None)
+            if backup_path is None:
+                messages.error(request, "That backup no longer exists.")
+            else:
+                restore_backup(backup_path)
+                AuditLog.objects.create(user=request.user, action="backup_restored", detail=filename)
+                messages.success(request, f"Restored {filename}. Restart GoldBot now for the change to take full effect.")
+        else:
+            messages.error(request, "Unknown action.")
+        return redirect(reverse("dashboard:backups"))
+
+
+class LogsView(LoginRequiredMixin, TemplateView):
+    """FR-DASH-15: a filterable decision log (every skip and rejection, from
+    strategy.models.Signal) plus the read-only security audit log
+    (NFR-SEC-08).
+    """
+
+    template_name = "dashboard/logs.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        signals = Signal.objects.all()
+        symbol = self.request.GET.get("symbol", "").strip()
+        outcome = self.request.GET.get("outcome", "").strip()
+        if symbol:
+            signals = signals.filter(symbol=symbol)
+        if outcome == "took_trade":
+            signals = signals.filter(took_trade=True)
+        elif outcome == "skipped":
+            signals = signals.filter(took_trade=False)
+
+        context["active_symbols"] = get_setting("active_symbols")
+        context["symbol_filter"] = symbol
+        context["outcome_filter"] = outcome
+        context["signals"] = signals[:200]
+        context["audit_log"] = AuditLog.objects.all()[:100]
+        return context
+
+
+class HelpView(LoginRequiredMixin, TemplateView):
+    """FR-DASH-22: step-by-step guides and a glossary of trading terms."""
+
+    template_name = "dashboard/help.html"
+
+
+@login_required
+def notifications_poll(request):
+    """FR-DASH-19: polled every few seconds by notifications.js on every
+    page so a toast/sound/desktop notification can show up no matter where
+    you're looking. Simple id-cursor pagination, same idea as
+    marketdata.engine.build_snapshot's last-seen-id tick diffing.
+    """
+    since_id = int(request.GET.get("since", 0) or 0)
+    events = list(NotificationEvent.objects.filter(pk__gt=since_id).order_by("id")[:20])
+    return JsonResponse({
+        "events": [
+            {"id": e.id, "kind": e.kind, "symbol": e.symbol, "message": e.message, "created_at": e.created_at.isoformat()}
+            for e in events
+        ],
+        "last_id": events[-1].id if events else since_id,
+    })
+
+
+_RECOVERY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I — easy to transcribe
+
+
+def _generate_recovery_code() -> str:
+    return "-".join("".join(secrets.choice(_RECOVERY_CODE_ALPHABET) for _ in range(4)) for _ in range(3))
+
+
+class SetupWizardView(View):
+    """FR-SET-02's first-run wizard. Reachable any time, but only actually
+    gates anything (via core.middleware.FirstRunRedirectMiddleware) when no
+    dashboard user exists yet at all — see that middleware's docstring for
+    why a hard redirect anywhere else would be unsafe. Built as one guided
+    page with numbered sections rather than a session-backed multi-step
+    flow: same information collected, far less state to get wrong, and
+    NFR-USE-01 only cares about total time, not step mechanics.
+
+    The one-time recovery code shown at account creation is real (a random
+    code whose hash is kept, nothing else) but there is no "use this code
+    to reset your password" flow yet — a reasonable follow-up, deferred
+    here to keep this phase's scope contained.
+    """
+
+    template_name = "dashboard/setup_wizard.html"
+
+    def get(self, request):
+        if get_setting("setup_wizard_completed") and request.user.is_authenticated:
+            return redirect(reverse("dashboard:overview"))
+        context = {
+            "needs_login": not get_user_model().objects.exists(),
+            "accounts": BrokerAccount.objects.all() if request.user.is_authenticated else [],
+            "active_symbols": get_setting("active_symbols"),
+            "display_currency": get_setting("display_currency"),
+            "fx_usd_ngn_rate": get_setting("fx_usd_ngn_rate"),
+            "recovery_code": request.session.pop("recovery_code_shown", None),
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request):
+        step = request.POST.get("step")
+
+        if step == "create_login":
+            if get_user_model().objects.exists():
+                messages.error(request, "A login already exists — sign in instead.")
+                return redirect(reverse("login"))
+            username = request.POST.get("username", "").strip()
+            password1 = request.POST.get("password1", "")
+            password2 = request.POST.get("password2", "")
+            if not username or password1 != password2:
+                messages.error(request, "Check your username and that both passwords match.")
+                return redirect(reverse("dashboard:setup_wizard"))
+            try:
+                validate_password(password1)
+            except ValidationError as exc:
+                messages.error(request, " ".join(exc.messages))
+                return redirect(reverse("dashboard:setup_wizard"))
+
+            user = get_user_model().objects.create_user(
+                username=username, password=password1, is_staff=True, is_superuser=True,
+            )
+            recovery_code = _generate_recovery_code()
+            RecoveryCode.objects.create(user=user, code_hash=make_password(recovery_code))
+            login(request, user)
+            AuditLog.objects.create(user=user, action="account_created", detail=username)
+            request.session["recovery_code_shown"] = recovery_code
+            messages.success(request, "Account created. Save your recovery code below — it won't be shown again.")
+            return redirect(reverse("dashboard:setup_wizard"))
+
+        if not request.user.is_authenticated:
+            messages.error(request, "Sign in to continue setup.")
+            return redirect(reverse("login"))
+
+        if step == "add_mt5_account":
+            account = BrokerAccount(
+                nickname=request.POST.get("nickname", "").strip() or "MT5 account",
+                login=request.POST.get("login", "0").strip() or 0,
+                server=request.POST.get("server", "").strip(),
+                terminal_path=request.POST.get("terminal_path", "").strip(),
+                is_demo=request.POST.get("is_demo", "on") == "on",
+            )
+            set_account_password(account, request.POST.get("password", ""))
+            account.save()
+            Command.objects.create(created_by=request.user, action="switch_account", account=account)
+            messages.success(request, f"Added {account.nickname} and queued it as the active account.")
+            return redirect(reverse("dashboard:setup_wizard"))
+
+        if step == "api_keys":
+            finnhub_key = request.POST.get("news_finnhub_api_key", "").strip()
+            gemini_key = request.POST.get("ai_gemini_api_key", "").strip()
+            if finnhub_key:
+                set_secret("news_finnhub_api_key", finnhub_key, user=request.user)
+            if gemini_key:
+                set_secret("ai_gemini_api_key", gemini_key, user=request.user)
+            messages.success(request, "API keys saved.")
+            return redirect(reverse("dashboard:setup_wizard"))
+
+        if step == "preferences":
+            set_setting("display_currency", request.POST.get("display_currency", "both"), user=request.user)
+            set_setting("fx_usd_ngn_rate", float(request.POST.get("fx_usd_ngn_rate", 1500.0)), user=request.user)
+            symbols = [s.strip() for s in request.POST.get("active_symbols", "").split(",") if s.strip()]
+            if symbols:
+                set_setting("active_symbols", symbols, user=request.user)
+            risk_profile = request.POST.get("risk_profile", "")
+            if risk_profile == "conservative":
+                set_risk_setting("max_risk_pct", 1.0, user=request.user)
+                set_risk_setting("daily_loss_pct", 3.0, user=request.user)
+                set_risk_setting("reward_min", 2.0, user=request.user)
+            elif risk_profile == "standard":
+                set_risk_setting("max_risk_pct", 2.0, user=request.user)
+                set_risk_setting("daily_loss_pct", 5.0, user=request.user)
+                set_risk_setting("reward_min", 1.5, user=request.user)
+            messages.success(request, "Preferences saved.")
+            return redirect(reverse("dashboard:setup_wizard"))
+
+        if step == "finish":
+            set_setting("setup_wizard_completed", True, user=request.user)
+            AuditLog.objects.create(user=request.user, action="setup_wizard_completed", detail="")
+            messages.success(request, "Setup complete — GoldBot is running in demo mode.")
+            return redirect(reverse("dashboard:overview"))
+
+        messages.error(request, "Unknown setup step.")
+        return redirect(reverse("dashboard:setup_wizard"))

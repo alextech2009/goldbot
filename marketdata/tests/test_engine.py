@@ -122,6 +122,13 @@ def test_build_snapshot_bot_online_reflects_recent_heartbeat():
 
 
 @pytest.mark.django_db
+def test_build_snapshot_reports_the_heartbeat_detail_message():
+    BotHeartbeat.beat(mt5_connected=False, detail="Reconnecting to MT5… attempt 3")
+    snapshot = build_snapshot({})
+    assert snapshot["heartbeat_detail"] == "Reconnecting to MT5… attempt 3"
+
+
+@pytest.mark.django_db
 def test_build_snapshot_bot_offline_when_heartbeat_stale():
     BotHeartbeat.objects.create(pk=1, last_seen=timezone.now() - timezone.timedelta(minutes=5), mt5_connected=True)
     snapshot = build_snapshot({})

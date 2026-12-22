@@ -85,4 +85,8 @@ DEFAULTS = {
     # --- Backtester (FR-EXEC-07)
     "backtest_spread_points": {"XAUUSDm": 30, "EURUSDm": 15},
     "backtest_commission_per_lot": 7.0,  # round-turn $ per 1.0 lot
+    # --- Setup wizard & notifications (FR-SET-02, FR-DASH-19)
+    "setup_wizard_completed": False,
+    "notifications_sound_enabled": True,
+    "notifications_desktop_enabled": True,
 }

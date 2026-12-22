@@ -14,6 +14,7 @@ logs a Signal row, per FR-STRAT's "every decision is logged" requirement.
 from django.utils import timezone
 
 from ai.models import TradePlan
+from core.notifications import notify
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
 from journal.models import Trade
@@ -115,6 +116,9 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
     _log_signal(
         symbol, "Trade opened." if not is_manual else "Manual trade opened.", direction=signal.direction,
         took_trade=True, entry_price=signal.entry_price, sl_price=signal.sl_price, tp_price=signal.tp_price,
+    )
+    notify(
+        "trade_opened", f"{signal.direction.upper()} {symbol} opened at {signal.entry_price:.5g}.", symbol=symbol,
     )
     return trade
 

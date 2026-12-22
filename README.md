@@ -25,7 +25,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 | 4 | Strategy + execution + journal | ✅ Done |
 | 5 | News, calendar, AI scoring, briefing | ✅ Done |
 | 6 | Trade impact analysis, AI report card, analytics, backtester | ✅ Done |
-| 7 | Setup wizard, accounts page, backups, help | ⏳ |
+| 7 | Setup wizard, accounts page, settings, backups, logs, help, notifications | ✅ Done |
 | 8 | Packaging (installer, launcher, tray, portable mode) | ⏳ |
 | 9 | Hardening pass | ⏳ |
 
@@ -277,13 +277,10 @@ existing rules even if every external service is down.
   `Command` for `run_bot`, the same pattern as the Trade page's controls.
 - API keys (`news_finnhub_api_key`, `ai_gemini_api_key`) are stored
   encrypted via `core/secrets_store.py` on top of the existing settings
-  table. There's no Settings-page UI for them yet (coming in Phase 7) —
-  set them for now via `manage.py shell`:
-  ```python
-  from core.secrets_store import set_secret
-  set_secret("news_finnhub_api_key", "your-key-here")
-  set_secret("ai_gemini_api_key", "your-key-here")
-  ```
+  table, and are set from the dashboard's **Settings** page or the
+  **Setup wizard** (Phase 7) — see below. There are no "Test" buttons for
+  these keys yet; that's a documented, deliberate scope reduction (see the
+  Phase 7 section).
 
 ## Trade impact analysis, AI report card, history & analytics, backtester
 
@@ -368,6 +365,95 @@ cached leverage instead of a live `order_calc_margin()`) it's documented in
   engine has no parameters to overfit. A backtest blocks `run_bot`'s main
   loop for its duration — accepted as a deliberate trade-off for this
   single-process engine rather than adding a second worker process.
+
+## Setup wizard, accounts, settings, backups, logs, help & notifications
+
+Phase 7 is GoldBot's "day-to-day operations" layer: the first-run wizard
+that gets a brand-new install going, multi-account management, every
+tunable setting in one place, database backups, the decision/audit logs,
+an in-app help guide, and live toast/sound/desktop notifications.
+
+- **Setup wizard** (`/setup/`, `FR-SET-02`) — reachable any time, but only
+  actually *gates* anything via `core.middleware.FirstRunRedirectMiddleware`,
+  which redirects an anonymous visitor to it **only when zero dashboard
+  users exist at all**. That narrow condition (rather than a hard check on
+  "has the wizard been completed") is deliberate: it's the only state no
+  real test or existing install starts from, so it can never interfere with
+  normal use, while still catching the one case that's otherwise unhandled
+  — a true first run, before anyone can even log in. Once a login exists, a
+  dismissible "Finish setting up your account" banner (shown on every page
+  except the wizard itself) covers the rest of `FR-SET-02`'s "shown until
+  completed" requirement. The wizard is one scrolling page with numbered
+  sections rather than a session-backed multi-step flow — same information
+  collected, far less state to get wrong:
+  1. Accept the risk disclaimer and create the one dashboard login
+     (`is_staff`/`is_superuser`, since there's only ever one operator).
+  2. A one-time **recovery code** is generated and shown exactly once (only
+     its hash, via `core.models.RecoveryCode`, is ever kept) — there is no
+     "use this code to reset your password" flow built yet; a reasonable
+     follow-up, deliberately deferred to keep this phase's scope contained.
+  3. Add a demo MT5 account (saved and queued as the active account
+     immediately).
+  4. API keys (Finnhub, Gemini) — no "Test" button yet (see below).
+  5. Preferences — display currency, USD→NGN rate, active symbols, and a
+     conservative/standard risk-profile preset.
+  6. Finish — marks setup complete; GoldBot is already running in demo mode
+     by default (`live_trading_enabled` defaults off).
+- **Accounts page** (`/accounts/`, `FR-SET-03`/`04`) — add, edit, delete,
+  **Test connection** and **Set as active** for any number of saved MT5
+  accounts (`core.models.BrokerAccount`, password encrypted the same way as
+  every other secret). The real MetaTrader5 package only ever holds one
+  connection per process (see `mt5/real_client.py`), so both Test and Set
+  active (`execution/accounts.py`) follow the same pattern: pause the bot,
+  disconnect, try the candidate account, record the result
+  (balance/currency/leverage/demo-or-live) on the account row, then always
+  reconnect to whatever was active before and resume the bot — a failed
+  switch never leaves the bot silently disconnected. The dashboard can't
+  call MT5 itself, so both actions queue a `Command` for `run_bot`, same as
+  every other MT5-touching control in this project.
+- **Settings page** (`/settings/`, `FR-SET-07`) — every tunable setting,
+  grouped and described (`core/settings_schema.py`, ~50 fields across 9
+  groups), with **Reset to defaults**. Risk settings route through
+  `risk/settings_gate.py`'s existing tighten-now/loosen-next-trading-day
+  rule (`FR-RISK-19`); live trading and the kill-switch reset are gated
+  behind re-entering your password (`dashboard/reauth.py`, `NFR-SEC-03`).
+  API keys are masked (only whether one is set is ever shown, `NFR-SEC-02`)
+  and a blank field on save never wipes an existing key.
+- **Backups page** (`/backups/`, `FR-SET-08`) — **Backup now**, a list of
+  existing backups, and a password-gated **Restore**. `core/backups.py`
+  uses SQLite's own `sqlite3.Connection.backup()` API rather than a raw
+  file copy, so it's safe to run against a live WAL-mode database; `run_bot`
+  takes one automatic backup a day and keeps the most recent 7.
+- **Logs page** (`/logs/`, `FR-DASH-15`) — the filterable strategy decision
+  log (every skip and take, with its reason, from `strategy.models.Signal`)
+  plus the read-only security audit log (`NFR-SEC-08`).
+- **Help page** (`/help/`, `FR-DASH-22`) — a step-by-step guide (installing
+  MT5, opening a demo account, enabling Algo Trading, getting free API
+  keys, what each page shows) and a glossary (ATR, spread, lot, drawdown, R,
+  pip, margin level, profit factor, expectancy, reward:risk, ADX, RSI).
+- **Notifications** (`FR-DASH-19`) — a toast (with optional sound and
+  browser desktop notification, both togglable in Settings) on every page,
+  for trade opened/closed, a stop-loss move, the kill switch engaging, a
+  daily/weekly loss limit being hit, and MT5 disconnect/reconnect.
+  `core/notifications.py::notify()` writes a `NotificationEvent` row;
+  `dashboard/static/dashboard/js/notifications.js` polls a small JSON
+  endpoint (`/notifications/poll/`) every 5 seconds from every page — a
+  plain polling endpoint rather than a new WebSocket consumer, since a few
+  seconds of latency is fine here and it keeps the moving parts down.
+- **A real gap found and fixed while building this**: `FR-RISK-09`'s
+  drawdown kill switch was only ever *read* (`risk/engine.py`'s
+  `is_drawdown_kill_switch_triggered`) — nothing in the whole codebase ever
+  actually called it or set `risk_kill_switch_locked`, so the "lock persists
+  until manually reset" behaviour the spec asks for had never actually been
+  wired up. Fixed with a new `risk/limit_monitor.py`, called from
+  `run_bot`'s loop every 30 seconds, which engages the kill switch (closing
+  all positions) when drawdown is breached, and also raises the daily/
+  weekly-loss-limit notifications this phase needed anyway — one fix
+  serving both `FR-RISK-09` and `FR-DASH-19`.
+- `run_bot` also gained reconnect-with-backoff (5s, doubling up to 120s)
+  when MT5 drops, connecting to whichever `BrokerAccount` is marked active
+  (falling back to the original mock dev credentials if none has been added
+  yet, so a fresh checkout still runs unchanged).
 
 ## Security notes
 

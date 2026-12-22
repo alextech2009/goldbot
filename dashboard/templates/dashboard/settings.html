@@ -1,0 +1,115 @@
+{% extends "dashboard/base.html" %}
+{% load dashboard_extras %}
+{% block title %}Settings — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h1 style="margin-top:0;">Settings</h1>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Every tunable value, with a description and a safe range (FR-SET-07).
+      A change to a risk setting (marked <span class="badge badge-pending">risk</span>)
+      that tightens a limit applies immediately; one that loosens a limit
+      only takes effect from the next trading day (FR-RISK-19).
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      {% for group in groups %}
+        <h2>{{ group.title }}</h2>
+        <p class="text-muted" style="font-size:0.82rem;margin-top:-8px;">{{ group.description }}</p>
+        {% for field in group.fields %}
+          <div class="field-group">
+            <label for="id_{{ field.key }}">
+              {{ field.label }}{% if field.is_risk %} <span class="badge badge-pending">risk</span>{% endif %}
+            </label>
+            <p class="text-muted" style="font-size:0.78rem;margin:2px 0 6px;">{{ field.help_text }}</p>
+            {% if field.kind == "bool" %}
+              <input type="checkbox" id="id_{{ field.key }}" name="{{ field.key }}"
+                {% if values|get_item:field.key %}checked{% endif %}>
+            {% elif field.kind == "choice" %}
+              <select id="id_{{ field.key }}" name="{{ field.key }}" style="width:100%;padding:8px;">
+                {% for value, display in field.choices %}
+                  <option value="{{ value }}" {% if value == values|get_item:field.key %}selected{% endif %}>{{ display }}</option>
+                {% endfor %}
+              </select>
+            {% elif field.kind == "symbol_list" %}
+              <input type="text" id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key|join:", " }}" style="width:100%;padding:8px;">
+            {% else %}
+              <input type="{% if field.kind == 'int' or field.kind == 'float' %}number{% else %}text{% endif %}"
+                {% if field.kind == 'float' %}step="any"{% endif %}
+                {% if field.min is not None %}min="{{ field.min }}"{% endif %}
+                {% if field.max is not None %}max="{{ field.max }}"{% endif %}
+                id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key }}" style="width:100%;padding:8px;">
+            {% endif %}
+          </div>
+        {% endfor %}
+      {% endfor %}
+      <button type="submit" class="btn btn-buy">Save settings</button>
+    </form>
+    <form method="post" style="margin-top:14px;" onsubmit="return confirm('Reset every setting to its default value?');">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="reset_defaults">
+      <button type="submit" class="btn btn-secondary">Reset to defaults</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">API keys</h2>
+    <p class="text-muted" style="font-size:0.82rem;">
+      Never shown again after saving (NFR-SEC-02). Finnhub:
+      <span class="{% if has_finnhub_key %}text-green{% else %}text-red{% endif %}">{{ has_finnhub_key|yesno:"configured,not set" }}</span>
+      · Gemini:
+      <span class="{% if has_gemini_key %}text-green{% else %}text-red{% endif %}">{{ has_gemini_key|yesno:"configured,not set" }}</span>
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_keys">
+      <div class="field-group">
+        <label>Finnhub API key (<a href="https://finnhub.io/register" target="_blank" rel="noopener">get a free key</a>)</label>
+        <input type="password" name="news_finnhub_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
+      </div>
+      <div class="field-group">
+        <label>Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">get a free key</a>)</label>
+        <input type="password" name="ai_gemini_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
+      </div>
+      <button type="submit" class="btn btn-secondary">Save keys</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Live trading</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Currently: <strong class="{% if live_trading_enabled %}text-green{% else %}text-red{% endif %}">{{ live_trading_enabled|yesno:"Enabled,Disabled" }}</strong>.
+      Requires {{ 20 }}+ completed demo trades (FR-RISK-20) and your password to change.
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="toggle_live">
+      <div class="field-group"><label><input type="checkbox" name="live_trading_enabled" {% if live_trading_enabled %}checked{% endif %}> Enable live trading</label></div>
+      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+      <button type="submit" class="btn btn-danger">Update live trading</button>
+    </form>
+  </div>
+
+  {% if kill_switch_locked %}
+    <div class="card" style="margin-bottom:16px;border-color:var(--red);">
+      <h2 style="margin-top:0;color:var(--red);">Kill switch engaged</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Drawdown from peak equity hit the configured limit (FR-RISK-09) — every
+        position was closed and new trades are blocked until this is reset.
+      </p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reset_kill_switch">
+        <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+        <button type="submit" class="btn btn-danger">Reset kill switch</button>
+      </form>
+    </div>
+  {% endif %}
+
+  <div class="card">
+    <h2 style="margin-top:0;">Backups</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Backup now, restore, and see the automatic daily backups (last 7 kept) on the
+      <a href="{% url 'dashboard:backups' %}">Backups page</a> (FR-SET-08).
+    </p>
+  </div>
+{% endblock %}

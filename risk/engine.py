@@ -269,6 +269,26 @@ def check_risk_08_weekly_loss_limit(request: TradeRequest, ctx: RiskContext) -> 
     return RuleResult("FR-RISK-08", False, f"Weekly loss limit reached: equity {ctx.equity:.2f} <= floor {floor:.2f}.")
 
 
+def is_daily_loss_limit_triggered(ctx: RiskContext) -> bool:
+    """The pure condition behind FR-RISK-07, exposed (like
+    is_drawdown_kill_switch_triggered below) so a periodic monitor can turn
+    "today's floor was breached" into a one-time notification rather than
+    only ever checking it live against a specific trade request.
+    """
+    pct = min(ctx.settings.get("daily_loss_pct", constants.HARD_CEILING_DAILY_LOSS_PCT),
+              constants.HARD_CEILING_DAILY_LOSS_PCT)
+    floor = ctx.today_start_balance * (1 - pct / 100)
+    return ctx.equity <= floor
+
+
+def is_weekly_loss_limit_triggered(ctx: RiskContext) -> bool:
+    """The pure condition behind FR-RISK-08 — see is_daily_loss_limit_triggered."""
+    pct = min(ctx.settings.get("weekly_loss_pct", constants.HARD_CEILING_WEEKLY_LOSS_PCT),
+              constants.HARD_CEILING_WEEKLY_LOSS_PCT)
+    floor = ctx.week_start_balance * (1 - pct / 100)
+    return ctx.equity <= floor
+
+
 def is_drawdown_kill_switch_triggered(ctx: RiskContext) -> bool:
     """The pure boolean condition behind FR-RISK-09, exposed so the Phase 4
     execution loop can decide when to actually engage the kill switch (close

@@ -287,6 +287,20 @@ def test_fr_risk_09_never_triggers_with_no_peak_recorded():
     assert not engine.is_drawdown_kill_switch_triggered(ctx)
 
 
+def test_fr_risk_07_trigger_helper_matches_check():
+    ctx = make_context(today_start_balance=10000.0, equity=9000.0)  # -10%, limit is 5%
+    assert engine.is_daily_loss_limit_triggered(ctx)
+    ctx_ok = make_context()
+    assert not engine.is_daily_loss_limit_triggered(ctx_ok)
+
+
+def test_fr_risk_08_trigger_helper_matches_check():
+    ctx = make_context(week_start_balance=10000.0, equity=8500.0)  # -15%, limit is 10%
+    assert engine.is_weekly_loss_limit_triggered(ctx)
+    ctx_ok = make_context()
+    assert not engine.is_weekly_loss_limit_triggered(ctx_ok)
+
+
 # --- FR-RISK-10: losing streak cooldown --------------------------------------
 
 def test_fr_risk_10_passes_below_streak_threshold():

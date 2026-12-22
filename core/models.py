@@ -113,9 +113,78 @@ class AccountSnapshot(models.Model):
     updated_at = models.DateTimeField(default=timezone.now)
 
 
+class RecoveryCode(models.Model):
+    """FR-SET-02's one-time recovery code, shown once when the dashboard
+    login is created during the setup wizard. Only its hash is kept —
+    exactly like a password, since showing it again is never possible and
+    nothing should need to.
+    """
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    code_hash = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class BrokerAccount(models.Model):
+    """A saved MT5 account (FR-SET-03): nickname, number, server, terminal
+    path, demo/live. Only one row may have is_active=True — that's the
+    account run_bot connects to on start (FR-SET-04). The password is
+    encrypted with the same Fernet key as every other secret
+    (core/crypto.py, NFR-SEC-01), never stored or shown in plain text.
+    """
+
+    nickname = models.CharField(max_length=100)
+    login = models.BigIntegerField()
+    password_encrypted = models.TextField()
+    server = models.CharField(max_length=100)
+    terminal_path = models.CharField(max_length=300, blank=True)
+    is_demo = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    # Written by run_bot after a Test connection / Set as active attempt
+    # (FR-SET-03) — the dashboard can't call MT5 itself, so these are the
+    # only way it learns the outcome.
+    last_test_at = models.DateTimeField(null=True, blank=True)
+    last_test_ok = models.BooleanField(null=True, blank=True)
+    last_test_detail = models.CharField(max_length=300, blank=True)
+    last_balance = models.FloatField(null=True, blank=True)
+    last_currency = models.CharField(max_length=8, blank=True)
+    last_leverage = models.IntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["nickname"]
+
+    def __str__(self):
+        return f"{self.nickname} ({self.login}@{self.server})"
+
+
+class NotificationEvent(models.Model):
+    """FR-DASH-19: trade opened/closed, SL moved, a loss limit or the kill
+    switch hit, and MT5 disconnects — written by run_bot the moment each
+    happens, polled by the dashboard so it can toast/sound/desktop-notify.
+    """
+
+    KIND_CHOICES = [
+        ("trade_opened", "Trade opened"), ("trade_closed", "Trade closed"),
+        ("sl_moved", "Stop loss moved"), ("kill_switch", "Kill switch engaged"),
+        ("daily_limit", "Daily loss limit hit"), ("weekly_limit", "Weekly loss limit hit"),
+        ("disconnected", "MT5 disconnected"), ("reconnected", "MT5 reconnected"),
+    ]
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, db_index=True)
+    symbol = models.CharField(max_length=20, blank=True)
+    message = models.CharField(max_length=300)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
 class Command(models.Model):
     """A request from the web process for the bot engine to act on —
-    manual Buy/Sell (FR-EXEC-04), Close all and Pause/Resume (FR-EXEC-05).
+    manual Buy/Sell (FR-EXEC-04), Close all and Pause/Resume (FR-EXEC-05),
+    testing or switching a broker account (FR-SET-03).
     Only run_bot talks to MT5 (architecture section 2), so the dashboard
     can't call it directly; it queues a Command here instead, and run_bot's
     loop picks it up, acts, and records the outcome.
@@ -124,6 +193,7 @@ class Command(models.Model):
     ACTION_CHOICES = [
         ("buy", "Buy"), ("sell", "Sell"), ("close_all", "Close all"),
         ("pause", "Pause"), ("resume", "Resume"), ("generate_briefing", "Generate briefing"),
+        ("test_account", "Test account connection"), ("switch_account", "Switch active account"),
     ]
     STATUS_CHOICES = [("pending", "Pending"), ("done", "Done"), ("failed", "Failed")]
 
@@ -131,6 +201,7 @@ class Command(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     action = models.CharField(max_length=20, choices=ACTION_CHOICES)
     symbol = models.CharField(max_length=20, blank=True)
+    account = models.ForeignKey(BrokerAccount, null=True, blank=True, on_delete=models.CASCADE)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending", db_index=True)
     result_detail = models.CharField(max_length=300, blank=True)
     processed_at = models.DateTimeField(null=True, blank=True)

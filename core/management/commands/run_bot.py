@@ -10,8 +10,11 @@ from django.core.management.base import BaseCommand
 from ai.jobs import evaluate_ai_accuracy, refresh_trade_plans_and_briefings
 from analysis.jobs import refresh_historical_stats
 from backtest.jobs import process_pending_backtests
+from core.backups import run_daily_backup_if_due
 from core.models import BotHeartbeat
+from core.notifications import notify
 from core.settings_store import get_setting
+from execution.accounts import get_account_password, get_active_account
 from execution.commands import process_pending_commands
 from execution.pipeline import consider_new_trade
 from execution.recovery import recover_open_positions
@@ -21,6 +24,7 @@ from marketdata.engine import (
 )
 from mt5.factory import get_client
 from news.jobs import refresh_calendar, refresh_headlines_and_scores
+from risk.limit_monitor import check_and_engage_limits
 
 ACCOUNT_REFRESH_SECONDS = 2
 CANDLE_REFRESH_SECONDS = 20
@@ -29,6 +33,24 @@ SIGNAL_REFRESH_SECONDS = 15  # FR-STRAT: no need to re-run the strategy at tick 
 MANAGE_TRADES_SECONDS = 5  # FR-EXEC-03
 SYMBOL_SPEC_REFRESH_SECONDS = 300  # broker metadata barely changes
 AI_ACCURACY_REFRESH_SECONDS = 900  # FR-AI-07
+LIMIT_CHECK_SECONDS = 30  # FR-RISK-09's kill switch + FR-RISK-07/08's one-time notification
+RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
+
+
+def _connect_client(client):
+    """Connects using the active BrokerAccount (FR-SET-03/04) if one has
+    been set up; falls back to the pre-FR-SET-03 dev/mock credentials so a
+    fresh checkout (and the whole existing test suite) still works before
+    the Accounts page has ever been used.
+    """
+    account = get_active_account()
+    if account is not None:
+        client.connect(
+            login=account.login, password=get_account_password(account),
+            server=account.server, terminal_path=account.terminal_path or None,
+        )
+    else:
+        client.connect(login=0, password="mock", server="GoldBot-Mock")
 
 
 class Command(BaseCommand):
@@ -37,9 +59,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         client = get_client()
         try:
-            # No BrokerAccount UI yet (that lands with FR-SET-03); a single
-            # dev/mock connection is used until the accounts page exists.
-            client.connect(login=0, password="mock", server="GoldBot-Mock")
+            _connect_client(client)
         except Exception as exc:
             self.stderr.write(self.style.ERROR(f"Could not connect to MT5: {exc}"))
             return
@@ -63,6 +83,9 @@ class Command(BaseCommand):
         last_symbol_spec_refresh = 0.0
         last_ai_accuracy_refresh = 0.0
         last_analysis_stats_refresh = 0.0
+        last_limit_check = 0.0
+        reconnect_attempts = 0
+        last_reconnect_attempt = 0.0
 
         while True:
             loop_start = time.monotonic()
@@ -70,6 +93,25 @@ class Command(BaseCommand):
             # NFR-REL-01: nothing in a single iteration is allowed to kill
             # this process — log the error and try again next tick.
             try:
+                if not client.is_connected():
+                    if reconnect_attempts == 0:
+                        notify("disconnected", "Lost connection to MT5. Reconnecting…")
+                    backoff = min(5 * (2 ** reconnect_attempts), RECONNECT_BACKOFF_MAX_SECONDS)
+                    if loop_start - last_reconnect_attempt >= backoff:
+                        reconnect_attempts += 1
+                        last_reconnect_attempt = loop_start
+                        detail = f"Reconnecting to MT5… attempt {reconnect_attempts}"
+                        try:
+                            _connect_client(client)
+                            notify("reconnected", "Reconnected to MT5.")
+                            reconnect_attempts = 0
+                        except Exception as exc:
+                            detail = f"{detail} ({exc})"
+                    BotHeartbeat.beat(mt5_connected=client.is_connected(), detail=detail)
+                    elapsed = time.monotonic() - loop_start
+                    time.sleep(max(0, interval - elapsed))
+                    continue
+
                 stream_ticks(client, symbols)
                 process_pending_commands(client)  # FR-EXEC-04/05 — manual trades, close all, pause/resume
 
@@ -123,7 +165,12 @@ class Command(BaseCommand):
                     refresh_historical_stats(client)
                     last_analysis_stats_refresh = loop_start
 
+                if loop_start - last_limit_check >= LIMIT_CHECK_SECONDS:  # FR-RISK-09, FR-DASH-19
+                    check_and_engage_limits(client)
+                    last_limit_check = loop_start
+
                 process_pending_backtests(client)  # FR-EXEC-07
+                run_daily_backup_if_due()  # FR-SET-08
 
                 BotHeartbeat.beat(mt5_connected=client.is_connected())
             except Exception as exc:

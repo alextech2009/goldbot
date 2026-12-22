@@ -1,0 +1,109 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Accounts — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h1 style="margin-top:0;">Broker accounts</h1>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Only one account trades at a time. <strong>Test connection</strong> and
+      <strong>Set as active</strong> queue a request for the bot engine — the
+      result shows up here once it's processed (FR-SET-03).
+    </p>
+
+    {% for account in accounts %}
+      <div class="card" style="margin:14px 0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <strong>{{ account.nickname }}</strong>
+            <span class="badge {% if account.is_demo %}badge-buy{% else %}badge-sell{% endif %}">
+              {{ account.is_demo|yesno:"Demo,Live" }}
+            </span>
+            {% if account.is_active %}<span class="badge badge-done">Active</span>{% endif %}
+          </div>
+          <span class="text-muted" style="font-size:0.82rem;">#{{ account.login }} @ {{ account.server }}</span>
+        </div>
+
+        {% if account.last_test_at %}
+          <p class="text-muted" style="font-size:0.82rem;margin:8px 0 0;">
+            Last test: {{ account.last_test_at|date:"M j, H:i" }} —
+            <span class="{% if account.last_test_ok %}text-green{% else %}text-red{% endif %}">{{ account.last_test_detail }}</span>
+            {% if account.last_balance %} · Balance {{ account.last_balance }} {{ account.last_currency }}, leverage 1:{{ account.last_leverage }}{% endif %}
+          </p>
+        {% endif %}
+
+        <div class="btn-row" style="margin-top:12px;">
+          <form method="post" style="flex:1;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="test">
+            <input type="hidden" name="account_id" value="{{ account.pk }}">
+            <button type="submit" class="btn btn-secondary" style="width:100%;">Test connection</button>
+          </form>
+          <form method="post" style="flex:1;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="set_active">
+            <input type="hidden" name="account_id" value="{{ account.pk }}">
+            <button type="submit" class="btn btn-buy" style="width:100%;" {% if account.is_active %}disabled{% endif %}>Set as active</button>
+          </form>
+        </div>
+
+        <details style="margin-top:12px;">
+          <summary class="text-muted" style="cursor:pointer;font-size:0.85rem;">Edit / delete</summary>
+          <form method="post" style="margin-top:10px;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="edit">
+            <input type="hidden" name="account_id" value="{{ account.pk }}">
+            <div class="field-group"><label>Nickname</label><input type="text" name="nickname" value="{{ account.nickname }}" style="width:100%;padding:8px;"></div>
+            <div class="field-group"><label>Account number</label><input type="text" name="login" value="{{ account.login }}" style="width:100%;padding:8px;"></div>
+            <div class="field-group"><label>Server</label><input type="text" name="server" value="{{ account.server }}" style="width:100%;padding:8px;"></div>
+            <div class="field-group"><label>Terminal path (optional, Windows only)</label><input type="text" name="terminal_path" value="{{ account.terminal_path }}" style="width:100%;padding:8px;"></div>
+            <div class="field-group"><label>New password (leave blank to keep the current one)</label><input type="password" name="password" style="width:100%;padding:8px;"></div>
+            <div class="field-group"><label><input type="checkbox" name="is_demo" {% if account.is_demo %}checked{% endif %}> Demo account</label></div>
+            <button type="submit" class="btn btn-secondary">Save changes</button>
+          </form>
+          <form method="post" style="margin-top:10px;" onsubmit="return confirm('Delete {{ account.nickname }}? This cannot be undone.');">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="account_id" value="{{ account.pk }}">
+            <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+            <button type="submit" class="btn btn-danger">Delete account</button>
+          </form>
+        </details>
+      </div>
+    {% empty %}
+      <p class="text-muted">No broker accounts yet — add one below.</p>
+    {% endfor %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Add an account</h2>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add">
+      <div class="field-group"><label>Nickname</label><input type="text" name="nickname" placeholder="e.g. Exness demo" style="width:100%;padding:8px;"></div>
+      <div class="field-group"><label>Account number</label><input type="text" name="login" style="width:100%;padding:8px;"></div>
+      <div class="field-group"><label>Password</label><input type="password" name="password" style="width:100%;padding:8px;"></div>
+      <div class="field-group"><label>Server</label><input type="text" name="server" placeholder="e.g. Exness-MT5Trial" style="width:100%;padding:8px;"></div>
+      <div class="field-group"><label>Terminal path (optional, Windows only)</label><input type="text" name="terminal_path" style="width:100%;padding:8px;"></div>
+      <div class="field-group"><label><input type="checkbox" name="is_demo" checked> Demo account</label></div>
+      <button type="submit" class="btn btn-buy">Add account</button>
+    </form>
+  </div>
+
+  {% if recent_commands %}
+    <div class="card" style="margin-top:16px;">
+      <h2 style="margin-top:0;">Recent account commands</h2>
+      <table class="data-table">
+        <thead><tr><th>Time</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
+        <tbody>
+          {% for command in recent_commands %}
+            <tr>
+              <td>{{ command.created_at|date:"M j, H:i:s" }}</td>
+              <td>{{ command.get_action_display }}</td>
+              <td><span class="badge badge-{{ command.status }}">{{ command.get_status_display }}</span></td>
+              <td>{{ command.result_detail|default:"—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% endblock %}

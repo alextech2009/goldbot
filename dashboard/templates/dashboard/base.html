@@ -22,6 +22,7 @@
       <a href="{% url 'dashboard:backtest' %}">Backtest</a>
       <a href="{% url 'dashboard:accounts' %}">Accounts</a>
       <a href="{% url 'dashboard:settings' %}">Settings</a>
+      <a href="{% url 'dashboard:backups' %}">Backups</a>
       <a href="{% url 'dashboard:logs' %}">Logs</a>
       <a href="{% url 'dashboard:help' %}">Help</a>
     </nav>
@@ -43,11 +44,24 @@
           {% endfor %}
         </ul>
       {% endif %}
+      {% if user.is_authenticated and not setup_wizard_completed and request.resolver_match.url_name != "setup_wizard" %}
+        <div class="card setup-banner">
+          <span>Finish setting up your account to unlock live trading and all features.</span>
+          <a href="{% url 'dashboard:setup_wizard' %}">Finish setup &rarr;</a>
+        </div>
+      {% endif %}
       {% block content %}{% endblock %}
       <footer class="text-muted" style="margin-top:40px;font-size:0.78rem;">
         GoldBot is a decision-support and automation tool. It does not promise or imply profits. Trading carries risk of loss.
       </footer>
     </main>
   </div>
+  {% if user.is_authenticated %}
+    <div id="toast-container" class="toast-container"
+         data-poll-url="{% url 'dashboard:notifications_poll' %}"
+         data-sound-enabled="{% if notifications_sound_enabled %}true{% else %}false{% endif %}"
+         data-desktop-enabled="{% if notifications_desktop_enabled %}true{% else %}false{% endif %}"></div>
+    <script src="{% static 'dashboard/js/notifications.js' %}" defer></script>
+  {% endif %}
 </body>
 </html>

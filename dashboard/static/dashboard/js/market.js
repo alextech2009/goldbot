@@ -82,6 +82,16 @@
     document.getElementById("status-bot").textContent = snapshot.bot_online ? "Running" : "Offline";
     botDot.className = "dot " + (snapshot.bot_online ? "online" : "offline");
 
+    const reconnectBanner = document.getElementById("reconnect-banner");
+    if (reconnectBanner) {
+      if (!snapshot.mt5_connected && snapshot.heartbeat_detail) {
+        reconnectBanner.textContent = snapshot.heartbeat_detail;
+        reconnectBanner.style.display = "";
+      } else {
+        reconnectBanner.style.display = "none";
+      }
+    }
+
     if (snapshot.account) {
       const decimals = 2;
       setNumber(document.getElementById("account-balance"), snapshot.account.balance, decimals);

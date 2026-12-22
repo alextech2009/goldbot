@@ -587,3 +587,49 @@ table.data-table td {
   margin-top: 4px;
   white-space: nowrap;
 }
+
+.setup-banner {
+  margin-bottom: 16px;
+  border-color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.88rem;
+}
+
+.setup-banner a { color: var(--accent); font-weight: 600; }
+
+.toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 1000;
+  max-width: 320px;
+}
+
+.toast {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  animation: toast-in 0.2s ease-out;
+}
+
+.toast.kind-trade_closed,
+.toast.kind-sl_moved { border-left-color: var(--green); }
+.toast.kind-kill_switch,
+.toast.kind-daily_limit,
+.toast.kind-weekly_limit,
+.toast.kind-disconnected { border-left-color: var(--red); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}

@@ -1,0 +1,113 @@
+"""FR-SET-07: metadata for the Settings page — every tunable value from
+config.DEFAULTS, grouped, with a plain-English description and a valid
+range where one applies. This is presentation metadata only; config.py
+stays the single source of truth for the actual default values.
+"""
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class SettingField:
+    key: str
+    label: str
+    help_text: str
+    kind: str  # "bool", "int", "float", "choice", "symbol_list"
+    min: float | None = None
+    max: float | None = None
+    choices: list[tuple[str, str]] = field(default_factory=list)
+    is_risk: bool = False  # routed through risk/settings_gate.py's FR-RISK-19 tighten/loosen rule
+
+
+@dataclass
+class SettingGroup:
+    title: str
+    description: str
+    fields: list[SettingField]
+
+
+SETTINGS_SCHEMA: list[SettingGroup] = [
+    SettingGroup("Display", "How the dashboard looks and shows money.", [
+        SettingField("theme", "Theme", "Dark or light mode.", "choice",
+                     choices=[("dark", "Dark"), ("light", "Light")]),
+        SettingField("display_currency", "Display currency", "Show amounts in dollars, naira, or both.", "choice",
+                     choices=[("usd", "USD only"), ("ngn", "NGN only"), ("both", "Both")]),
+        SettingField("fx_usd_ngn_rate", "USD → NGN rate", "Manual conversion rate used for ₦ amounts (no live FX feed).", "float", min=1.0),
+    ]),
+    SettingGroup("Session & security", "When the bot is allowed to trade, and how the dashboard protects you.", [
+        SettingField("session_idle_timeout_minutes", "Idle session timeout (minutes)", "Log out automatically after this many minutes of inactivity.", "int", min=5, max=240),
+        SettingField("strategy_session_start", "Trading session start", "Local time (Africa/Lagos) the bot starts looking for trades, e.g. 14:00.", "str"),
+        SettingField("strategy_session_end", "Trading session end", "Local time (Africa/Lagos) the bot stops looking for new trades, e.g. 18:00.", "str"),
+        SettingField("strategy_max_run_minutes", "Max run per session (minutes)", "Safety cap on how long a single session can keep running.", "int", min=15, max=600),
+    ]),
+    SettingGroup("Risk", "The non-bypassable limits every trade is checked against (FR-RISK).", [
+        SettingField("risk_max_risk_pct", "Max risk per trade (%)", "Never risk more than this share of your balance on one trade.", "float", min=0.1, max=10.0, is_risk=True),
+        SettingField("risk_max_risk_abs_usd", "Max risk per trade ($)", "Hard dollar cap per trade, whichever is smaller with the % above.", "float", min=1.0, is_risk=True),
+        SettingField("risk_reward_min", "Minimum reward:risk", "Reject trades whose reward:risk ratio is below this.", "float", min=1.0, max=10.0, is_risk=True),
+        SettingField("risk_daily_loss_pct", "Daily loss limit (%)", "Stop opening trades once today's drop from the day's starting balance passes this.", "float", min=1.0, max=20.0, is_risk=True),
+        SettingField("risk_weekly_loss_pct", "Weekly loss limit (%)", "Same as the daily limit, measured against the week's starting balance.", "float", min=1.0, max=40.0, is_risk=True),
+        SettingField("risk_drawdown_pct", "Drawdown kill-switch (%)", "Once equity falls this far below its peak, trading locks until manually reset.", "float", min=5.0, max=50.0, is_risk=True),
+        SettingField("risk_losing_streak_count", "Losing streak count", "This many losses in a row triggers a cooldown.", "int", min=2, max=10, is_risk=True),
+        SettingField("risk_losing_streak_cooldown_minutes", "Losing streak cooldown (minutes)", "How long to pause new trades after a losing streak.", "int", min=5, is_risk=True),
+        SettingField("risk_revenge_cooldown_minutes", "Revenge-trade cooldown (minutes)", "Minimum wait after any loss on a symbol before trading it again.", "int", min=0, is_risk=True),
+        SettingField("risk_max_positions_per_symbol", "Max positions per symbol", "Never more than this many open positions on one symbol at once.", "int", min=1, max=5, is_risk=True),
+        SettingField("risk_max_positions_total", "Max total positions", "Never more than this many open positions across all symbols.", "int", min=1, max=10, is_risk=True),
+        SettingField("risk_margin_level_min_pct", "Minimum margin level (%)", "Reject new trades if margin level would fall below this.", "float", min=100.0, is_risk=True),
+        SettingField("risk_margin_usage_max_pct", "Max margin usage (%)", "Reject new trades if margin used would exceed this share of equity.", "float", min=1.0, max=100.0, is_risk=True),
+        SettingField("risk_balance_floor_usd", "Balance floor ($)", "Never let a trade be opened once balance is at or below this.", "float", min=0.0, is_risk=True),
+        SettingField("risk_ai_confidence_min_pct", "Minimum AI confidence (%)", "AI-influenced trades need at least this stated confidence.", "float", min=0.0, max=100.0, is_risk=True),
+        SettingField("risk_min_demo_trades_for_live", "Demo trades required before live", "How many completed demo trades are required before live trading can be enabled.", "int", min=0, is_risk=True),
+        SettingField("risk_max_trades_per_day", "Max trades per day", "Hard cap on new trades opened in a single day.", "int", min=1, max=50, is_risk=True),
+        SettingField("risk_sl_atr_min_mult", "Min stop distance (× ATR)", "Reject a stop loss tighter than this many ATR multiples.", "float", min=0.1, max=5.0, is_risk=True),
+        SettingField("risk_sl_atr_max_mult", "Max stop distance (× ATR)", "Reject a stop loss wider than this many ATR multiples.", "float", min=0.5, max=10.0, is_risk=True),
+    ]),
+    SettingGroup("Strategy", "How the bot decides whether to trade (FR-STRAT).", [
+        SettingField("strategy_sltp_mode", "Stop loss / take profit mode", "How SL/TP are priced.", "choice",
+                     choices=[("atr_structure", "ATR + structure"), ("ai_levels", "AI-suggested levels")]),
+        SettingField("strategy_adx_min", "Minimum ADX (trend strength)", "Only trade when ADX(14) is at least this.", "float", min=0.0, max=100.0),
+        SettingField("strategy_atr_percentile_min", "Min ATR percentile", "Skip unusually quiet markets below this ATR percentile.", "float", min=0.0, max=100.0),
+        SettingField("strategy_atr_percentile_max", "Max ATR percentile", "Skip unusually wild markets above this ATR percentile.", "float", min=0.0, max=100.0),
+        SettingField("strategy_pullback_atr_mult", "Pullback depth (× ATR)", "How deep a pullback must be, in ATR, before it counts as an entry trigger.", "float", min=0.05, max=2.0),
+        SettingField("strategy_rsi_overbought", "RSI overbought level", "RSI(14) above this blocks a new buy entry.", "float", min=50.0, max=100.0),
+        SettingField("strategy_rsi_oversold", "RSI oversold level", "RSI(14) below this blocks a new sell entry.", "float", min=0.0, max=50.0),
+        SettingField("strategy_news_confidence_min_pct", "Min AI confidence to follow news bias", "Required AI confidence before news bias can tilt the strategy.", "float", min=0.0, max=100.0),
+        SettingField("strategy_news_blackout_minutes_before", "News blackout before (minutes)", "Pause new trades this many minutes before a high-impact event.", "int", min=0),
+        SettingField("strategy_news_blackout_minutes_after", "News blackout after (minutes)", "Pause new trades this many minutes after a high-impact event.", "int", min=0),
+    ]),
+    SettingGroup("Execution", "How open trades are managed (FR-EXEC).", [
+        SettingField("exec_breakeven_r", "Move to breakeven at (R)", "Move the stop to breakeven once a trade reaches this many R.", "float", min=0.1, max=5.0),
+        SettingField("exec_partial_enabled", "Take partial profit", "Close part of the position once the partial-profit R is reached.", "bool"),
+        SettingField("exec_partial_r", "Partial profit at (R)", "R multiple at which the partial close happens.", "float", min=0.1, max=10.0),
+        SettingField("exec_partial_close_pct", "Partial close size (%)", "Share of the position closed at the partial-profit point.", "float", min=1.0, max=99.0),
+        SettingField("exec_trail_start_r", "Start trailing at (R)", "R multiple at which ATR trailing starts.", "float", min=0.1, max=10.0),
+        SettingField("exec_trail_atr_mult", "Trailing distance (× ATR)", "How far behind price the trailing stop sits, in ATR.", "float", min=0.1, max=5.0),
+    ]),
+    SettingGroup("News & AI", "External news/calendar polling and the AI's call budget (FR-NEWS, FR-AI).", [
+        SettingField("news_poll_minutes", "News poll interval (minutes)", "How often Finnhub headlines are fetched. Minimum 15.", "int", min=15, max=180),
+        SettingField("news_calendar_poll_hours", "Calendar poll interval (hours)", "How often the economic calendar is refreshed.", "int", min=1, max=72),
+        SettingField("news_score_half_life_hours", "News score half-life (hours)", "How quickly an older headline's influence on the score decays.", "float", min=0.25, max=48.0),
+        SettingField("ai_rate_limit_per_minute", "AI calls per minute", "Rate limit for Gemini calls.", "int", min=1, max=60),
+        SettingField("ai_daily_call_cap", "AI calls per day", "Daily cap on Gemini calls.", "int", min=1, max=2000),
+        SettingField("ai_briefing_interval_minutes", "Briefing refresh interval (minutes)", "How often a new trade plan/briefing is generated per symbol.", "int", min=5, max=240),
+    ]),
+    SettingGroup("Analysis & backtesting", "Trade impact analysis and the backtester (FR-ANL, FR-EXEC-07).", [
+        SettingField("analysis_history_months", "Historical probability window (months)", "Months of M15 history simulated for the historical-probability view.", "int", min=1, max=12),
+        SettingField("analysis_stats_refresh_hours", "Historical stats refresh (hours)", "How often the historical-probability table is recomputed.", "int", min=1, max=168),
+        SettingField("backtest_commission_per_lot", "Backtest commission ($/lot)", "Flat round-turn commission assumed per 1.0 lot in backtests.", "float", min=0.0),
+    ]),
+    SettingGroup("Notifications", "Sound and desktop alerts for trade events (FR-DASH-19).", [
+        SettingField("notifications_sound_enabled", "Play a sound", "Play a short sound when a notification arrives.", "bool"),
+        SettingField("notifications_desktop_enabled", "Desktop notifications", "Show a browser/desktop notification when one arrives (asks permission once).", "bool"),
+    ]),
+    SettingGroup("Active symbols", "Which symbols the bot watches and trades.", [
+        SettingField("active_symbols", "Active symbols", "Broker symbol names the bot streams, analyzes and can trade.", "symbol_list"),
+    ]),
+]
+
+
+def all_fields() -> list[SettingField]:
+    return [f for group in SETTINGS_SCHEMA for f in group.fields]
+
+
+def find_field(key: str) -> SettingField | None:
+    return next((f for f in all_fields() if f.key == key), None)

@@ -117,6 +117,7 @@ def build_snapshot(last_tick_ids: dict) -> dict:
         "ticks": ticks,
         "bot_online": bot_online,
         "mt5_connected": bool(heartbeat and heartbeat.mt5_connected),
+        "heartbeat_detail": heartbeat.detail if heartbeat else "",
         "account": (
             {"balance": account.balance, "equity": account.equity, "currency": account.currency}
             if account

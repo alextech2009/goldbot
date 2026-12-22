@@ -6,10 +6,6 @@ app_name = "dashboard"
 
 PLACEHOLDER_PAGES = [
     ("goal", "Goal"),
-    ("accounts", "Accounts"),
-    ("settings", "Settings"),
-    ("logs", "Logs"),
-    ("help", "Help"),
 ]
 
 urlpatterns = [
@@ -20,6 +16,13 @@ urlpatterns = [
     path("history/", views.HistoryView.as_view(), name="history"),
     path("ai-report-card/", views.AiReportCardView.as_view(), name="ai_report_card"),
     path("backtest/", views.BacktestView.as_view(), name="backtest"),
+    path("accounts/", views.AccountsView.as_view(), name="accounts"),
+    path("settings/", views.SettingsView.as_view(), name="settings"),
+    path("backups/", views.BackupsView.as_view(), name="backups"),
+    path("logs/", views.LogsView.as_view(), name="logs"),
+    path("help/", views.HelpView.as_view(), name="help"),
+    path("notifications/poll/", views.notifications_poll, name="notifications_poll"),
+    path("setup/", views.SetupWizardView.as_view(), name="setup_wizard"),
 ] + [
     path(
         f"{slug}/",

@@ -12,6 +12,7 @@ when the analytics phase needs more precision.
 
 from django.utils import timezone
 
+from core.notifications import notify
 from core.settings_store import get_setting
 from journal.models import Trade
 from marketdata.indicators import atr
@@ -54,6 +55,7 @@ def _move_sl(mt5_client, trade: Trade, position, new_sl: float) -> bool:
         trade.sl = new_sl
         trade.save(update_fields=["sl"])
         position.sl = new_sl
+        notify("sl_moved", f"{trade.symbol} stop loss moved to {new_sl:.5g}.", symbol=trade.symbol)
     return result.success
 
 
@@ -117,3 +119,7 @@ def reconcile_closed_trades(mt5_client) -> None:
         trade.pnl = price_move * trade.volume * symbol_info.contract_size
         trade.r_multiple = (price_move / trade.initial_sl_distance) if trade.initial_sl_distance else None
         trade.save(update_fields=["closed_at", "close_price", "pnl", "r_multiple"])
+        outcome = "profit" if trade.pnl > 0 else "loss"
+        notify(
+            "trade_closed", f"{trade.symbol} closed for a {outcome} of {trade.pnl:.2f}.", symbol=trade.symbol,
+        )

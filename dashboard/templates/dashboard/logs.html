@@ -1,0 +1,63 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Logs — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h1 style="margin-top:0;">Decision log</h1>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Every strategy decision — a trade taken, or a skip — with its reason
+      (FR-DASH-15).
+    </p>
+    <form method="get" class="filters-bar">
+      <select name="symbol">
+        <option value="">All symbols</option>
+        {% for symbol in active_symbols %}
+          <option value="{{ symbol }}" {% if symbol == symbol_filter %}selected{% endif %}>{{ symbol }}</option>
+        {% endfor %}
+      </select>
+      <select name="outcome">
+        <option value="">Took trade or skipped</option>
+        <option value="took_trade" {% if outcome_filter == "took_trade" %}selected{% endif %}>Took trade</option>
+        <option value="skipped" {% if outcome_filter == "skipped" %}selected{% endif %}>Skipped</option>
+      </select>
+      <button type="submit" class="btn btn-secondary">Apply</button>
+    </form>
+    <table class="data-table">
+      <thead><tr><th>Time</th><th>Symbol</th><th>Took trade?</th><th>Reason</th></tr></thead>
+      <tbody>
+        {% for signal in signals %}
+          <tr>
+            <td>{{ signal.created_at|date:"M j, H:i:s" }}</td>
+            <td>{{ signal.symbol }}</td>
+            <td>{{ signal.took_trade|yesno:"Yes,No" }}</td>
+            <td>{{ signal.reason }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="text-muted">No decisions logged yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Audit log</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Every login, settings change, trade, manual override, live-mode change
+      and kill-switch reset — read-only (NFR-SEC-08).
+    </p>
+    <table class="data-table">
+      <thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead>
+      <tbody>
+        {% for entry in audit_log %}
+          <tr>
+            <td>{{ entry.created_at|date:"M j, H:i:s" }}</td>
+            <td>{{ entry.user|default:"system" }}</td>
+            <td>{{ entry.action }}</td>
+            <td>{{ entry.detail }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="text-muted">Nothing recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock %}

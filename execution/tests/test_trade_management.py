@@ -1,6 +1,7 @@
 import pytest
 from django.utils import timezone
 
+from core.models import NotificationEvent
 from core.settings_store import set_setting
 from execution.trade_management import manage_open_trades, reconcile_closed_trades
 from journal.models import Trade
@@ -69,6 +70,7 @@ def test_moves_to_breakeven_plus_spread_at_1r():
     assert trade.sl > 2650.0  # breakeven + spread, strictly above open
     updated_position = client.positions_get()[0]
     assert updated_position.sl == trade.sl
+    assert NotificationEvent.objects.filter(kind="sl_moved", symbol="XAUUSDm").exists()
 
 
 def test_never_moves_sl_backward():
@@ -141,6 +143,7 @@ def test_reconcile_closes_a_trade_whose_position_disappeared():
     assert trade.close_price is not None
     assert trade.pnl is not None
     assert trade.r_multiple is not None
+    assert NotificationEvent.objects.filter(kind="trade_closed", symbol="XAUUSDm").exists()
 
 
 def test_reconcile_leaves_open_trades_alone():

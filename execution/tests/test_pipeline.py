@@ -8,6 +8,7 @@ import pytest
 from django.utils import timezone
 
 from ai.models import TradePlan
+from core.models import NotificationEvent
 from core.settings_store import set_setting
 from execution.pipeline import _news_ai_inputs, consider_new_trade, execute_manual_trade
 from journal.models import Trade
@@ -143,6 +144,8 @@ def test_successful_trade_is_opened_and_logged():
     positions = client.positions_get()
     assert len(positions) == 1
     assert positions[0].sl == 1.0490
+
+    assert NotificationEvent.objects.filter(kind="trade_opened", symbol="EURUSDm").exists()
 
 
 # --- execute_manual_trade() — FR-EXEC-04 ------------------------------------

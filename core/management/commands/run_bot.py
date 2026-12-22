@@ -7,6 +7,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
+from ai.jobs import refresh_trade_plans_and_briefings
 from core.models import BotHeartbeat
 from core.settings_store import get_setting
 from execution.commands import process_pending_commands
@@ -15,6 +16,7 @@ from execution.recovery import recover_open_positions
 from execution.trade_management import manage_open_trades, reconcile_closed_trades
 from marketdata.engine import prune_old_ticks, refresh_candles, stream_ticks, update_account_snapshot
 from mt5.factory import get_client
+from news.jobs import refresh_calendar, refresh_headlines_and_scores
 
 ACCOUNT_REFRESH_SECONDS = 2
 CANDLE_REFRESH_SECONDS = 20
@@ -49,6 +51,9 @@ class Command(BaseCommand):
         last_prune = 0.0
         last_signal_check = 0.0
         last_trade_management = 0.0
+        last_news_refresh = 0.0
+        last_calendar_refresh = 0.0
+        last_ai_refresh = 0.0
 
         while True:
             loop_start = time.monotonic()
@@ -80,6 +85,21 @@ class Command(BaseCommand):
                     for symbol in symbols:
                         consider_new_trade(client, symbol)
                     last_signal_check = loop_start
+
+                news_poll_seconds = max(get_setting("news_poll_minutes"), 15) * 60  # FR-NEWS-01
+                if loop_start - last_news_refresh >= news_poll_seconds:
+                    refresh_headlines_and_scores()
+                    last_news_refresh = loop_start
+
+                calendar_poll_seconds = get_setting("news_calendar_poll_hours") * 3600  # FR-NEWS-02
+                if loop_start - last_calendar_refresh >= calendar_poll_seconds:
+                    refresh_calendar()
+                    last_calendar_refresh = loop_start
+
+                ai_refresh_seconds = get_setting("ai_briefing_interval_minutes") * 60  # FR-AI-03/04
+                if loop_start - last_ai_refresh >= ai_refresh_seconds:
+                    refresh_trade_plans_and_briefings(client)
+                    last_ai_refresh = loop_start
 
                 BotHeartbeat.beat(mt5_connected=client.is_connected())
             except Exception as exc:

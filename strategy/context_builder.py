@@ -14,13 +14,14 @@ _SETTING_KEYS = [
     "adx_min", "atr_percentile_min", "atr_percentile_max",
     "pullback_atr_mult", "rsi_overbought", "rsi_oversold",
     "sl_swing_buffer_atr_mult", "sl_min_atr_mult", "sl_max_atr_mult", "sl_fallback_atr_mult",
-    "tp_reward_mult", "tp_min_r", "news_confidence_min_pct",
+    "tp_reward_mult", "tp_min_r", "news_confidence_min_pct", "sltp_mode",
 ]
 
 
 def _load_strategy_settings() -> dict:
     settings = {key: get_setting(f"strategy_{key}") for key in _SETTING_KEYS}
     settings["spread_max_points"] = get_setting("risk_spread_max_points")  # FR-STRAT-07/FR-RISK-14 share one limit
+    settings["reward_risk_min"] = get_setting("risk_reward_min")  # FR-STRAT-10 clamps against FR-RISK-06 too
     return settings
 
 
@@ -35,6 +36,8 @@ def build_context(
     news_blackout_active: bool = False,
     news_bias: str | None = None,
     news_confidence_pct: float | None = None,
+    ai_suggested_sl: float | None = None,
+    ai_suggested_tp: float | None = None,
     now=None,
 ) -> StrategyContext:
     now = now or timezone.localtime()
@@ -58,5 +61,7 @@ def build_context(
         news_blackout_active=news_blackout_active,
         news_bias=news_bias,
         news_confidence_pct=news_confidence_pct,
+        ai_suggested_sl=ai_suggested_sl,
+        ai_suggested_tp=ai_suggested_tp,
         settings=_load_strategy_settings(),
     )

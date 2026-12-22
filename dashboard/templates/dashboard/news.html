@@ -1,0 +1,81 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+{% block title %}News — GoldBot{% endblock %}
+{% block content %}
+  <div class="score-gauges" id="score-gauges">
+    {% for symbol in active_symbols %}
+      <div class="card" data-symbol="{{ symbol }}">
+        <div style="display:flex;justify-content:space-between;">
+          <strong>{{ symbol }}</strong>
+          <span class="text-muted" data-field="score-value">—</span>
+        </div>
+        <div class="score-gauge-track">
+          <div class="score-gauge-marker" data-field="score-marker" style="left:50%;"></div>
+        </div>
+        <canvas class="score-gauge-spark" data-field="score-spark" width="300" height="40"></canvas>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Upcoming high/medium-impact events</h2>
+    {% if upcoming_events %}
+      <div class="calendar-cards">
+        {% for event, meaning in upcoming_events %}
+          <div class="calendar-card">
+            <div class="calendar-card-title">{{ event.title }}</div>
+            <div class="text-muted" style="font-size:0.82rem;">
+              {{ event.currency }} · {{ event.get_impact_display }} ·
+              <span data-countdown="{{ event.event_time|date:'c' }}">{{ event.event_time }}</span>
+            </div>
+            <div style="font-size:0.82rem;margin-top:6px;">
+              Previous: {{ event.previous|default:"—" }} ·
+              Forecast: {{ event.forecast|default:"—" }} ·
+              Actual: {{ event.actual|default:"—" }}
+            </div>
+            <div class="text-muted" style="font-size:0.8rem;margin-top:6px;">{{ meaning }}</div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-muted">No upcoming high-impact events loaded yet.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Headlines</h2>
+    <div class="filters-bar">
+      <select id="filter-symbol">
+        <option value="">All symbols</option>
+        <option value="affects_xauusd">Affects XAUUSD</option>
+        <option value="affects_eurusd">Affects EURUSD</option>
+      </select>
+      <label><input type="checkbox" id="filter-affects-trade"> Affects my trade only</label>
+      <label>Min impact
+        <input type="number" id="filter-min-impact" min="0" max="100" value="0" style="width:70px;">
+      </label>
+    </div>
+    <div class="news-feed" id="news-feed">
+      {% for headline in headlines %}
+        <div class="news-card effect-{{ headline.trade_effect }}" data-id="{{ headline.id }}"
+             data-affects-xauusd="{{ headline.affects_xauusd|yesno:'1,0' }}"
+             data-affects-eurusd="{{ headline.affects_eurusd|yesno:'1,0' }}"
+             data-impact="{{ headline.impact_score|default:0 }}">
+          <div class="news-card-top">
+            <span>{{ headline.source }} · {{ headline.horizon }}</span>
+            <span>Confidence {{ headline.confidence_pct|floatformat:0 }}%</span>
+          </div>
+          <div class="news-card-headline">{{ headline.headline }}</div>
+          <div class="text-muted" style="font-size:0.82rem;margin-top:4px;">{{ headline.why }}</div>
+          <div class="impact-bar-track">
+            <div class="impact-bar-fill" style="width:{{ headline.impact_score|default:0 }}%;"></div>
+          </div>
+        </div>
+      {% empty %}
+        <p class="text-muted">No analyzed headlines yet: waiting for news and the AI to catch up.</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <script src="{% static 'dashboard/js/news.js' %}" defer></script>
+{% endblock %}

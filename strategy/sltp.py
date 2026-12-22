@@ -1,9 +1,10 @@
-"""FR-STRAT-09: default SL/TP in ATR/structure mode.
+"""FR-STRAT-09: SL/TP modes.
 
-This is the only mode built in Phase 4 ("no AI yet" per the build plan) —
-"AI levels (clamped)" and the AI-clamping of FR-STRAT-10 land with the AI
-work in Phase 5. "My dollar targets" (FR-STRAT-09's other manual mode) is a
-dashboard-driven input, not something the bot computes, and also waits.
+"atr_structure" (compute_sl_tp, built in Phase 4) and "ai_levels" (clamp_ai_
+levels, Phase 5) are both built; `resolve_sl_tp` is what evaluate_signal and
+a manual trade both call, so the mode setting (`strategy_sltp_mode`) governs
+both the same way. "My dollar targets" (FR-STRAT-09's third mode) is a
+dashboard-driven input, not something the bot computes, and still waits.
 """
 
 from marketdata.indicators import atr, recent_swing_high, recent_swing_low
@@ -56,3 +57,64 @@ def compute_sl_tp(ctx, direction: str, entry_price: float):
             tp = key_level
 
     return sl, tp
+
+
+def clamp_ai_levels(ctx, direction: str, entry_price: float, ai_sl, ai_tp):
+    """FR-STRAT-10: the AI's suggested SL/TP must be on the correct side of
+    price and pass the same distance/reward bounds the risk engine enforces
+    (FR-RISK-04/05/06) — not trade_stops_level, which only MT5 knows and the
+    risk engine still checks authoritatively regardless of this pre-check.
+    Fails either check → fall back to the ATR/structure defaults (FR-STRAT-
+    09) rather than abandoning the trade, and say why.
+
+    Returns (sl, tp, note) — note always says which levels were used.
+    """
+    fallback_sl, fallback_tp = compute_sl_tp(ctx, direction, entry_price)
+
+    if ai_sl is None or ai_tp is None:
+        return fallback_sl, fallback_tp, "AI gave no SL/TP suggestion — used ATR/structure defaults."
+
+    atr_m15 = atr(ctx.m15_candles, period=14)
+    if atr_m15 <= 0:
+        return fallback_sl, fallback_tp, "Not enough ATR history to clamp AI levels — used ATR/structure defaults."
+
+    side_ok = (ai_sl < entry_price < ai_tp) if direction == "buy" else (ai_tp < entry_price < ai_sl)
+    if not side_ok:
+        return (
+            fallback_sl, fallback_tp,
+            f"AI levels (SL {ai_sl}, TP {ai_tp}) were on the wrong side of price — used ATR/structure defaults.",
+        )
+
+    sl_distance = abs(entry_price - ai_sl)
+    spread = abs(ctx.ask - ctx.bid)
+    min_distance = max(3 * spread, 0.5 * atr_m15)
+    max_distance = 3 * atr_m15
+    if not (min_distance <= sl_distance <= max_distance):
+        return (
+            fallback_sl, fallback_tp,
+            f"AI SL distance {sl_distance:.2f} is outside the allowed "
+            f"{min_distance:.2f}-{max_distance:.2f} range — used ATR/structure defaults.",
+        )
+
+    tp_distance = abs(ai_tp - entry_price)
+    reward_risk_min = ctx.settings.get("reward_risk_min", 1.5)
+    if tp_distance / sl_distance < reward_risk_min:
+        return (
+            fallback_sl, fallback_tp,
+            f"AI reward:risk {tp_distance / sl_distance:.2f} is below the {reward_risk_min:.1f} minimum — "
+            "used ATR/structure defaults.",
+        )
+
+    return ai_sl, ai_tp, f"Used AI-suggested levels (SL {ai_sl}, TP {ai_tp})."
+
+
+def resolve_sl_tp(ctx, direction: str, entry_price: float):
+    """Picks ATR/structure or AI-clamped levels per `strategy_sltp_mode`
+    (FR-STRAT-09), shared by the automated signal path and manual trades so
+    both price SL/TP the same way. Returns (sl, tp, note).
+    """
+    mode = ctx.settings.get("sltp_mode", "atr_structure")
+    if mode == "ai_levels":
+        return clamp_ai_levels(ctx, direction, entry_price, ctx.ai_suggested_sl, ctx.ai_suggested_tp)
+    sl, tp = compute_sl_tp(ctx, direction, entry_price)
+    return sl, tp, None

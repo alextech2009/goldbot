@@ -13,9 +13,12 @@ logs a Signal row, per FR-STRAT's "every decision is logged" requirement.
 
 from django.utils import timezone
 
+from ai.models import TradePlan
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
 from journal.models import Trade
+from news.strategy_inputs import news_blackout_active
+from news.symbols import canonical_symbol
 from risk.audit import record_risk_check_result
 from risk.context_builder import build_context as build_risk_context
 from risk.context_builder import load_settings as load_risk_settings
@@ -23,7 +26,33 @@ from risk.engine import TradeRequest, evaluate_trade, risk_budget_usd
 from strategy.context_builder import build_context as build_strategy_context
 from strategy.engine import SignalResult, evaluate_signal
 from strategy.models import Signal
-from strategy.sltp import compute_sl_tp
+from strategy.sltp import resolve_sl_tp
+
+_BIAS_TO_DIRECTION = {"bullish": "buy", "bearish": "sell", "neutral": None}
+
+
+def _news_ai_inputs(symbol: str, now):
+    """Reads the news/ai apps' latest data for one MT5 symbol and maps it
+    to what strategy.context_builder.build_context expects — kept here
+    (the orchestration layer) rather than in strategy/ or news/, so neither
+    of those needs to know about the other (FR-STRAT-02/05/10).
+    """
+    canonical = canonical_symbol(symbol)
+    if canonical is None:
+        return False, None, None, None, None
+
+    blackout = news_blackout_active(canonical, now)
+
+    plan = TradePlan.objects.filter(symbol=canonical).order_by("-created_at").first()
+    bias, confidence, ai_sl, ai_tp = None, None, None, None
+    if plan is not None:
+        staleness_minutes = get_setting("ai_briefing_interval_minutes") * 2
+        if (now - plan.created_at).total_seconds() <= staleness_minutes * 60:
+            bias = _BIAS_TO_DIRECTION[plan.bias]
+            confidence = plan.confidence_pct
+            ai_sl = plan.suggested_sl_price
+            ai_tp = plan.suggested_tp_price
+    return blackout, bias, confidence, ai_sl, ai_tp
 
 
 def _log_signal(symbol, reason, direction=None, entry_price=None, sl_price=None, tp_price=None, took_trade=False):
@@ -33,11 +62,13 @@ def _log_signal(symbol, reason, direction=None, entry_price=None, sl_price=None,
     )
 
 
-def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=None):
+def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=None, news_blackout_active=False):
     """Takes a signal that already has a direction and SL/TP and runs it
     through sizing, the risk engine, and (if approved) order_send. Shared
     by the automated pipeline and manual Buy/Sell (FR-EXEC-04) — a manual
-    trade reaches here having skipped only the strategy layers, never this.
+    trade reaches here having skipped only the strategy layers, never this:
+    FR-RISK-15 (news blackout applies to manual trades too) is enforced by
+    the risk engine regardless of `is_manual`.
     """
     symbol = signal.symbol
     symbol_info = next(s for s in mt5_client.symbols_get() if s.name == symbol)
@@ -52,7 +83,10 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
         _log_signal(symbol, size_message, direction=signal.direction)
         return None
 
-    risk_ctx = build_risk_context(mt5_client, symbol, signal.direction, volume, signal.entry_price, now=now)
+    risk_ctx = build_risk_context(
+        mt5_client, symbol, signal.direction, volume, signal.entry_price, now=now,
+        news_blackout_active=news_blackout_active,
+    )
     trade_request = TradeRequest(
         symbol=symbol, direction=signal.direction, volume=volume, entry_price=signal.entry_price,
         sl_price=signal.sl_price, tp_price=signal.tp_price, is_manual=is_manual,
@@ -95,30 +129,41 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
         _log_signal(symbol, "Bot is paused — not considering new trades.")
         return None
 
-    strategy_ctx = build_strategy_context(mt5_client, symbol, now=now)
+    now = now or timezone.now()
+    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs(symbol, now)
+    strategy_ctx = build_strategy_context(
+        mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
+        news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
+    )
     signal = evaluate_signal(strategy_ctx)
     if not signal.took_trade:
         _log_signal(symbol, signal.reason, direction=signal.direction)
         return None
 
-    return _execute_signal(mt5_client, signal, is_manual=is_manual, now=now)
+    return _execute_signal(mt5_client, signal, is_manual=is_manual, now=now, news_blackout_active=blackout)
 
 
 def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
     """FR-EXEC-04: a manual Buy/Sell override skips the strategy layers
     (session, regime, trend, news, entry trigger, spread) but still prices
     its SL/TP the same way (FR-STRAT-09) and still goes through sizing and
-    the full, unskippable risk engine.
+    the full, unskippable risk engine — including FR-RISK-15's news
+    blackout, which applies to manual trades too.
     """
-    strategy_ctx = build_strategy_context(mt5_client, symbol, now=now)
+    now = now or timezone.now()
+    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs(symbol, now)
+    strategy_ctx = build_strategy_context(
+        mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
+        news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
+    )
     entry_price = strategy_ctx.ask if direction == "buy" else strategy_ctx.bid
-    sl, tp = compute_sl_tp(strategy_ctx, direction, entry_price)
+    sl, tp, note = resolve_sl_tp(strategy_ctx, direction, entry_price)
     if sl is None:
         _log_signal(symbol, "Not enough ATR history to size a stop loss.", direction=direction)
         return None
 
     signal = SignalResult(
-        symbol=symbol, direction=direction, reason="Manual trade.",
+        symbol=symbol, direction=direction, reason="Manual trade." + (f" {note}" if note else ""),
         entry_price=entry_price, sl_price=sl, tp_price=tp,
     )
-    return _execute_signal(mt5_client, signal, is_manual=True, now=now)
+    return _execute_signal(mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout)

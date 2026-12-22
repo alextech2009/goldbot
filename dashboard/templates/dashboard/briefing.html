@@ -1,0 +1,59 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Briefing — GoldBot{% endblock %}
+{% block content %}
+  {% for symbol in active_symbols %}
+    <div class="card" style="margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 style="margin-top:0;">{{ symbol }}</h2>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="symbol" value="{{ symbol }}">
+          <button type="submit" class="btn btn-secondary">Generate now</button>
+        </form>
+      </div>
+
+      {% for canonical, b in briefings.items %}
+        {% if symbol|slice:":6" == canonical %}
+          {% if b %}
+            <p class="text-muted" style="font-size:0.82rem;">
+              Generated {{ b.created_at|date:"M j, H:i" }}
+            </p>
+
+            <h3>Drivers</h3>
+            <p>{{ b.drivers }}</p>
+
+            <h3>What the big players are probably doing</h3>
+            <p>{{ b.big_players|default:"—" }}</p>
+
+            <h3>Scenarios</h3>
+            {% for scenario in b.scenarios %}
+              <div class="scenario-row">
+                <div class="scenario-label">
+                  {{ scenario.label|title }} — {{ scenario.probability_pct }}%
+                </div>
+                <div class="scenario-bar-track">
+                  <div class="scenario-bar-fill {{ scenario.label }}" style="width:{{ scenario.probability_pct }}%;"></div>
+                </div>
+                <p class="text-muted" style="font-size:0.82rem;margin:4px 0 0;">
+                  Trigger: {{ scenario.trigger }} · Target: {{ scenario.target_zone }}
+                </p>
+              </div>
+            {% endfor %}
+
+            <h3>Key levels</h3>
+            <div class="key-level-list">
+              {% for level in b.key_levels %}
+                <span class="key-level-chip">{{ level.label }}: {{ level.price }}</span>
+              {% endfor %}
+            </div>
+
+            <h3>Stay out if…</h3>
+            <p>{{ b.stay_out_reason|default:"—" }}</p>
+          {% else %}
+            <p class="text-muted">No briefing yet for {{ symbol }}. Click "Generate now" to create one.</p>
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endfor %}
+{% endblock %}

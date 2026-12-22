@@ -154,7 +154,7 @@ def test_strat_04_fails_when_h1_is_flat():
     assert not engine.check_strat_04_trend_agreement(ctx)[0]
 
 
-# --- FR-STRAT-05: news/AI agreement (stubbed until Phase 5) -----------------
+# --- FR-STRAT-05: news/AI agreement -----------------------------------------
 
 def test_strat_05_auto_passes_with_no_news_bias():
     assert engine.check_strat_05_news_agreement(make_ctx(), "buy")[0]

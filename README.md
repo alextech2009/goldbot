@@ -23,7 +23,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 | 2 | Market data + live dashboard | ✅ Done |
 | 3 | Risk engine | ✅ Done |
 | 4 | Strategy + execution + journal | ✅ Done |
-| 5 | News, calendar, AI scoring, briefing | ⏳ |
+| 5 | News, calendar, AI scoring, briefing | ✅ Done |
 | 6 | Trade impact analysis, AI report card, analytics, backtester | ⏳ |
 | 7 | Setup wizard, accounts page, backups, help | ⏳ |
 | 8 | Packaging (installer, launcher, tray, portable mode) | ⏳ |
@@ -173,15 +173,19 @@ never has to touch MT5 or the database.
 ## Strategy, execution & trade management
 
 Phase 4 adds the automated decision-and-execution path for ATR/structure
-mode (no AI yet — that lands in Phase 5, and will slot into this same
-pipeline rather than replace it).
+mode. Phase 5 then wires the real news/calendar/AI layer into the same
+pipeline — AI-suggested stop loss/take profit are only ever used when
+`strategy_sltp_mode` is switched to `"ai_levels"`; the default stays
+`"atr_structure"`.
 
 - **`strategy/engine.py`** (`FR-STRAT-01` to `FR-STRAT-09`) checks, in
-  order, the trading-session window, news blackout (auto-passes until
-  Phase 5 wires up a real news feed), H1/M15 trend agreement (EMA +
-  ADX), a pullback-based entry trigger (RSI + distance from EMA20), news
-  agreement (also auto-passes for now) and the spread filter, then
-  computes a stop loss and take profit from swing structure and ATR(14).
+  order, the trading-session window, news blackout (`FR-STRAT-02`, now
+  backed by the real Forexuro calendar — see below), H1/M15 trend
+  agreement (EMA + ADX), a pullback-based entry trigger (RSI + distance
+  from EMA20), news/AI agreement (`FR-STRAT-05`, now backed by the latest
+  AI trade plan) and the spread filter, then computes a stop loss and
+  take profit from swing structure and ATR(14), or from a clamped
+  AI-suggested level (`FR-STRAT-10`) when AI SL/TP mode is enabled.
   Every check — pass, fail or skip — is short-circuiting (unlike the risk
   engine's "run everything" model), and every outcome is logged to a
   `strategy.Signal` row with a plain-English reason, including every
@@ -216,6 +220,70 @@ pipeline rather than replace it).
   `run_bot`'s loop picks up and acts on within a few seconds
   (`execution/commands.py`). The page also shows the live queue status
   plus recent signals and open trades, so nothing happens invisibly.
+
+## News, calendar, AI scoring & briefings
+
+Phase 5's rule: only `run_bot` ever calls an external network service —
+Finnhub, the Forexuro calendar, or Gemini. The dashboard process never
+touches them directly; it only reads what `run_bot` has already written to
+the database. Every call fails soft — a missing API key or a network error
+is logged and skipped, never raised, so the bot keeps trading on its
+existing rules even if every external service is down.
+
+- **`news/finnhub_client.py` + `news/calendar_client.py`** (`FR-NEWS-01`,
+  `FR-NEWS-02`) fetch Finnhub's general-news feed and the Forexuro
+  economic-calendar CSV on independent timers (`news_poll_minutes`,
+  `news_calendar_poll_hours`). The calendar client was built against the
+  feed's real columns (`news/jobs.py`/`news/ingest.py` — there is no
+  previous/forecast/actual data in the real feed, only
+  `impact`/`status`/`pairs`/`gold_relevant`), not the shape assumed by the
+  original spec.
+- **`ai/gemini_client.py`** wraps Google's Gemini API with a per-minute
+  rate limit and a daily call cap (both configurable), strict-JSON
+  validation with one retry, and a graceful `None` (never an exception) on
+  any failure. **`ai/headline_analysis.py`** (`FR-NEWS-03`, `FR-AI-06`)
+  batches every pending headline into a single prompt per cycle rather
+  than one call per headline.
+- **`news/scoring.py`** (`FR-NEWS-04`) computes a -100..100 score per
+  symbol from analyzed headlines, weighted by a confidence-weighted
+  average where each headline's own value is pre-decayed by age
+  (half-life `news_score_half_life_hours`) before averaging — decaying the
+  averaging *weight* itself instead would mathematically cancel out for a
+  single headline, which is why decay and confidence are kept as two
+  separate steps.
+- **`news/calendar_meaning.py`** (`FR-NEWS-05`) gives each upcoming event a
+  static "what a stronger/weaker-than-expected result usually means" line
+  from a currency/keyword rule library, since the real calendar feed has
+  no forecast/actual figures to derive this from live.
+- **`ai/trade_plan.py` + `ai/briefing.py`** (`FR-AI-03`, `FR-AI-04`)
+  generate a per-symbol trade plan (bias, confidence, suggested SL/TP) and
+  a market briefing (drivers, likely big-player behaviour, three
+  probability-weighted scenarios summing to 100%, key levels, a "stay out
+  if…" line) every `ai_briefing_interval_minutes`, or immediately on
+  demand from the Briefing page's "Generate now" button — both prompts
+  are built only from real computed data (ATR, swing highs/lows, actual
+  scored headlines/events); the AI is never allowed to invent a price.
+- **`FR-RISK-15`** (news blackout blocks manual trades too) and
+  `FR-STRAT-02`/`FR-STRAT-05`'s real wiring were both completed in this
+  phase — `execution/pipeline.py`'s `_news_ai_inputs()` is the one place
+  that reads news/AI state and feeds it to both the strategy context and
+  the risk context, for the automated loop and manual trades alike.
+- **News page** (`/news/`, `FR-DASH-09`) shows a live score gauge per
+  symbol with a sparkline, upcoming calendar events with their static
+  "what it usually means" text, and a filterable headline feed, all kept
+  live over a dedicated WebSocket (`ws/news/`) polling the database every
+  3 seconds. **Briefing page** (`/briefing/`, `FR-DASH-10`) shows the
+  latest briefing per symbol with a "Generate now" button that queues a
+  `Command` for `run_bot`, the same pattern as the Trade page's controls.
+- API keys (`news_finnhub_api_key`, `ai_gemini_api_key`) are stored
+  encrypted via `core/secrets_store.py` on top of the existing settings
+  table. There's no Settings-page UI for them yet (coming in Phase 7) —
+  set them for now via `manage.py shell`:
+  ```python
+  from core.secrets_store import set_secret
+  set_secret("news_finnhub_api_key", "your-key-here")
+  set_secret("ai_gemini_api_key", "your-key-here")
+  ```
 
 ## Security notes
 

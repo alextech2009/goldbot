@@ -20,11 +20,16 @@ class StrategyContext:
     m15_candles: list = field(default_factory=list)
     m5_candles: list = field(default_factory=list)
 
-    # News/AI aren't wired in until Phase 5. news_blackout_active stays
-    # False and news_bias/news_confidence stay None until then, which makes
-    # FR-STRAT-02 and FR-STRAT-05 auto-pass (see strategy/engine.py).
+    # Fed by the news/ai apps via execution/pipeline.py, which is the only
+    # place that reads them from the database (context_builder.build_context
+    # just takes them as arguments) — keeps this app decoupled from news/ai.
+    # Left at their defaults (False/None), FR-STRAT-02 and FR-STRAT-05
+    # auto-pass, which is also what happens for a symbol with no AI trade
+    # plan yet.
     news_blackout_active: bool = False
     news_bias: str | None = None  # "buy", "sell" or None (no opinion yet)
     news_confidence_pct: float | None = None
+    ai_suggested_sl: float | None = None  # FR-STRAT-10, only used in "ai_levels" SL/TP mode
+    ai_suggested_tp: float | None = None
 
     settings: dict = field(default_factory=dict)

@@ -9,9 +9,12 @@ every check regardless. FR-STRAT's intro still requires every decision —
 trade or no-trade — to carry its reason, which is what SignalResult.reason
 is for.
 
-FR-STRAT-02 (news blackout) and FR-STRAT-05 (news/AI agreement) auto-pass
-for now: there's no news or AI feed until Phase 5, and StrategyContext
-reflects that (news_blackout_active defaults to False, news_bias to None).
+FR-STRAT-02 (news blackout) and FR-STRAT-05 (news/AI agreement) are fed real
+data as of Phase 5, via execution/pipeline.py (see news.strategy_inputs and
+ai.models.TradePlan) — this module itself stays decoupled from news/ai and
+just reads whatever StrategyContext was given (news_blackout_active/
+news_bias default to False/None, which still auto-passes for a symbol with
+no AI opinion yet).
 
 FR-STRAT-07 (spread) and FR-STRAT-08 (correlation guard) are also enforced
 by the risk engine (FR-RISK-14, FR-RISK-12) — the spread filter is repeated
@@ -24,7 +27,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from marketdata.indicators import adx, atr, atr_series, ema, percentile_rank, rsi
-from strategy.sltp import compute_sl_tp
+from strategy.sltp import resolve_sl_tp
 
 
 @dataclass
@@ -127,10 +130,10 @@ def check_strat_04_trend_agreement(ctx):
 
 def check_strat_05_news_agreement(ctx, direction):
     """FR-STRAT-05: news/AI bias must agree with the trend, with enough
-    confidence. Auto-passes until the AI/news layer lands in Phase 5.
+    confidence. Auto-passes if there's no AI trade plan yet for this symbol.
     """
     if ctx.news_bias is None:
-        return True, "News/AI layer not active yet (Phase 5) — skipped.", {}
+        return True, "No AI opinion yet for this symbol — skipped.", {}
     if ctx.news_bias != direction:
         return False, "News/AI bias disagrees with the trend.", {}
     min_confidence = ctx.settings.get("news_confidence_min_pct", 60.0)
@@ -206,11 +209,12 @@ def evaluate_signal(ctx) -> SignalResult:
         return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
 
     entry_price = ctx.ask if direction == "buy" else ctx.bid
-    sl, tp = compute_sl_tp(ctx, direction, entry_price)
+    sl, tp, note = resolve_sl_tp(ctx, direction, entry_price)
     if sl is None:
         return SignalResult(symbol=ctx.symbol, direction=None, reason="Not enough ATR history to size a stop loss.")
 
+    reason = "All strategy layers agree." + (f" {note}" if note else "")
     return SignalResult(
-        symbol=ctx.symbol, direction=direction, reason="All strategy layers agree.",
+        symbol=ctx.symbol, direction=direction, reason=reason,
         entry_price=entry_price, sl_price=sl, tp_price=tp,
     )

@@ -2,12 +2,17 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
 
+from ai.models import Briefing
 from core.models import Command
 from core.settings_store import get_setting
 from journal.models import Trade
+from news.calendar_meaning import meaning_for_event
+from news.models import CalendarEvent, Headline, NewsScoreSnapshot
+from news.symbols import CANONICAL_SYMBOLS
 from strategy.models import Signal
 
 
@@ -72,3 +77,52 @@ class TradeView(LoginRequiredMixin, View):
             messages.error(request, "Unknown action.")
 
         return redirect(reverse("dashboard:trade"))
+
+
+class NewsView(LoginRequiredMixin, TemplateView):
+    """FR-DASH-09: headline cards, news score gauge per symbol, and
+    calendar cards (FR-NEWS-05). The headline feed itself updates live over
+    a WebSocket (news/consumers.py); this just renders the first paint.
+    """
+
+    template_name = "dashboard/news.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["active_symbols"] = get_setting("active_symbols")
+        context["headlines"] = Headline.objects.filter(analyzed=True).order_by("-impact_score")[:50]
+        context["scores"] = {
+            symbol: NewsScoreSnapshot.objects.filter(symbol=symbol).order_by("-computed_at").first()
+            for symbol in CANONICAL_SYMBOLS
+        }
+        upcoming = CalendarEvent.objects.filter(event_time__gte=timezone.now()).order_by("event_time")[:20]
+        context["upcoming_events"] = [(event, meaning_for_event(event)) for event in upcoming]
+        return context
+
+
+class BriefingView(LoginRequiredMixin, View):
+    """FR-DASH-10: the latest AI briefing per symbol, with a "Generate now"
+    button (FR-AI-04's "on demand") that queues a Command for run_bot to
+    act on, the same pattern as the Trade page's manual controls.
+    """
+
+    template_name = "dashboard/briefing.html"
+
+    def get(self, request):
+        context = {
+            "active_symbols": get_setting("active_symbols"),
+            "briefings": {
+                symbol: Briefing.objects.filter(symbol=symbol).order_by("-created_at").first()
+                for symbol in CANONICAL_SYMBOLS
+            },
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request):
+        symbol = request.POST.get("symbol", "").strip()
+        if not symbol:
+            messages.error(request, "Choose a symbol first.")
+        else:
+            Command.objects.create(created_by=request.user, action="generate_briefing", symbol=symbol)
+            messages.success(request, f"Queued a fresh briefing for {symbol}.")
+        return redirect(reverse("dashboard:briefing"))

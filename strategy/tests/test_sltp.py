@@ -1,6 +1,6 @@
 from mt5.client import Candle
 from strategy.context import StrategyContext
-from strategy.sltp import compute_sl_tp
+from strategy.sltp import clamp_ai_levels, compute_sl_tp, resolve_sl_tp
 
 
 def _candle(close, high=None, low=None, time=0):
@@ -16,15 +16,17 @@ def _candles(closes):
     return [_candle(c, time=i) for i, c in enumerate(closes)]
 
 
-def _ctx(m15_closes, **settings_overrides):
+def _ctx(m15_closes, *, bid=0.0, ask=0.0, ai_sl=None, ai_tp=None, **settings_overrides):
     settings = dict(
         sl_swing_buffer_atr_mult=0.2, sl_min_atr_mult=1.0, sl_max_atr_mult=3.0,
         sl_fallback_atr_mult=1.5, tp_reward_mult=2.0, tp_min_r=1.5,
+        reward_risk_min=1.5, sltp_mode="atr_structure",
     )
     settings.update(settings_overrides)
     return StrategyContext(
-        symbol="XAUUSDm", now=None, bid=0, ask=0, spread_points=0, point=0.01,
+        symbol="XAUUSDm", now=None, bid=bid, ask=ask, spread_points=0, point=0.01,
         m15_candles=_candles(m15_closes), settings=settings,
+        ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
     )
 
 
@@ -78,3 +80,89 @@ def test_tp_uses_closer_key_level_when_it_still_clears_min_r():
     entry = 98.0
     sl, tp = compute_sl_tp(ctx, "buy", entry)
     assert tp < entry + 5.0 * (entry - sl)
+
+
+# --- FR-STRAT-10: AI level clamping -----------------------------------------
+
+_RUN_CLOSES = [100 + i for i in range(15)]  # one-directional run, used only for its ATR
+
+
+def _fallback(entry=None, **settings_overrides):
+    ctx = _ctx(_RUN_CLOSES, **settings_overrides)
+    entry = _RUN_CLOSES[-1] if entry is None else entry
+    return compute_sl_tp(ctx, "buy", entry)
+
+
+def test_clamp_falls_back_when_ai_gives_no_levels():
+    ctx = _ctx(_RUN_CLOSES, ai_sl=None, ai_tp=None)
+    entry = _RUN_CLOSES[-1]
+    fallback_sl, fallback_tp = _fallback(entry)
+    sl, tp, note = clamp_ai_levels(ctx, "buy", entry, None, None)
+    assert (sl, tp) == (fallback_sl, fallback_tp)
+    assert "no SL/TP" in note
+
+
+def test_clamp_falls_back_when_ai_levels_on_wrong_side():
+    entry = _RUN_CLOSES[-1]
+    fallback_sl, fallback_tp = _fallback(entry)
+    ctx = _ctx(_RUN_CLOSES, ai_sl=entry + 1.0, ai_tp=entry + 5.0)  # SL above price on a buy
+    sl, tp, note = clamp_ai_levels(ctx, "buy", entry, entry + 1.0, entry + 5.0)
+    assert (sl, tp) == (fallback_sl, fallback_tp)
+    assert "wrong side" in note
+
+
+def test_clamp_falls_back_when_ai_sl_too_tight():
+    entry = _RUN_CLOSES[-1]
+    fallback_sl, fallback_tp = _fallback(entry)
+    ctx = _ctx(_RUN_CLOSES, ai_sl=entry - 0.0001, ai_tp=entry + 5.0)
+    sl, tp, note = clamp_ai_levels(ctx, "buy", entry, entry - 0.0001, entry + 5.0)
+    assert (sl, tp) == (fallback_sl, fallback_tp)
+    assert "SL distance" in note
+
+
+def test_clamp_falls_back_when_ai_sl_too_wide():
+    entry = _RUN_CLOSES[-1]
+    fallback_sl, fallback_tp = _fallback(entry)
+    ctx = _ctx(_RUN_CLOSES)
+    sl, tp, note = clamp_ai_levels(ctx, "buy", entry, entry - 100.0, entry + 200.0)
+    assert (sl, tp) == (fallback_sl, fallback_tp)
+    assert "SL distance" in note
+
+
+def test_clamp_falls_back_when_reward_risk_too_low():
+    entry = _RUN_CLOSES[-1]
+    fallback_sl, fallback_tp = _fallback(entry)
+    ctx = _ctx(_RUN_CLOSES)
+    ai_sl = entry - 2.0
+    ai_tp = entry + 1.0  # reward:risk 0.5, below the 1.5 minimum
+    sl, tp, note = clamp_ai_levels(ctx, "buy", entry, ai_sl, ai_tp)
+    assert (sl, tp) == (fallback_sl, fallback_tp)
+    assert "reward:risk" in note
+
+
+def test_clamp_uses_ai_levels_when_they_pass_every_check():
+    entry = _RUN_CLOSES[-1]
+    ctx = _ctx(_RUN_CLOSES)
+    ai_sl = entry - 2.0
+    ai_tp = entry + 4.0  # reward:risk 2.0, passes the 1.5 minimum
+    sl, tp, note = clamp_ai_levels(ctx, "buy", entry, ai_sl, ai_tp)
+    assert (sl, tp) == (ai_sl, ai_tp)
+    assert "Used AI-suggested levels" in note
+
+
+def test_resolve_sl_tp_uses_atr_structure_by_default():
+    entry = _RUN_CLOSES[-1]
+    ctx = _ctx(_RUN_CLOSES, sltp_mode="atr_structure", ai_sl=entry - 2.0, ai_tp=entry + 4.0)
+    fallback_sl, fallback_tp = _fallback(entry)
+    sl, tp, note = resolve_sl_tp(ctx, "buy", entry)
+    assert (sl, tp) == (fallback_sl, fallback_tp)
+    assert note is None
+
+
+def test_resolve_sl_tp_uses_ai_levels_when_mode_is_ai_levels():
+    entry = _RUN_CLOSES[-1]
+    ai_sl, ai_tp = entry - 2.0, entry + 4.0
+    ctx = _ctx(_RUN_CLOSES, sltp_mode="ai_levels", ai_sl=ai_sl, ai_tp=ai_tp)
+    sl, tp, note = resolve_sl_tp(ctx, "buy", entry)
+    assert (sl, tp) == (ai_sl, ai_tp)
+    assert "Used AI-suggested levels" in note

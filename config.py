@@ -34,16 +34,15 @@ DEFAULTS = {
     "risk_sl_atr_max_mult": 3.0,  # FR-RISK-05
     "live_trading_enabled": False,  # FR-RISK-20 — off until explicitly turned on
     "risk_kill_switch_locked": False,  # FR-RISK-09 — set True on trip, cleared by manual reset
-    # --- Strategy (FR-STRAT): no AI yet (Phase 4), so FR-STRAT-05's news
-    # agreement layer and FR-STRAT-10's AI clamping don't apply yet — the
-    # strategy runs on trend + regime + entry-trigger rules only, in ATR/
-    # structure SL/TP mode (FR-STRAT-09).
+    # --- Strategy (FR-STRAT): FR-STRAT-05's news agreement and FR-STRAT-10's
+    # AI clamping are live as of Phase 5, fed by the news/ai apps below.
     "strategy_session_start": "14:00",  # Africa/Lagos, FR-STRAT-01
     "strategy_session_end": "18:00",  # Africa/Lagos, FR-STRAT-01
     "strategy_max_run_minutes": 60,  # FR-STRAT-01
-    "strategy_news_blackout_minutes_before": 30,  # FR-STRAT-02 (news feed lands in Phase 5)
+    "strategy_news_blackout_minutes_before": 30,  # FR-STRAT-02
     "strategy_news_blackout_minutes_after": 30,  # FR-STRAT-02
-    "strategy_news_confidence_min_pct": 60.0,  # FR-STRAT-05 (not active until Phase 5)
+    "strategy_news_confidence_min_pct": 60.0,  # FR-STRAT-05
+    "strategy_sltp_mode": "atr_structure",  # FR-STRAT-09: "atr_structure" or "ai_levels"
     "strategy_adx_min": 20.0,  # FR-STRAT-03
     "strategy_atr_percentile_min": 20.0,  # FR-STRAT-03
     "strategy_atr_percentile_max": 90.0,  # FR-STRAT-03
@@ -65,4 +64,17 @@ DEFAULTS = {
     "exec_trail_start_r": 1.5,  # FR-EXEC-03
     "exec_trail_atr_mult": 1.0,  # FR-EXEC-03
     "bot_paused": False,  # FR-EXEC-05
+    # --- News & calendar (FR-NEWS). API keys are stored encrypted — see
+    # core/secrets_store.py — and default to "" (feature skips quietly,
+    # per "External services" in the README, until a key is set).
+    "news_finnhub_api_key": "",  # FR-NEWS-01
+    "news_poll_minutes": 30,  # FR-NEWS-01 (minimum 15)
+    "news_calendar_poll_hours": 24,  # FR-NEWS-02
+    "news_score_half_life_hours": 2.0,  # FR-NEWS-04
+    # --- AI (FR-AI)
+    "ai_gemini_api_key": "",  # FR-AI-01
+    "ai_gemini_model": "gemini-2.5-flash",  # FR-AI-01
+    "ai_rate_limit_per_minute": 10,  # FR-AI-01
+    "ai_daily_call_cap": 200,  # FR-AI-06
+    "ai_briefing_interval_minutes": 30,  # FR-AI-04
 }

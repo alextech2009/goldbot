@@ -1,0 +1,103 @@
+from django.db import models
+
+
+class Headline(models.Model):
+    """A news item from Finnhub (FR-NEWS-01), with its AI analysis (FR-NEWS-03)
+    once `analyzed` is True. Deduplicated by URL and by a hash of the
+    headline text, since the same story often appears under more than one
+    URL.
+    """
+
+    DIRECTION_CHOICES = [("bullish", "Bullish"), ("bearish", "Bearish"), ("neutral", "Neutral")]
+    HORIZON_CHOICES = [("minutes", "Minutes"), ("hours", "Hours"), ("days", "Days")]
+    TRADE_EFFECT_CHOICES = [
+        ("supports", "Supports your trade"),
+        ("against", "Works against your trade"),
+        ("not_relevant", "Not relevant"),
+    ]
+
+    source = models.CharField(max_length=100, blank=True)
+    headline = models.CharField(max_length=500)
+    summary = models.TextField(blank=True)
+    url = models.URLField(max_length=500, unique=True)
+    content_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    fetched_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    # --- FR-NEWS-03: filled in by the AI once analyzed.
+    analyzed = models.BooleanField(default=False, db_index=True)
+    affects_xauusd = models.BooleanField(default=False)
+    affects_eurusd = models.BooleanField(default=False)
+    why = models.CharField(max_length=300, blank=True)
+    direction_xauusd = models.CharField(max_length=10, choices=DIRECTION_CHOICES, blank=True)
+    direction_eurusd = models.CharField(max_length=10, choices=DIRECTION_CHOICES, blank=True)
+    impact_score = models.FloatField(null=True, blank=True)  # 0-100
+    confidence_pct = models.FloatField(null=True, blank=True)  # 0-100
+    horizon = models.CharField(max_length=10, choices=HORIZON_CHOICES, blank=True)
+    trade_effect = models.CharField(max_length=20, choices=TRADE_EFFECT_CHOICES, blank=True)
+    trade_effect_why = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["-published_at", "-fetched_at"]
+
+    def affects(self, canonical_symbol: str) -> bool:
+        return self.affects_xauusd if canonical_symbol == "XAUUSD" else self.affects_eurusd
+
+    def direction_for(self, canonical_symbol: str) -> str:
+        return self.direction_xauusd if canonical_symbol == "XAUUSD" else self.direction_eurusd
+
+
+class CalendarEvent(models.Model):
+    """One row of the Forexuro economic calendar (FR-NEWS-02).
+
+    The real feed's columns (checked directly, not assumed, per FR-NEWS-02)
+    are id/date/uk_time/datetime_uk/local_time/local_tz/country/currency/
+    event/title/detail/impact/status/pairs/gold_relevant/source_url/
+    forexuro_guide — there is no previous/forecast/actual data in it today.
+    Those three fields are kept, blank, for forward compatibility if the
+    feed ever adds them; FR-NEWS-05's "what a better/worse result usually
+    means" is instead derived from currency + keyword rules in
+    `news/calendar_meaning.py`, since it doesn't depend on having an actual
+    outcome.
+    """
+
+    IMPACT_CHOICES = [("high", "High"), ("medium", "Medium"), ("low", "Low")]
+
+    external_id = models.CharField(max_length=120, unique=True, db_index=True)
+    event_time = models.DateTimeField(db_index=True)
+    country = models.CharField(max_length=80, blank=True)
+    currency = models.CharField(max_length=8, db_index=True)
+    title = models.CharField(max_length=300)
+    detail = models.CharField(max_length=500, blank=True)
+    impact = models.CharField(max_length=10, choices=IMPACT_CHOICES)
+    status = models.CharField(max_length=20, blank=True)
+    pairs = models.CharField(max_length=200, blank=True)
+    gold_relevant = models.BooleanField(default=False)
+    source_url = models.URLField(max_length=500, blank=True)
+    previous = models.CharField(max_length=50, blank=True)
+    forecast = models.CharField(max_length=50, blank=True)
+    actual = models.CharField(max_length=50, blank=True)
+    fetched_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["event_time"]
+
+    def affects(self, canonical_symbol: str) -> bool:
+        """FR-STRAT-02: 'USD events affect both symbols'; otherwise go by
+        the feed's own `pairs` column.
+        """
+        if self.currency == "USD":
+            return True
+        pair = "XAU/USD" if canonical_symbol == "XAUUSD" else "EUR/USD"
+        return pair in self.pairs.split()
+
+
+class NewsScoreSnapshot(models.Model):
+    """A point-in-time news score per symbol (FR-NEWS-04), kept for charting."""
+
+    symbol = models.CharField(max_length=20, db_index=True)  # canonical: "XAUUSD" / "EURUSD"
+    score = models.FloatField()  # -100..+100
+    computed_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-computed_at"]

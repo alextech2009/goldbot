@@ -80,6 +80,18 @@ def test_pause_and_resume_commands_toggle_the_setting():
     assert get_setting("bot_paused") is False
 
 
+def test_generate_briefing_command_with_no_ai_key_marks_done_with_detail():
+    client = connected_client()
+    seed_candles()
+    command = Command.objects.create(action="generate_briefing", symbol="EURUSDm")
+
+    process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "done"
+    assert "Could not generate a briefing" in command.result_detail
+
+
 def test_unknown_action_marks_failed():
     client = connected_client()
     command = Command.objects.create(action="not_a_real_action")

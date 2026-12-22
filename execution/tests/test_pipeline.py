@@ -7,12 +7,14 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from ai.models import TradePlan
 from core.settings_store import set_setting
-from execution.pipeline import consider_new_trade, execute_manual_trade
+from execution.pipeline import _news_ai_inputs, consider_new_trade, execute_manual_trade
 from journal.models import Trade
 from marketdata.models import CandleBar
 from mt5.client import RETCODE_NO_MONEY
 from mt5.mock_client import MockMT5Client
+from news.models import CalendarEvent
 from strategy.engine import SignalResult
 from strategy.models import Signal
 
@@ -170,3 +172,52 @@ def test_manual_trade_with_no_atr_history_logs_and_skips():
     trade = execute_manual_trade(client, "EURUSDm", "buy")
     assert trade is None
     assert Signal.objects.filter(reason__icontains="ATR history").exists()
+
+
+# --- _news_ai_inputs() — feeds FR-STRAT-02/05/10 and FR-RISK-15 -------------
+
+def test_news_ai_inputs_for_unrecognized_symbol():
+    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("GBPJPYm", timezone.now())
+    assert (blackout, bias, confidence, ai_sl, ai_tp) == (False, None, None, None, None)
+
+
+def test_news_ai_inputs_with_no_calendar_or_trade_plan():
+    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("EURUSDm", timezone.now())
+    assert blackout is False
+    assert (bias, confidence, ai_sl, ai_tp) == (None, None, None, None)
+
+
+def test_news_ai_inputs_detects_blackout_from_calendar():
+    now = timezone.now()
+    CalendarEvent.objects.create(
+        external_id="fomc-test", event_time=now + timezone.timedelta(minutes=10),
+        currency="USD", title="FOMC rate decision", impact="high",
+    )
+    blackout, *_ = _news_ai_inputs("EURUSDm", now)
+    assert blackout is True
+
+
+def test_news_ai_inputs_maps_fresh_trade_plan():
+    TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
+    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("EURUSDm", timezone.now())
+    assert bias == "buy"
+    assert confidence == 75.0
+
+
+def test_news_ai_inputs_ignores_a_stale_trade_plan():
+    plan = TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
+    stale_future = timezone.now() + timezone.timedelta(hours=10)  # well past the staleness window
+    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("EURUSDm", stale_future)
+    assert (bias, confidence) == (None, None)
+
+
+def test_news_blackout_rejects_a_manual_trade_via_fr_risk_15():
+    client = connected_client()
+    seed_small_atr_candles()
+    CalendarEvent.objects.create(
+        external_id="fomc-manual-test", event_time=timezone.now(),
+        currency="USD", title="FOMC rate decision", impact="high",
+    )
+    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    assert trade is None
+    assert Signal.objects.filter(reason__icontains="FR-RISK-15").exists()

@@ -1,0 +1,135 @@
+from unittest.mock import Mock, patch
+
+import pytest
+from django.utils import timezone
+
+from ai.jobs import generate_briefing_now, refresh_trade_plans_and_briefings
+from ai.models import Briefing, TradePlan
+from core.settings_store import set_setting
+from marketdata.models import CandleBar
+from mt5.mock_client import MockMT5Client
+
+pytestmark = pytest.mark.django_db
+
+
+def connected_client():
+    client = MockMT5Client()
+    client.connect(login=1, password="x", server="demo")
+    return client
+
+
+def seed_candles(symbol="XAUUSDm", count=20):
+    base_time = 1_700_000_000
+    rows = [
+        CandleBar(
+            symbol=symbol, timeframe=tf, time=base_time + i * 900,
+            open=2650.0, high=2651.0, low=2649.0, close=2650.5, volume=10,
+        )
+        for tf in ("H1", "M15", "M5")
+        for i in range(count)
+    ]
+    CandleBar.objects.bulk_create(rows)
+
+
+def test_refresh_does_nothing_without_an_api_key():
+    client = connected_client()
+    seed_candles()
+    refresh_trade_plans_and_briefings(client)
+    assert TradePlan.objects.count() == 0
+    assert Briefing.objects.count() == 0
+
+
+@patch("ai.jobs.get_configured_client")
+def test_refresh_generates_plans_and_briefings_for_each_active_symbol(mock_get_client):
+    mock_client = Mock()
+    mock_client.generate_json.side_effect = [
+        {  # XAUUSD trade plan
+            "bias": "bullish", "confidence_pct": 70, "reason": "r", "scenario": "s",
+            "suggested_sl_price": None, "suggested_tp_price": None,
+        },
+        {  # XAUUSD briefing
+            "drivers": "d", "big_players": "b",
+            "scenarios": [
+                {"label": "bullish", "probability_pct": 34, "trigger": "t", "target_zone": "z"},
+                {"label": "base", "probability_pct": 33, "trigger": "t", "target_zone": "z"},
+                {"label": "bearish", "probability_pct": 33, "trigger": "t", "target_zone": "z"},
+            ],
+            "key_levels": [], "stay_out_reason": "r",
+        },
+        {  # EURUSD trade plan
+            "bias": "neutral", "confidence_pct": 40, "reason": "r", "scenario": "s",
+            "suggested_sl_price": None, "suggested_tp_price": None,
+        },
+        {  # EURUSD briefing
+            "drivers": "d", "big_players": "b",
+            "scenarios": [
+                {"label": "bullish", "probability_pct": 34, "trigger": "t", "target_zone": "z"},
+                {"label": "base", "probability_pct": 33, "trigger": "t", "target_zone": "z"},
+                {"label": "bearish", "probability_pct": 33, "trigger": "t", "target_zone": "z"},
+            ],
+            "key_levels": [], "stay_out_reason": "r",
+        },
+    ]
+    mock_get_client.return_value = mock_client
+
+    client = connected_client()
+    seed_candles("XAUUSDm")
+    seed_candles("EURUSDm")
+    refresh_trade_plans_and_briefings(client)
+
+    assert TradePlan.objects.filter(symbol="XAUUSD").exists()
+    assert TradePlan.objects.filter(symbol="EURUSD").exists()
+    assert Briefing.objects.filter(symbol="XAUUSD").exists()
+    assert Briefing.objects.filter(symbol="EURUSD").exists()
+
+
+@patch("ai.jobs.get_configured_client")
+def test_refresh_skips_a_symbol_that_is_still_fresh(mock_get_client):
+    mock_client = Mock()
+    mock_get_client.return_value = mock_client
+    TradePlan.objects.create(symbol="XAUUSD", bias="bullish", confidence_pct=70, reason="r", scenario="s")
+    Briefing.objects.create(
+        symbol="XAUUSD", drivers="d",
+        scenarios=[{"label": "bullish", "probability_pct": 100, "trigger": "t", "target_zone": "z"}],
+    )
+    set_setting("active_symbols", ["XAUUSDm"])
+
+    client = connected_client()
+    seed_candles("XAUUSDm")
+    refresh_trade_plans_and_briefings(client)
+
+    mock_client.generate_json.assert_not_called()
+
+
+def test_generate_briefing_now_returns_false_without_an_api_key():
+    client = connected_client()
+    seed_candles()
+    assert generate_briefing_now(client, "XAUUSDm") is False
+
+
+def test_generate_briefing_now_returns_false_for_unrecognized_symbol():
+    client = connected_client()
+    assert generate_briefing_now(client, "GBPJPYm") is False
+
+
+@patch("ai.jobs.get_configured_client")
+def test_generate_briefing_now_forces_a_fresh_one(mock_get_client):
+    mock_client = Mock()
+    mock_client.generate_json.return_value = {
+        "drivers": "d", "big_players": "b",
+        "scenarios": [{"label": "bullish", "probability_pct": 100, "trigger": "t", "target_zone": "z"}],
+        "key_levels": [], "stay_out_reason": "r",
+    }
+    mock_get_client.return_value = mock_client
+    # An existing, very fresh briefing would normally make the periodic job
+    # skip this symbol — "on demand" must force a new one regardless.
+    Briefing.objects.create(
+        symbol="XAUUSD", drivers="old",
+        scenarios=[{"label": "bullish", "probability_pct": 100, "trigger": "t", "target_zone": "z"}],
+    )
+
+    client = connected_client()
+    seed_candles()
+    ok = generate_briefing_now(client, "XAUUSDm")
+    assert ok is True
+    assert Briefing.objects.filter(symbol="XAUUSD").count() == 2

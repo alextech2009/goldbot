@@ -119,7 +119,7 @@ class Command(models.Model):
 
     ACTION_CHOICES = [
         ("buy", "Buy"), ("sell", "Sell"), ("close_all", "Close all"),
-        ("pause", "Pause"), ("resume", "Resume"),
+        ("pause", "Pause"), ("resume", "Resume"), ("generate_briefing", "Generate briefing"),
     ]
     STATUS_CHOICES = [("pending", "Pending"), ("done", "Done"), ("failed", "Failed")]
 

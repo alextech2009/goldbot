@@ -1,0 +1,103 @@
+from unittest.mock import Mock, patch
+
+import pytest
+from django.utils import timezone
+
+from core.secrets_store import set_secret
+from news.jobs import refresh_calendar, refresh_headlines_and_scores
+from news.models import CalendarEvent, Headline, NewsScoreSnapshot
+
+pytestmark = pytest.mark.django_db
+
+FINNHUB_ITEM = {
+    "headline": "Gold rallies on safe-haven demand",
+    "url": "https://example.com/a",
+    "source": "CNBC",
+    "summary": "...",
+    "datetime": 1700000000,
+}
+
+CALENDAR_CSV = (
+    "id,date,uk_time,datetime_uk,local_time,local_tz,country,currency,event,"
+    "title,detail,impact,status,pairs,gold_relevant,source_url,forexuro_guide\n"
+    "fomc-2027-01-28,2027-01-28,18:00,2027-01-28T18:00:00+00:00,14:00,"
+    "America/New_York,United States,USD,fomc,FOMC rate decision,,high,"
+    "confirmed,\"EUR/USD GBP/USD USD/JPY XAU/USD\",yes,"
+    "https://www.federalreserve.gov,https://forexuro.com/fomc\n"
+)
+
+
+def test_refresh_without_any_keys_still_records_neutral_scores():
+    refresh_headlines_and_scores()
+    assert NewsScoreSnapshot.objects.filter(symbol="XAUUSD").exists()
+    assert NewsScoreSnapshot.objects.filter(symbol="EURUSD").exists()
+    assert Headline.objects.count() == 0
+
+
+@patch("news.jobs.fetch_general_news")
+def test_refresh_ingests_headlines_when_a_finnhub_key_is_set(mock_fetch):
+    mock_fetch.return_value = [FINNHUB_ITEM]
+    set_secret("news_finnhub_api_key", "fake-key")
+    refresh_headlines_and_scores()
+    assert Headline.objects.count() == 1
+    mock_fetch.assert_called_once_with("fake-key")
+
+
+@patch("news.jobs.fetch_general_news")
+def test_refresh_handles_a_finnhub_failure_gracefully(mock_fetch):
+    from news.finnhub_client import NewsFetchError
+
+    mock_fetch.side_effect = NewsFetchError("boom")
+    set_secret("news_finnhub_api_key", "fake-key")
+    refresh_headlines_and_scores()  # must not raise
+    assert Headline.objects.count() == 0
+
+
+@patch("news.jobs.get_configured_client")
+def test_refresh_analyzes_pending_headlines_when_an_ai_key_is_set(mock_get_client):
+    Headline.objects.create(
+        source="CNBC", headline="Gold rallies", url="https://a", content_hash="a",
+        published_at=timezone.now(),
+    )
+    mock_client = Mock()
+    mock_client.generate_json.return_value = {
+        "analyses": [
+            {
+                "index": 0, "affects_xauusd": True, "affects_eurusd": False, "why": "w",
+                "direction_xauusd": "bullish", "direction_eurusd": "neutral",
+                "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
+                "trade_effect": "not_relevant", "trade_effect_why": "n/a",
+            },
+        ]
+    }
+    mock_get_client.return_value = mock_client
+
+    refresh_headlines_and_scores()
+
+    headline = Headline.objects.get()
+    assert headline.analyzed is True
+    assert NewsScoreSnapshot.objects.filter(symbol="XAUUSD", score__gt=0).exists()
+
+
+@patch("news.jobs.get_configured_client", return_value=None)
+def test_refresh_without_an_ai_key_leaves_headlines_unanalyzed(mock_get_client):
+    Headline.objects.create(
+        source="CNBC", headline="Gold rallies", url="https://a", content_hash="a",
+        published_at=timezone.now(),
+    )
+    refresh_headlines_and_scores()
+    assert Headline.objects.get().analyzed is False
+
+
+@patch("news.calendar_client.requests.get")
+def test_refresh_calendar_ingests_rows(mock_get):
+    mock_get.return_value = Mock(status_code=200, text=CALENDAR_CSV)
+    refresh_calendar()
+    assert CalendarEvent.objects.filter(external_id="fomc-2027-01-28").exists()
+
+
+@patch("news.calendar_client.requests.get")
+def test_refresh_calendar_handles_a_fetch_failure_gracefully(mock_get):
+    mock_get.return_value = Mock(status_code=500)
+    refresh_calendar()  # must not raise
+    assert CalendarEvent.objects.count() == 0

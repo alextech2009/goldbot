@@ -260,3 +260,99 @@ html, body {
   border-color: var(--accent);
   font-weight: 600;
 }
+
+.messages {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+}
+
+.messages li {
+  padding: 10px 16px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  font-size: 0.88rem;
+  border: 1px solid var(--border);
+}
+
+.messages li.success { border-color: var(--green); color: var(--green); }
+.messages li.error { border-color: var(--red); color: var(--red); }
+
+.trade-grid {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.trade-grid .card { height: fit-content; }
+
+.field-group { margin-bottom: 14px; }
+
+.field-group label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.field-group select {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.btn {
+  display: inline-block;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  color: #ffffff;
+}
+
+.btn-buy { background: var(--green); }
+.btn-sell { background: var(--red); }
+.btn-danger { background: var(--red); }
+.btn-secondary { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+
+.btn-row { display: flex; gap: 10px; }
+.btn-row .btn { flex: 1; }
+
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+table.data-table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.badge-buy { background: rgba(31, 157, 85, 0.15); color: var(--green); }
+.badge-sell { background: rgba(214, 69, 69, 0.15); color: var(--red); }
+.badge-pending { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
+.badge-done { background: rgba(31, 157, 85, 0.15); color: var(--green); }
+.badge-failed { background: rgba(214, 69, 69, 0.15); color: var(--red); }

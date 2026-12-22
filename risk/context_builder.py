@@ -32,7 +32,7 @@ _SETTING_KEYS = [
 ]
 
 
-def _load_risk_settings() -> dict:
+def load_settings() -> dict:
     return {key: get_setting(f"risk_{key}") for key in _SETTING_KEYS}
 
 
@@ -104,5 +104,5 @@ def build_context(
         live_trading_enabled=get_setting("live_trading_enabled"),
         news_blackout_active=news_blackout_active,
         kill_switch_locked=get_setting("risk_kill_switch_locked"),
-        settings=_load_risk_settings(),
+        settings=load_settings(),
     )

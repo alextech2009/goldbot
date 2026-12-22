@@ -34,4 +34,35 @@ DEFAULTS = {
     "risk_sl_atr_max_mult": 3.0,  # FR-RISK-05
     "live_trading_enabled": False,  # FR-RISK-20 — off until explicitly turned on
     "risk_kill_switch_locked": False,  # FR-RISK-09 — set True on trip, cleared by manual reset
+    # --- Strategy (FR-STRAT): no AI yet (Phase 4), so FR-STRAT-05's news
+    # agreement layer and FR-STRAT-10's AI clamping don't apply yet — the
+    # strategy runs on trend + regime + entry-trigger rules only, in ATR/
+    # structure SL/TP mode (FR-STRAT-09).
+    "strategy_session_start": "14:00",  # Africa/Lagos, FR-STRAT-01
+    "strategy_session_end": "18:00",  # Africa/Lagos, FR-STRAT-01
+    "strategy_max_run_minutes": 60,  # FR-STRAT-01
+    "strategy_news_blackout_minutes_before": 30,  # FR-STRAT-02 (news feed lands in Phase 5)
+    "strategy_news_blackout_minutes_after": 30,  # FR-STRAT-02
+    "strategy_news_confidence_min_pct": 60.0,  # FR-STRAT-05 (not active until Phase 5)
+    "strategy_adx_min": 20.0,  # FR-STRAT-03
+    "strategy_atr_percentile_min": 20.0,  # FR-STRAT-03
+    "strategy_atr_percentile_max": 90.0,  # FR-STRAT-03
+    "strategy_pullback_atr_mult": 0.3,  # FR-STRAT-06
+    "strategy_rsi_overbought": 75.0,  # FR-STRAT-06
+    "strategy_rsi_oversold": 25.0,  # FR-STRAT-06
+    "strategy_sl_swing_buffer_atr_mult": 0.2,  # FR-STRAT-09
+    "strategy_sl_min_atr_mult": 1.0,  # FR-STRAT-09
+    "strategy_sl_max_atr_mult": 3.0,  # FR-STRAT-09
+    "strategy_sl_fallback_atr_mult": 1.5,  # FR-STRAT-09
+    "strategy_tp_reward_mult": 2.0,  # FR-STRAT-09
+    "strategy_tp_min_r": 1.5,  # FR-STRAT-09
+    # --- Execution (FR-EXEC)
+    "exec_magic_number": 20260001,  # FR-EXEC-02
+    "exec_breakeven_r": 1.0,  # FR-EXEC-03
+    "exec_partial_enabled": True,  # FR-EXEC-03
+    "exec_partial_r": 1.0,  # FR-EXEC-03
+    "exec_partial_close_pct": 50.0,  # FR-EXEC-03
+    "exec_trail_start_r": 1.5,  # FR-EXEC-03
+    "exec_trail_atr_mult": 1.0,  # FR-EXEC-03
+    "bot_paused": False,  # FR-EXEC-05
 }

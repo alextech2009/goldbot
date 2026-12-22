@@ -27,6 +27,8 @@ INSTALLED_APPS = [
     "marketdata",
     "journal",
     "risk",
+    "strategy",
+    "execution",
     "dashboard",
 ]
 

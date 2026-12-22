@@ -22,7 +22,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 | 1 | Foundation: Django project, settings-in-DB, encryption, auth, audit log, mock MT5 client, base UI | ✅ Done |
 | 2 | Market data + live dashboard | ✅ Done |
 | 3 | Risk engine | ✅ Done |
-| 4 | Strategy + execution + journal | ⏳ |
+| 4 | Strategy + execution + journal | ✅ Done |
 | 5 | News, calendar, AI scoring, briefing | ⏳ |
 | 6 | Trade impact analysis, AI report card, analytics, backtester | ⏳ |
 | 7 | Setup wizard, accounts page, backups, help | ⏳ |
@@ -44,11 +44,13 @@ Built in phases; each phase only starts once the previous one's tests pass.
   whole app run on macOS/Linux in demo mode with simulated prices and candle
   history, so UI and logic work can happen without a Windows box.
 - Modules: `core/` (settings, encryption, audit, the bot engine command,
-  WAL-mode SQLite setup), `mt5/` (real + mock client), `marketdata/` (tick
-  streaming, candle cache, the WebSocket consumer), `dashboard/` (views,
-  templates), with `news/`, `calendar/`, `ai/`, `strategy/`, `risk/`,
-  `execution/`, `journal/`, `analysis/`, `launcher/` and `packaging/` added
-  as their phases land.
+  the `Command` queue bridging the two processes, WAL-mode SQLite setup),
+  `mt5/` (real + mock client), `marketdata/` (tick streaming, candle
+  cache, the WebSocket consumer), `risk/` (the risk engine), `strategy/`
+  (signal generation, SL/TP), `execution/` (sizing, order placement,
+  trade management, manual controls), `journal/` (trade history),
+  `dashboard/` (views, templates), with `news/`, `calendar/`, `ai/`,
+  `analysis/`, `launcher/` and `packaging/` added as their phases land.
 
 ## Running it locally (mock mode, any OS)
 
@@ -77,7 +79,7 @@ so there's nothing else to configure to see the dashboard working.
 
 ```bash
 python -m pytest
-python -m pytest --cov=core --cov=mt5 --cov=marketdata --cov=journal --cov=risk --cov=dashboard --cov-report=term-missing
+python -m pytest --cov=core --cov=mt5 --cov=marketdata --cov=journal --cov=risk --cov=strategy --cov=execution --cov=dashboard --cov-report=term-missing
 
 # The risk engine specifically needs 100% coverage, not just the ≥80% overall bar:
 python -m pytest risk/ --cov=risk --cov-report=term-missing
@@ -167,6 +169,53 @@ dataclasses.
 account info, symbol/tick data, cached candles (for ATR), open positions,
 and trade-history stats from the new `journal` app — so the engine itself
 never has to touch MT5 or the database.
+
+## Strategy, execution & trade management
+
+Phase 4 adds the automated decision-and-execution path for ATR/structure
+mode (no AI yet — that lands in Phase 5, and will slot into this same
+pipeline rather than replace it).
+
+- **`strategy/engine.py`** (`FR-STRAT-01` to `FR-STRAT-09`) checks, in
+  order, the trading-session window, news blackout (auto-passes until
+  Phase 5 wires up a real news feed), H1/M15 trend agreement (EMA +
+  ADX), a pullback-based entry trigger (RSI + distance from EMA20), news
+  agreement (also auto-passes for now) and the spread filter, then
+  computes a stop loss and take profit from swing structure and ATR(14).
+  Every check — pass, fail or skip — is short-circuiting (unlike the risk
+  engine's "run everything" model), and every outcome is logged to a
+  `strategy.Signal` row with a plain-English reason, including every
+  no-trade decision. `FR-STRAT-08` (the correlation guard) is deliberately
+  *not* duplicated here — `FR-RISK-12` already enforces it, downstream,
+  as the single source of truth.
+- **`execution/sizing.py`** (`FR-EXEC-01`) turns the risk engine's dollar
+  risk budget into a lot size: `volume = risk_budget ÷ (SL distance ×
+  tick value)`, rounded down to the broker's volume step and capped at
+  its max; if even the minimum volume would risk more than the budget,
+  the trade is skipped with "Account too small for this stop" rather than
+  oversizing it.
+- **`execution/pipeline.py`** (`FR-EXEC-02`) wires strategy → sizing →
+  the risk engine → `MT5Client.order_send()` into one path shared by
+  both the automated loop and manual trades, so a manual trade still
+  goes through sizing and every risk rule — it only skips the strategy
+  layer's entry-trigger checks (`FR-EXEC-04`).
+- **`execution/trade_management.py`** (`FR-EXEC-03`) manages every open
+  position once it's live: moves the stop to breakeven at a configured
+  R-multiple, optionally takes a partial profit, then trails the stop by
+  a multiple of ATR(14) past a further R-multiple — always measured
+  against the SL distance frozen at open (`Trade.initial_sl_distance`),
+  so later stop changes never move the goalposts. A stop can only ever
+  tighten, never loosen.
+- **`execution/controls.py`** (`FR-EXEC-05`) implements Close all and
+  Pause/Resume; **`execution/recovery.py`** (`FR-EXEC-06`) re-attaches to
+  any position already open under GoldBot's magic number if the bot
+  engine restarts.
+- **The dashboard can't call MT5 directly** — only `run_bot` does. So the
+  Trade page (`/trade/`) doesn't place orders itself; a Buy/Sell/Close
+  all/Pause/Resume click just queues a `core.Command` row, which
+  `run_bot`'s loop picks up and acts on within a few seconds
+  (`execution/commands.py`). The page also shows the live queue status
+  plus recent signals and open trades, so nothing happens invisibly.
 
 ## Security notes
 

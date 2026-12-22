@@ -5,7 +5,6 @@ from dashboard import views
 app_name = "dashboard"
 
 PLACEHOLDER_PAGES = [
-    ("trade", "Trade"),
     ("news", "News"),
     ("briefing", "Briefing"),
     ("history", "History & Analytics"),
@@ -20,6 +19,7 @@ PLACEHOLDER_PAGES = [
 
 urlpatterns = [
     path("", views.OverviewView.as_view(), name="overview"),
+    path("trade/", views.TradeView.as_view(), name="trade"),
 ] + [
     path(
         f"{slug}/",

@@ -1,0 +1,141 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Trade — GoldBot{% endblock %}
+{% block content %}
+  <div class="trade-grid">
+    <div class="card">
+      <h2 style="margin-top:0;">Manual trade</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        This still goes through the full risk engine and position sizing —
+        it only skips the strategy's entry-trigger checks (FR-EXEC-04).
+      </p>
+      <form method="post">
+        {% csrf_token %}
+        <div class="field-group">
+          <label for="symbol">Symbol</label>
+          <select name="symbol" id="symbol">
+            {% for symbol in active_symbols %}
+              <option value="{{ symbol }}">{{ symbol }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="btn-row">
+          <button type="submit" name="action" value="buy" class="btn btn-buy">Buy</button>
+          <button type="submit" name="action" value="sell" class="btn btn-sell">Sell</button>
+        </div>
+      </form>
+
+      <hr style="border-color:var(--border);margin:20px 0;">
+
+      <h2 style="margin-top:0;">Controls</h2>
+      <form method="post" class="field-group">
+        {% csrf_token %}
+        <button type="submit" name="action" value="close_all" class="btn btn-danger" style="width:100%;">
+          Close all open positions
+        </button>
+      </form>
+      <form method="post">
+        {% csrf_token %}
+        {% if bot_paused %}
+          <button type="submit" name="action" value="resume" class="btn btn-buy" style="width:100%;">
+            Resume bot
+          </button>
+          <p class="text-muted" style="font-size:0.82rem;margin-top:8px;">
+            The bot is currently <strong class="text-red">paused</strong> — it will not open new trades.
+          </p>
+        {% else %}
+          <button type="submit" name="action" value="pause" class="btn btn-secondary" style="width:100%;">
+            Pause bot
+          </button>
+          <p class="text-muted" style="font-size:0.82rem;margin-top:8px;">
+            The bot is <strong class="text-green">running</strong> and may open new trades on its own.
+          </p>
+        {% endif %}
+      </form>
+    </div>
+
+    <div>
+      <div class="card" style="margin-bottom:16px;">
+        <h2 style="margin-top:0;">Open trades</h2>
+        {% if open_trades %}
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Opened</th><th>Symbol</th><th>Dir</th><th>Volume</th>
+                <th>Open price</th><th>SL</th><th>TP</th><th>Ticket</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for trade in open_trades %}
+                <tr>
+                  <td>{{ trade.opened_at|date:"M j, H:i" }}</td>
+                  <td>{{ trade.symbol }}</td>
+                  <td><span class="badge badge-{{ trade.direction }}">{{ trade.direction|upper }}</span></td>
+                  <td>{{ trade.volume }}</td>
+                  <td>{{ trade.open_price }}</td>
+                  <td>{{ trade.sl|default:"—" }}</td>
+                  <td>{{ trade.tp|default:"—" }}</td>
+                  <td>{{ trade.ticket|default:"—" }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="text-muted">No open trades right now.</p>
+        {% endif %}
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h2 style="margin-top:0;">Recent commands</h2>
+        {% if recent_commands %}
+          <table class="data-table">
+            <thead>
+              <tr><th>Time</th><th>Action</th><th>Symbol</th><th>Status</th><th>Detail</th></tr>
+            </thead>
+            <tbody>
+              {% for command in recent_commands %}
+                <tr>
+                  <td>{{ command.created_at|date:"M j, H:i:s" }}</td>
+                  <td>{{ command.get_action_display }}</td>
+                  <td>{{ command.symbol|default:"—" }}</td>
+                  <td><span class="badge badge-{{ command.status }}">{{ command.get_status_display }}</span></td>
+                  <td class="text-muted">{{ command.result_detail|default:"—" }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="text-muted">No commands queued yet.</p>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0;">Recent signals</h2>
+        {% if recent_signals %}
+          <table class="data-table">
+            <thead>
+              <tr><th>Time</th><th>Symbol</th><th>Took trade?</th><th>Reason</th></tr>
+            </thead>
+            <tbody>
+              {% for signal in recent_signals %}
+                <tr>
+                  <td>{{ signal.created_at|date:"M j, H:i:s" }}</td>
+                  <td>{{ signal.symbol }}</td>
+                  <td>
+                    {% if signal.took_trade %}
+                      <span class="badge badge-{{ signal.direction }}">{{ signal.direction|upper }}</span>
+                    {% else %}
+                      <span class="text-muted">No</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-muted">{{ signal.reason }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="text-muted">No signals logged yet.</p>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+{% endblock %}

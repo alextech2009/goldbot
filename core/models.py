@@ -107,3 +107,29 @@ class AccountSnapshot(models.Model):
     currency = models.CharField(max_length=8)
     peak_equity = models.FloatField(default=0.0)
     updated_at = models.DateTimeField(default=timezone.now)
+
+
+class Command(models.Model):
+    """A request from the web process for the bot engine to act on —
+    manual Buy/Sell (FR-EXEC-04), Close all and Pause/Resume (FR-EXEC-05).
+    Only run_bot talks to MT5 (architecture section 2), so the dashboard
+    can't call it directly; it queues a Command here instead, and run_bot's
+    loop picks it up, acts, and records the outcome.
+    """
+
+    ACTION_CHOICES = [
+        ("buy", "Buy"), ("sell", "Sell"), ("close_all", "Close all"),
+        ("pause", "Pause"), ("resume", "Resume"),
+    ]
+    STATUS_CHOICES = [("pending", "Pending"), ("done", "Done"), ("failed", "Failed")]
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    symbol = models.CharField(max_length=20, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending", db_index=True)
+    result_detail = models.CharField(max_length=300, blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]

@@ -1,16 +1,43 @@
 """The interface every MT5 client (real or mock) implements (NFR-MNT-02).
 
-Connection, read-only account/symbol/tick/position methods, candle history
-and margin calculation exist so far (Foundation + market-data + risk-engine
-phases). Order placement is added when the execution phase lands — nothing
-in this codebase calls it before then, and even then only through the risk
-engine (architecture section 2, FR-RISK intro).
+Connection, read-only account/symbol/tick/position methods, candle history,
+margin calculation and order placement/modification/closing all live here.
+Nothing outside the execution app calls order_send/order_modify/
+close_position, and even execution only calls them after the risk engine
+has approved the trade (architecture section 2, FR-RISK intro).
 """
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4")
+
+# A subset of MT5's own TRADE_RETCODE_* values (FR-EXEC-02), kept numeric so
+# the mock and real clients return the exact same codes the rest of the app
+# handles identically either way.
+RETCODE_DONE = 10009
+RETCODE_REQUOTE = 10004
+RETCODE_REJECT = 10006
+RETCODE_INVALID_VOLUME = 10014
+RETCODE_INVALID_STOPS = 10016
+RETCODE_MARKET_CLOSED = 10018
+RETCODE_NO_MONEY = 10019
+RETCODE_PRICE_CHANGED = 10020
+RETCODE_CONNECTION = 10031
+RETCODE_INVALID_REQUEST = 10013
+
+RETCODE_MESSAGES = {
+    RETCODE_DONE: "Order filled.",
+    RETCODE_REQUOTE: "Price moved before the order could be filled (requote).",
+    RETCODE_REJECT: "The broker rejected the order.",
+    RETCODE_INVALID_VOLUME: "The requested lot size is invalid for this symbol.",
+    RETCODE_INVALID_STOPS: "The stop loss or take profit is invalid for this symbol.",
+    RETCODE_MARKET_CLOSED: "The market is closed for this symbol.",
+    RETCODE_NO_MONEY: "Not enough free margin for this trade.",
+    RETCODE_PRICE_CHANGED: "Price changed before the order could be filled.",
+    RETCODE_CONNECTION: "Lost connection to the trade server.",
+    RETCODE_INVALID_REQUEST: "The order request was invalid.",
+}
 
 
 @dataclass
@@ -50,6 +77,7 @@ class Position:
     sl: float
     tp: float
     profit: float
+    magic: int = 0  # identifies which EA/instance opened it (FR-EXEC-02/06)
 
 
 @dataclass
@@ -68,6 +96,14 @@ class Candle:
     low: float
     close: float
     volume: int
+
+
+@dataclass
+class OrderResult:
+    success: bool
+    ticket: int | None
+    retcode: int
+    message: str  # plain English, from RETCODE_MESSAGES (FR-EXEC-02)
 
 
 class MT5ClientError(Exception):
@@ -113,3 +149,18 @@ class MT5Client(ABC):
     @abstractmethod
     def order_calc_margin(self, symbol: str, direction: str, volume: float, price: float) -> float:
         """Returns the margin (in account currency) a trade of this size would require."""
+
+    @abstractmethod
+    def order_send(
+        self, symbol: str, direction: str, volume: float, price: float,
+        sl: float, tp: float, magic: int, comment: str,
+    ) -> OrderResult:
+        """Opens a new position. SL/TP are sent with the order itself (FR-EXEC-02)."""
+
+    @abstractmethod
+    def order_modify(self, ticket: int, sl: float | None = None, tp: float | None = None) -> OrderResult:
+        """Changes the SL and/or TP of an open position."""
+
+    @abstractmethod
+    def close_position(self, ticket: int, volume: float | None = None) -> OrderResult:
+        """Closes a position fully, or partially when `volume` is less than its full size."""

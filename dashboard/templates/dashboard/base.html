@@ -36,6 +36,13 @@
         {% endif %}
         <button id="theme-toggle" class="theme-toggle">Light mode</button>
       </div>
+      {% if messages %}
+        <ul class="messages">
+          {% for message in messages %}
+            <li class="{{ message.tags }}">{{ message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
       {% block content %}{% endblock %}
       <footer class="text-muted" style="margin-top:40px;font-size:0.78rem;">
         GoldBot is a decision-support and automation tool. It does not promise or imply profits. Trading carries risk of loss.

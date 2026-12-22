@@ -150,6 +150,22 @@ def _risk_dollars(request: TradeRequest, ctx: RiskContext) -> float | None:
     return sl_points * ctx.tick_value * request.volume
 
 
+def risk_budget_usd(balance: float, settings: dict) -> float:
+    """The max $ risk allowed on one trade: the lower of a % of balance and
+    an absolute cap, the % never past the hard ceiling (FR-RISK-03). Shared
+    with execution/sizing.py (FR-EXEC-01) so both layers agree on exactly
+    the same number — sizing computes a lot from this budget, and this
+    check confirms the resulting trade still fits inside it.
+    """
+    configured_pct = min(
+        settings.get("max_risk_pct", constants.HARD_CEILING_MAX_RISK_PCT),
+        constants.HARD_CEILING_MAX_RISK_PCT,
+    )
+    max_from_pct = balance * configured_pct / 100
+    max_from_abs = settings.get("max_risk_abs_usd", max_from_pct)
+    return min(max_from_pct, max_from_abs)
+
+
 def check_risk_03_max_risk_per_trade(request: TradeRequest, ctx: RiskContext) -> RuleResult:
     """FR-RISK-03: cap risk per trade as a % of balance AND as an absolute
     USD figure, whichever is lower. The % can never exceed the hard ceiling.
@@ -158,13 +174,7 @@ def check_risk_03_max_risk_per_trade(request: TradeRequest, ctx: RiskContext) ->
     if risk_dollars is None:
         return RuleResult("FR-RISK-03", False, "No stop loss to compute risk from.")
 
-    configured_pct = min(
-        ctx.settings.get("max_risk_pct", constants.HARD_CEILING_MAX_RISK_PCT),
-        constants.HARD_CEILING_MAX_RISK_PCT,
-    )
-    max_from_pct = ctx.balance * configured_pct / 100
-    max_from_abs = ctx.settings.get("max_risk_abs_usd", max_from_pct)
-    max_allowed = min(max_from_pct, max_from_abs)
+    max_allowed = risk_budget_usd(ctx.balance, ctx.settings)
 
     if risk_dollars <= max_allowed + 1e-9:
         return RuleResult("FR-RISK-03", True, f"Risking ${risk_dollars:.2f}, within the ${max_allowed:.2f} limit.")

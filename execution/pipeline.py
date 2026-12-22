@@ -1,0 +1,124 @@
+"""FR-EXEC-01/02: the pipeline from a strategy signal to an order on MT5.
+
+Strategy decides direction and SL/TP; sizing turns that into a lot size;
+the risk engine is the only thing that can approve the trade; MT5Client is
+the only thing that can place it. Nothing here skips the risk engine, for
+a bot trade or otherwise — core/management/commands/run_bot.py is the only
+caller for bot trades, and the dashboard's manual Buy/Sell goes through
+this same function (FR-EXEC-04).
+
+Every outcome — a trade opened, a skip, a rejection, an order failure —
+logs a Signal row, per FR-STRAT's "every decision is logged" requirement.
+"""
+
+from django.utils import timezone
+
+from core.settings_store import get_setting
+from execution.sizing import calculate_volume
+from journal.models import Trade
+from risk.audit import record_risk_check_result
+from risk.context_builder import build_context as build_risk_context
+from risk.context_builder import load_settings as load_risk_settings
+from risk.engine import TradeRequest, evaluate_trade, risk_budget_usd
+from strategy.context_builder import build_context as build_strategy_context
+from strategy.engine import SignalResult, evaluate_signal
+from strategy.models import Signal
+from strategy.sltp import compute_sl_tp
+
+
+def _log_signal(symbol, reason, direction=None, entry_price=None, sl_price=None, tp_price=None, took_trade=False):
+    return Signal.objects.create(
+        symbol=symbol, reason=reason, direction=direction or "",
+        entry_price=entry_price, sl_price=sl_price, tp_price=tp_price, took_trade=took_trade,
+    )
+
+
+def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=None):
+    """Takes a signal that already has a direction and SL/TP and runs it
+    through sizing, the risk engine, and (if approved) order_send. Shared
+    by the automated pipeline and manual Buy/Sell (FR-EXEC-04) — a manual
+    trade reaches here having skipped only the strategy layers, never this.
+    """
+    symbol = signal.symbol
+    symbol_info = next(s for s in mt5_client.symbols_get() if s.name == symbol)
+    account = mt5_client.account_info()
+    budget = risk_budget_usd(account.balance, load_risk_settings())
+    sl_distance = abs(signal.entry_price - signal.sl_price)
+    volume, size_message = calculate_volume(
+        budget, sl_distance, symbol_info.tick_value,
+        symbol_info.volume_min, symbol_info.volume_max, symbol_info.volume_step, symbol_info.point,
+    )
+    if volume is None:
+        _log_signal(symbol, size_message, direction=signal.direction)
+        return None
+
+    risk_ctx = build_risk_context(mt5_client, symbol, signal.direction, volume, signal.entry_price, now=now)
+    trade_request = TradeRequest(
+        symbol=symbol, direction=signal.direction, volume=volume, entry_price=signal.entry_price,
+        sl_price=signal.sl_price, tp_price=signal.tp_price, is_manual=is_manual,
+        is_live_account=not account.is_demo,
+    )
+    risk_result = evaluate_trade(trade_request, risk_ctx)
+    record_risk_check_result(symbol, risk_result)
+    if not risk_result.passed:
+        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.rejections)
+        _log_signal(symbol, f"REJECTED by risk engine — {reasons}", direction=signal.direction)
+        return None
+
+    order_result = mt5_client.order_send(
+        symbol, signal.direction, volume, signal.entry_price, signal.sl_price, signal.tp_price,
+        magic=get_setting("exec_magic_number"), comment="goldbot" if not is_manual else "goldbot-manual",
+    )
+    if not order_result.success:
+        _log_signal(symbol, f"Order failed: {order_result.message}", direction=signal.direction)
+        return None
+
+    trade = Trade.objects.create(
+        ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
+        open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
+        initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
+    )
+    _log_signal(
+        symbol, "Trade opened." if not is_manual else "Manual trade opened.", direction=signal.direction,
+        took_trade=True, entry_price=signal.entry_price, sl_price=signal.sl_price, tp_price=signal.tp_price,
+    )
+    return trade
+
+
+def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=None):
+    """Runs strategy -> sizing -> risk -> order for one symbol.
+
+    Returns the Trade opened, or None if nothing was opened (every case
+    still logs a Signal with the reason).
+    """
+    if get_setting("bot_paused") and not is_manual:
+        _log_signal(symbol, "Bot is paused — not considering new trades.")
+        return None
+
+    strategy_ctx = build_strategy_context(mt5_client, symbol, now=now)
+    signal = evaluate_signal(strategy_ctx)
+    if not signal.took_trade:
+        _log_signal(symbol, signal.reason, direction=signal.direction)
+        return None
+
+    return _execute_signal(mt5_client, signal, is_manual=is_manual, now=now)
+
+
+def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
+    """FR-EXEC-04: a manual Buy/Sell override skips the strategy layers
+    (session, regime, trend, news, entry trigger, spread) but still prices
+    its SL/TP the same way (FR-STRAT-09) and still goes through sizing and
+    the full, unskippable risk engine.
+    """
+    strategy_ctx = build_strategy_context(mt5_client, symbol, now=now)
+    entry_price = strategy_ctx.ask if direction == "buy" else strategy_ctx.bid
+    sl, tp = compute_sl_tp(strategy_ctx, direction, entry_price)
+    if sl is None:
+        _log_signal(symbol, "Not enough ATR history to size a stop loss.", direction=direction)
+        return None
+
+    signal = SignalResult(
+        symbol=symbol, direction=direction, reason="Manual trade.",
+        entry_price=entry_price, sl_price=sl, tp_price=tp,
+    )
+    return _execute_signal(mt5_client, signal, is_manual=True, now=now)

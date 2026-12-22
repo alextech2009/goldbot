@@ -1,0 +1,366 @@
+from datetime import datetime, timezone as dt_timezone
+from unittest.mock import patch
+
+from mt5.client import Candle
+from strategy import engine
+from strategy.context import StrategyContext
+
+WEDNESDAY_IN_SESSION = datetime(2026, 1, 7, 14, 30, tzinfo=dt_timezone.utc)
+WEDNESDAY_BEFORE_SESSION = datetime(2026, 1, 7, 10, 0, tzinfo=dt_timezone.utc)
+WEDNESDAY_PAST_MAX_RUN = datetime(2026, 1, 7, 16, 30, tzinfo=dt_timezone.utc)
+
+
+def _candle(close, high=None, low=None, open_=None, time=0):
+    return Candle(
+        time=time, open=close if open_ is None else open_,
+        high=close + 0.5 if high is None else high,
+        low=close - 0.5 if low is None else low,
+        close=close, volume=1,
+    )
+
+
+def _trend_candles(n, start=100.0, step=1.0, time_start=0):
+    # A slightly varying wick width keeps the ATR series from being
+    # perfectly flat (which would make its own percentile rank degenerate
+    # at 0% or 100%), while the strong directional move keeps ADX high.
+    candles = []
+    price = start
+    for i in range(n):
+        width = 1.0 + 0.5 * ((i % 7) / 7)
+        candles.append(_candle(price, high=price + width / 2, low=price - width / 2, time=time_start + i))
+        price += step
+    return candles
+
+
+def _choppy_candles(n, base=100.0, amplitude=0.5, time_start=0):
+    candles = []
+    for i in range(n):
+        price = base + (amplitude if i % 2 == 0 else -amplitude)
+        candles.append(_candle(price, time=time_start + i))
+    return candles
+
+
+DEFAULT_SETTINGS = dict(
+    session_start="14:00", session_end="18:00", max_run_minutes=60,
+    adx_min=20.0, atr_percentile_min=20.0, atr_percentile_max=90.0,
+    pullback_atr_mult=0.3, rsi_overbought=75.0, rsi_oversold=25.0,
+    news_confidence_min_pct=60.0, spread_max_points={"XAUUSDm": 50, "EURUSDm": 20},
+)
+
+
+def make_ctx(**overrides):
+    base = dict(
+        symbol="XAUUSDm", now=WEDNESDAY_IN_SESSION, bid=2650.0, ask=2650.3, spread_points=10.0, point=0.01,
+        h1_candles=[], m15_candles=[], m5_candles=[],
+        news_blackout_active=False, news_bias=None, news_confidence_pct=None,
+        settings=dict(DEFAULT_SETTINGS),
+    )
+    base.update(overrides)
+    return StrategyContext(**base)
+
+
+# --- FR-STRAT-01: session filter -------------------------------------------
+
+def test_strat_01_passes_within_session():
+    assert engine.check_strat_01_session_filter(make_ctx())[0]
+
+
+def test_strat_01_fails_outside_session():
+    ctx = make_ctx(now=WEDNESDAY_BEFORE_SESSION)
+    assert not engine.check_strat_01_session_filter(ctx)[0]
+
+
+def test_strat_01_fails_past_max_run_time():
+    ctx = make_ctx(now=WEDNESDAY_PAST_MAX_RUN)
+    assert not engine.check_strat_01_session_filter(ctx)[0]
+
+
+# --- FR-STRAT-02: news blackout (stubbed) -----------------------------------
+
+def test_strat_02_passes_with_no_blackout():
+    assert engine.check_strat_02_news_blackout(make_ctx())[0]
+
+
+def test_strat_02_fails_during_blackout():
+    ctx = make_ctx(news_blackout_active=True)
+    assert not engine.check_strat_02_news_blackout(ctx)[0]
+
+
+# --- FR-STRAT-03: market regime filter --------------------------------------
+
+def test_strat_03_passes_for_a_clean_trend():
+    ctx = make_ctx(m15_candles=_trend_candles(60))
+    passed, reason, data = engine.check_strat_03_regime_filter(ctx)
+    assert passed, reason
+    assert data["adx"] >= 20.0
+
+
+def test_strat_03_fails_for_a_choppy_range():
+    ctx = make_ctx(m15_candles=_choppy_candles(60))
+    assert not engine.check_strat_03_regime_filter(ctx)[0]
+
+
+def test_strat_03_fails_with_insufficient_history():
+    ctx = make_ctx(m15_candles=_trend_candles(5))
+    assert not engine.check_strat_03_regime_filter(ctx)[0]
+
+
+def test_strat_03_fails_when_atr_percentile_is_extreme():
+    candles = _trend_candles(59)
+    last = candles[-1]
+    spike = Candle(time=last.time + 1, open=last.close, high=last.close + 15.0, low=last.close - 15.0,
+                    close=last.close + 1.0, volume=1)
+    ctx = make_ctx(m15_candles=candles + [spike])
+    passed, reason, _ = engine.check_strat_03_regime_filter(ctx)
+    assert not passed
+    assert "percentile" in reason.lower()
+
+
+# --- FR-STRAT-04: multi-timeframe trend agreement ---------------------------
+
+def test_strat_04_passes_when_both_timeframes_agree_uptrend():
+    ctx = make_ctx(h1_candles=_trend_candles(250), m15_candles=_trend_candles(60))
+    passed, reason, data = engine.check_strat_04_trend_agreement(ctx)
+    assert passed, reason
+    assert data["direction"] == "buy"
+
+
+def test_strat_04_passes_when_both_timeframes_agree_downtrend():
+    ctx = make_ctx(
+        h1_candles=_trend_candles(250, start=300.0, step=-1.0),
+        m15_candles=_trend_candles(60, start=300.0, step=-1.0),
+    )
+    passed, reason, data = engine.check_strat_04_trend_agreement(ctx)
+    assert passed, reason
+    assert data["direction"] == "sell"
+
+
+def test_strat_04_fails_when_timeframes_disagree():
+    ctx = make_ctx(
+        h1_candles=_trend_candles(250, start=100.0, step=1.0),       # H1 uptrend
+        m15_candles=_trend_candles(60, start=300.0, step=-1.0),      # M15 downtrend
+    )
+    assert not engine.check_strat_04_trend_agreement(ctx)[0]
+
+
+def test_strat_04_fails_with_insufficient_history():
+    ctx = make_ctx(h1_candles=_trend_candles(10), m15_candles=_trend_candles(10))
+    assert not engine.check_strat_04_trend_agreement(ctx)[0]
+
+
+def test_strat_04_fails_when_h1_is_flat():
+    flat_h1 = [_candle(100.0, time=i) for i in range(250)]  # ema50 == ema200, no clear direction
+    ctx = make_ctx(h1_candles=flat_h1, m15_candles=_trend_candles(60))
+    assert not engine.check_strat_04_trend_agreement(ctx)[0]
+
+
+# --- FR-STRAT-05: news/AI agreement (stubbed until Phase 5) -----------------
+
+def test_strat_05_auto_passes_with_no_news_bias():
+    assert engine.check_strat_05_news_agreement(make_ctx(), "buy")[0]
+
+
+def test_strat_05_fails_when_bias_disagrees():
+    ctx = make_ctx(news_bias="sell")
+    assert not engine.check_strat_05_news_agreement(ctx, "buy")[0]
+
+
+def test_strat_05_fails_when_confidence_too_low():
+    ctx = make_ctx(news_bias="buy", news_confidence_pct=40.0)
+    assert not engine.check_strat_05_news_agreement(ctx, "buy")[0]
+
+
+def test_strat_05_passes_when_bias_agrees_with_enough_confidence():
+    ctx = make_ctx(news_bias="buy", news_confidence_pct=80.0)
+    assert engine.check_strat_05_news_agreement(ctx, "buy")[0]
+
+
+# --- FR-STRAT-06: entry trigger ----------------------------------------------
+
+def _pullback_m15_candles():
+    # Rises for a while, then pulls back over several bars to land close to
+    # the M15 EMA20 with RSI cooled off from its earlier high — a genuine
+    # pullback, not just a single-bar wiggle.
+    closes = [100.0 + i * 0.5 for i in range(12)]
+    top = closes[-1]
+    closes += [top - i * 0.3 for i in range(1, 9)]
+    return [_candle(c, time=i) for i, c in enumerate(closes)]
+
+
+def test_strat_06_fails_with_insufficient_history():
+    ctx = make_ctx(m15_candles=_trend_candles(5))
+    assert not engine.check_strat_06_entry_trigger(ctx, "buy")[0]
+
+
+def test_strat_06_fails_when_rsi_overbought_for_a_buy():
+    ctx = make_ctx(m15_candles=_trend_candles(30, start=100.0, step=2.0))
+    passed, reason, _ = engine.check_strat_06_entry_trigger(ctx, "buy")
+    assert not passed
+    assert "overbought" in reason.lower()
+
+
+def test_strat_06_fails_when_rsi_oversold_for_a_sell():
+    ctx = make_ctx(m15_candles=_trend_candles(30, start=200.0, step=-2.0))
+    passed, reason, _ = engine.check_strat_06_entry_trigger(ctx, "sell")
+    assert not passed
+    assert "oversold" in reason.lower()
+
+
+def test_strat_06_fails_when_price_hasnt_pulled_back():
+    # An uptrend with a small two-steps-forward-one-back wobble: it keeps
+    # RSI moderate (not overbought) while price stays well clear of the
+    # EMA20 — i.e. genuinely no pullback, as opposed to an extreme RSI.
+    closes = [100.0]
+    for i in range(1, 30):
+        closes.append(closes[-1] - 0.3 if i % 2 == 0 else closes[-1] + 0.5)
+    candles = [_candle(c, time=i) for i, c in enumerate(closes)]
+    ctx = make_ctx(m15_candles=candles, m5_candles=[_candle(101.0, open_=100.0)])
+    passed, reason, _ = engine.check_strat_06_entry_trigger(ctx, "buy")
+    assert not passed
+    assert "pulled back" in reason.lower()
+
+
+def test_strat_06_fails_without_an_m5_confirmation_candle():
+    ctx = make_ctx(m15_candles=_pullback_m15_candles(), m5_candles=[])
+    assert not engine.check_strat_06_entry_trigger(ctx, "buy")[0]
+
+
+def test_strat_06_fails_when_m5_hasnt_confirmed_yet():
+    ctx = make_ctx(
+        m15_candles=_pullback_m15_candles(),
+        m5_candles=[_candle(100.0, open_=101.0)],  # closed down, not back up
+    )
+    assert not engine.check_strat_06_entry_trigger(ctx, "buy")[0]
+
+
+def test_strat_06_passes_on_a_confirmed_pullback():
+    ctx = make_ctx(
+        m15_candles=_pullback_m15_candles(),
+        m5_candles=[_candle(101.0, open_=100.0)],  # closed up, confirms the buy
+    )
+    assert engine.check_strat_06_entry_trigger(ctx, "buy")[0]
+
+
+# --- FR-STRAT-07: spread filter ----------------------------------------------
+
+def test_strat_07_passes_within_limit():
+    assert engine.check_strat_07_spread_filter(make_ctx())[0]
+
+
+def test_strat_07_fails_over_limit():
+    ctx = make_ctx(spread_points=100.0)
+    assert not engine.check_strat_07_spread_filter(ctx)[0]
+
+
+def test_strat_07_passes_when_symbol_has_no_configured_limit():
+    ctx = make_ctx(symbol="GBPUSDm", spread_points=1000.0)
+    assert engine.check_strat_07_spread_filter(ctx)[0]
+
+
+# --- evaluate_signal() orchestration -----------------------------------------
+
+def test_evaluate_signal_stops_at_the_first_failing_layer():
+    ctx = make_ctx(now=WEDNESDAY_BEFORE_SESSION)
+    result = engine.evaluate_signal(ctx)
+    assert result.direction is None
+    assert "session" in result.reason.lower()
+
+
+def test_evaluate_signal_no_trade_has_no_price_levels():
+    ctx = make_ctx(now=WEDNESDAY_BEFORE_SESSION)
+    result = engine.evaluate_signal(ctx)
+    assert result.entry_price is None
+    assert result.sl_price is None
+    assert not result.took_trade
+
+
+def test_evaluate_signal_returns_a_full_trade_when_every_layer_agrees():
+    with (
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_07_spread_filter", return_value=(True, "ok", {})),
+    ):
+        ctx = make_ctx(m15_candles=_pullback_m15_candles())
+        result = engine.evaluate_signal(ctx)
+
+    assert result.direction == "buy"
+    assert result.entry_price == ctx.ask
+    assert result.sl_price is not None
+    assert result.tp_price is not None
+    assert result.took_trade
+
+
+def _patched_early_layers():
+    return (
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+    )
+
+
+def test_evaluate_signal_stops_at_trend_disagreement():
+    p1, p2, p3 = _patched_early_layers()
+    with p1, p2, p3, patch.object(engine, "check_strat_04_trend_agreement", return_value=(False, "no trend agreement", {})):
+        result = engine.evaluate_signal(make_ctx())
+    assert result.direction is None
+    assert result.reason == "no trend agreement"
+
+
+def test_evaluate_signal_stops_at_news_disagreement():
+    p1, p2, p3 = _patched_early_layers()
+    with (
+        p1, p2, p3,
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(False, "no news agreement", {})),
+    ):
+        result = engine.evaluate_signal(make_ctx())
+    assert result.direction is None
+    assert result.reason == "no news agreement"
+
+
+def test_evaluate_signal_stops_at_entry_trigger():
+    p1, p2, p3 = _patched_early_layers()
+    with (
+        p1, p2, p3,
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(False, "no entry trigger", {})),
+    ):
+        result = engine.evaluate_signal(make_ctx())
+    assert result.direction is None
+    assert result.reason == "no entry trigger"
+
+
+def test_evaluate_signal_stops_at_spread_filter():
+    p1, p2, p3 = _patched_early_layers()
+    with (
+        p1, p2, p3,
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_07_spread_filter", return_value=(False, "spread too wide", {})),
+    ):
+        result = engine.evaluate_signal(make_ctx())
+    assert result.direction is None
+    assert result.reason == "spread too wide"
+
+
+def test_evaluate_signal_no_trade_when_sl_tp_cannot_be_sized():
+    with (
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_07_spread_filter", return_value=(True, "ok", {})),
+    ):
+        ctx = make_ctx(m15_candles=[])  # no candle history at all -> ATR unavailable
+        result = engine.evaluate_signal(ctx)
+
+    assert result.direction is None
+    assert not result.took_trade

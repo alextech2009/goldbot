@@ -9,12 +9,18 @@ from django.core.management.base import BaseCommand
 
 from core.models import BotHeartbeat
 from core.settings_store import get_setting
+from execution.commands import process_pending_commands
+from execution.pipeline import consider_new_trade
+from execution.recovery import recover_open_positions
+from execution.trade_management import manage_open_trades, reconcile_closed_trades
 from marketdata.engine import prune_old_ticks, refresh_candles, stream_ticks, update_account_snapshot
 from mt5.factory import get_client
 
 ACCOUNT_REFRESH_SECONDS = 2
 CANDLE_REFRESH_SECONDS = 20
 PRUNE_EVERY_SECONDS = 60
+SIGNAL_REFRESH_SECONDS = 15  # FR-STRAT: no need to re-run the strategy at tick speed
+MANAGE_TRADES_SECONDS = 5  # FR-EXEC-03
 
 
 class Command(BaseCommand):
@@ -34,9 +40,15 @@ class Command(BaseCommand):
         interval = get_setting("tick_stream_interval_ms") / 1000
         self.stdout.write(self.style.SUCCESS(f"Bot engine connected. Streaming {symbols} every {interval}s."))
 
+        recovered = recover_open_positions(client)  # FR-EXEC-06
+        if recovered:
+            self.stdout.write(self.style.WARNING(f"Recovered {recovered} open position(s) from a previous run."))
+
         last_account_update = 0.0
         last_candle_refresh = 0.0
         last_prune = 0.0
+        last_signal_check = 0.0
+        last_trade_management = 0.0
 
         while True:
             loop_start = time.monotonic()
@@ -45,6 +57,7 @@ class Command(BaseCommand):
             # this process — log the error and try again next tick.
             try:
                 stream_ticks(client, symbols)
+                process_pending_commands(client)  # FR-EXEC-04/05 — manual trades, close all, pause/resume
 
                 if loop_start - last_account_update >= ACCOUNT_REFRESH_SECONDS:
                     update_account_snapshot(client)
@@ -57,6 +70,16 @@ class Command(BaseCommand):
                 if loop_start - last_prune >= PRUNE_EVERY_SECONDS:
                     prune_old_ticks()
                     last_prune = loop_start
+
+                if loop_start - last_trade_management >= MANAGE_TRADES_SECONDS:
+                    manage_open_trades(client)
+                    reconcile_closed_trades(client)
+                    last_trade_management = loop_start
+
+                if loop_start - last_signal_check >= SIGNAL_REFRESH_SECONDS:
+                    for symbol in symbols:
+                        consider_new_trade(client, symbol)
+                    last_signal_check = loop_start
 
                 BotHeartbeat.beat(mt5_connected=client.is_connected())
             except Exception as exc:

@@ -1,6 +1,6 @@
 import pytest
 
-from mt5.client import MT5ClientError
+from mt5.client import RETCODE_DONE, RETCODE_NO_MONEY, MT5ClientError
 from mt5.mock_client import MockMT5Client
 
 
@@ -126,3 +126,85 @@ def test_symbols_get_includes_trade_metadata():
     gold = next(s for s in client.symbols_get() if s.name == "XAUUSDm")
     assert gold.contract_size == 100.0
     assert gold.trade_stops_level == 50
+
+
+def test_order_send_opens_a_position():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_send("XAUUSDm", "buy", 0.1, 2650.0, 2640.0, 2670.0, magic=1, comment="test")
+    assert result.success
+    assert result.retcode == RETCODE_DONE
+    assert result.ticket is not None
+
+    positions = client.positions_get()
+    assert len(positions) == 1
+    assert positions[0].ticket == result.ticket
+    assert positions[0].sl == 2640.0
+    assert positions[0].tp == 2670.0
+
+
+def test_order_send_rejects_unknown_symbol():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_send("BTCUSD", "buy", 0.1, 1000.0, 990.0, 1010.0, magic=1, comment="test")
+    assert not result.success
+    assert result.ticket is None
+
+
+def test_order_send_honours_forced_retcode():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    client.force_next_order_result(RETCODE_NO_MONEY)
+    result = client.order_send("XAUUSDm", "buy", 0.1, 2650.0, 2640.0, 2670.0, magic=1, comment="test")
+    assert not result.success
+    assert result.retcode == RETCODE_NO_MONEY
+    assert "margin" in result.message.lower()
+    assert client.positions_get() == []
+
+    # The forced failure only applies once; the next order goes through.
+    result = client.order_send("XAUUSDm", "buy", 0.1, 2650.0, 2640.0, 2670.0, magic=1, comment="test")
+    assert result.success
+
+
+def test_order_modify_changes_sl_and_tp():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    position = client.open_position("XAUUSDm", "buy", 0.1, 2650.0, sl=2640.0, tp=2670.0)
+    result = client.order_modify(position.ticket, sl=2645.0)
+    assert result.success
+    updated = client.positions_get()[0]
+    assert updated.sl == 2645.0
+    assert updated.tp == 2670.0  # unchanged, since tp wasn't passed
+
+
+def test_order_modify_unknown_ticket_fails():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_modify(999, sl=1.0)
+    assert not result.success
+
+
+def test_close_position_full():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    position = client.open_position("XAUUSDm", "buy", 0.1, 2650.0)
+    result = client.close_position(position.ticket)
+    assert result.success
+    assert client.positions_get() == []
+
+
+def test_close_position_partial():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    position = client.open_position("XAUUSDm", "buy", 0.1, 2650.0)
+    result = client.close_position(position.ticket, volume=0.04)
+    assert result.success
+    remaining = client.positions_get()[0]
+    assert remaining.volume == pytest.approx(0.06)
+
+
+def test_close_position_unknown_ticket_fails():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.close_position(999)
+    assert not result.success

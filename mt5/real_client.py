@@ -4,7 +4,17 @@ Imported lazily inside each method so this module can exist in the codebase
 without the MetaTrader5 package being installed on a non-Windows machine.
 """
 
-from mt5.client import AccountInfo, Candle, MT5Client, MT5ClientError, Position, SymbolInfo, Tick
+from mt5.client import (
+    RETCODE_MESSAGES,
+    AccountInfo,
+    Candle,
+    MT5Client,
+    MT5ClientError,
+    OrderResult,
+    Position,
+    SymbolInfo,
+    Tick,
+)
 
 _DIRECTION_BY_POSITION_TYPE = {0: "buy", 1: "sell"}
 
@@ -107,6 +117,7 @@ class RealMT5Client(MT5Client):
                 sl=p.sl,
                 tp=p.tp,
                 profit=p.profit,
+                magic=p.magic,
             )
             for p in positions
         ]
@@ -117,3 +128,68 @@ class RealMT5Client(MT5Client):
         if margin is None:
             raise MT5ClientError(_plain_error(self._mt5.last_error()))
         return margin
+
+    def _order_result(self, result) -> OrderResult:
+        if result is None:
+            return OrderResult(False, None, 0, _plain_error(self._mt5.last_error()))
+        success = result.retcode == self._mt5.TRADE_RETCODE_DONE
+        message = RETCODE_MESSAGES.get(result.retcode, result.comment or "Order was not filled.")
+        return OrderResult(success=success, ticket=result.order if success else None, retcode=result.retcode, message=message)
+
+    def order_send(self, symbol, direction, volume, price, sl, tp, magic, comment):
+        order_type = self._mt5.ORDER_TYPE_BUY if direction == "buy" else self._mt5.ORDER_TYPE_SELL
+        request = {
+            "action": self._mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": volume,
+            "type": order_type,
+            "price": price,
+            "sl": sl,
+            "tp": tp,
+            "deviation": 20,
+            "magic": magic,
+            "comment": comment,
+            "type_time": self._mt5.ORDER_TIME_GTC,
+            "type_filling": self._mt5.ORDER_FILLING_IOC,
+        }
+        return self._order_result(self._mt5.order_send(request))
+
+    def order_modify(self, ticket, sl=None, tp=None):
+        positions = self._mt5.positions_get(ticket=ticket)
+        if not positions:
+            raise MT5ClientError(f"No open position with ticket {ticket}.")
+        position = positions[0]
+        request = {
+            "action": self._mt5.TRADE_ACTION_SLTP,
+            "position": ticket,
+            "symbol": position.symbol,
+            "sl": sl if sl is not None else position.sl,
+            "tp": tp if tp is not None else position.tp,
+        }
+        return self._order_result(self._mt5.order_send(request))
+
+    def close_position(self, ticket, volume=None):
+        positions = self._mt5.positions_get(ticket=ticket)
+        if not positions:
+            raise MT5ClientError(f"No open position with ticket {ticket}.")
+        position = positions[0]
+        close_volume = position.volume if volume is None else volume
+        opposite_type = (
+            self._mt5.ORDER_TYPE_SELL if position.type == self._mt5.ORDER_TYPE_BUY else self._mt5.ORDER_TYPE_BUY
+        )
+        tick = self._mt5.symbol_info_tick(position.symbol)
+        price = tick.bid if opposite_type == self._mt5.ORDER_TYPE_SELL else tick.ask
+        request = {
+            "action": self._mt5.TRADE_ACTION_DEAL,
+            "symbol": position.symbol,
+            "volume": close_volume,
+            "type": opposite_type,
+            "position": ticket,
+            "price": price,
+            "deviation": 20,
+            "magic": position.magic,
+            "comment": "close",
+            "type_time": self._mt5.ORDER_TIME_GTC,
+            "type_filling": self._mt5.ORDER_FILLING_IOC,
+        }
+        return self._order_result(self._mt5.order_send(request))

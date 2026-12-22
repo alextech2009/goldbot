@@ -4,11 +4,15 @@ import random
 import time
 
 from mt5.client import (
+    RETCODE_DONE,
+    RETCODE_INVALID_REQUEST,
+    RETCODE_MESSAGES,
     TIMEFRAMES,
     AccountInfo,
     Candle,
     MT5Client,
     MT5ClientError,
+    OrderResult,
     Position,
     SymbolInfo,
     Tick,
@@ -53,9 +57,20 @@ class MockMT5Client(MT5Client):
         self._prices = {name: data["price"] for name, data in _MOCK_SYMBOLS.items()}
         self._positions: list[Position] = []
         self._next_ticket = 1
+        self._force_next_order_retcode = None  # test hook for TEST-02 scenarios
 
-    def open_position(self, symbol, direction, volume, open_price, sl=0.0, tp=0.0, profit=0.0):
-        """Test helper: simulates an already-open position (no execution phase yet)."""
+    def force_next_order_result(self, retcode):
+        """Test hook: makes the next order_send() call fail with this retcode
+        instead of filling, so TEST-02 scenarios (rejection, no-money, a
+        requote) don't have to rely on randomness.
+        """
+        self._force_next_order_retcode = retcode
+
+    def open_position(self, symbol, direction, volume, open_price, sl=0.0, tp=0.0, profit=0.0, magic=0):
+        """Test helper: seeds an already-open position directly, bypassing
+        order_send() — used by tests that need a pre-existing position
+        rather than exercising execution itself.
+        """
         position = Position(
             ticket=self._next_ticket,
             symbol=symbol,
@@ -65,6 +80,7 @@ class MockMT5Client(MT5Client):
             sl=sl,
             tp=tp,
             profit=profit,
+            magic=magic,
         )
         self._next_ticket += 1
         self._positions.append(position)
@@ -185,3 +201,45 @@ class MockMT5Client(MT5Client):
         meta = _MOCK_SYMBOLS[symbol]
         leverage = 500  # matches account_info(); no BrokerAccount model yet to vary this
         return (volume * meta["contract_size"] * price) / leverage
+
+    def order_send(self, symbol, direction, volume, price, sl, tp, magic, comment):
+        self._require_connected()
+        if symbol not in _MOCK_SYMBOLS:
+            return OrderResult(False, None, RETCODE_INVALID_REQUEST, RETCODE_MESSAGES[RETCODE_INVALID_REQUEST])
+
+        if self._force_next_order_retcode is not None:
+            retcode = self._force_next_order_retcode
+            self._force_next_order_retcode = None
+            return OrderResult(False, None, retcode, RETCODE_MESSAGES.get(retcode, "Order rejected."))
+
+        position = Position(
+            ticket=self._next_ticket, symbol=symbol, direction=direction, volume=volume,
+            open_price=price, sl=sl, tp=tp, profit=0.0, magic=magic,
+        )
+        self._next_ticket += 1
+        self._positions.append(position)
+        return OrderResult(True, position.ticket, RETCODE_DONE, RETCODE_MESSAGES[RETCODE_DONE])
+
+    def order_modify(self, ticket, sl=None, tp=None):
+        self._require_connected()
+        for position in self._positions:
+            if position.ticket == ticket:
+                if sl is not None:
+                    position.sl = sl
+                if tp is not None:
+                    position.tp = tp
+                return OrderResult(True, ticket, RETCODE_DONE, RETCODE_MESSAGES[RETCODE_DONE])
+        return OrderResult(False, None, RETCODE_INVALID_REQUEST, "No open position with that ticket.")
+
+    def close_position(self, ticket, volume=None):
+        self._require_connected()
+        for index, position in enumerate(self._positions):
+            if position.ticket != ticket:
+                continue
+            close_volume = position.volume if volume is None else volume
+            if close_volume >= position.volume - 1e-9:
+                self._positions.pop(index)
+            else:
+                position.volume = round(position.volume - close_volume, 2)
+            return OrderResult(True, ticket, RETCODE_DONE, RETCODE_MESSAGES[RETCODE_DONE])
+        return OrderResult(False, None, RETCODE_INVALID_REQUEST, "No open position with that ticket.")

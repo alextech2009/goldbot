@@ -13,13 +13,20 @@ class Trade(models.Model):
 
     DIRECTION_CHOICES = [("buy", "Buy"), ("sell", "Sell")]
 
+    ticket = models.IntegerField(null=True, blank=True, unique=True, db_index=True)  # the MT5 position ticket
     symbol = models.CharField(max_length=20, db_index=True)
     direction = models.CharField(max_length=4, choices=DIRECTION_CHOICES)
     volume = models.FloatField()
     open_price = models.FloatField()
     close_price = models.FloatField(null=True, blank=True)
-    sl = models.FloatField(null=True, blank=True)
+    sl = models.FloatField(null=True, blank=True)  # the current working SL, updated as it's managed
     tp = models.FloatField(null=True, blank=True)
+    # The SL distance at open, frozen for R-multiple math (FR-EXEC-03) —
+    # kept separate from `sl` so trailing/breakeven moves never change
+    # what "1R" means for this trade.
+    initial_sl_distance = models.FloatField(null=True, blank=True)
+    breakeven_done = models.BooleanField(default=False)
+    partial_done = models.BooleanField(default=False)
     opened_at = models.DateTimeField(db_index=True)
     closed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     pnl = models.FloatField(null=True, blank=True)

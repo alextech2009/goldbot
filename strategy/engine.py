@@ -1,0 +1,216 @@
+"""The strategy layer (FR-STRAT): decides whether a new trade should be
+considered at all, and in which direction, before the risk engine (a
+completely separate, stricter gate) ever sees it.
+
+Unlike the risk engine, these layers are sequential, not independent: the
+entry trigger only makes sense once a trend direction has been agreed on,
+so evaluate_signal() stops at the first failing layer rather than running
+every check regardless. FR-STRAT's intro still requires every decision —
+trade or no-trade — to carry its reason, which is what SignalResult.reason
+is for.
+
+FR-STRAT-02 (news blackout) and FR-STRAT-05 (news/AI agreement) auto-pass
+for now: there's no news or AI feed until Phase 5, and StrategyContext
+reflects that (news_blackout_active defaults to False, news_bias to None).
+
+FR-STRAT-07 (spread) and FR-STRAT-08 (correlation guard) are also enforced
+by the risk engine (FR-RISK-14, FR-RISK-12) — the spread filter is repeated
+here too since it's cheap and failing fast saves bothering the risk engine,
+but the correlation guard isn't duplicated: FR-RISK-12 already blocks it as
+the final, authoritative gate.
+"""
+
+from dataclasses import dataclass
+from datetime import timedelta
+
+from marketdata.indicators import adx, atr, atr_series, ema, percentile_rank, rsi
+from strategy.sltp import compute_sl_tp
+
+
+@dataclass
+class SignalResult:
+    symbol: str
+    direction: str | None  # "buy", "sell", or None for no trade
+    reason: str
+    entry_price: float | None = None
+    sl_price: float | None = None
+    tp_price: float | None = None
+
+    @property
+    def took_trade(self) -> bool:
+        return self.direction is not None and self.sl_price is not None
+
+
+def _session_window_for_today(now, settings):
+    start_h, start_m = (int(p) for p in settings.get("session_start", "14:00").split(":"))
+    end_h, end_m = (int(p) for p in settings.get("session_end", "18:00").split(":"))
+    max_run_minutes = settings.get("max_run_minutes", 60)
+
+    window_start = now.replace(hour=start_h, minute=start_m, second=0, microsecond=0)
+    window_end = now.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
+    max_run_until = window_start + timedelta(minutes=max_run_minutes) if max_run_minutes else window_end
+    return window_start, window_end, min(max_run_until, window_end)
+
+
+def check_strat_01_session_filter(ctx):
+    """FR-STRAT-01: only consider new trades inside the session window, and
+    only within its first `max_run_minutes`.
+    """
+    window_start, window_end, max_run_until = _session_window_for_today(ctx.now, ctx.settings)
+    if not (window_start <= ctx.now < window_end):
+        return False, "Outside the configured trading session window.", {}
+    if ctx.now >= max_run_until:
+        return False, "Past the session's max run time — managing open trades only.", {}
+    return True, "Within the session window.", {}
+
+
+def check_strat_02_news_blackout(ctx):
+    """FR-STRAT-02: no new trades near a high-impact news event. Always
+    passes until the news feed lands in Phase 5.
+    """
+    if ctx.news_blackout_active:
+        return False, "High-impact news blackout window is active.", {}
+    return True, "No news blackout in effect.", {}
+
+
+def check_strat_03_regime_filter(ctx):
+    """FR-STRAT-03: skip choppy markets — require trend strength (ADX) and
+    a non-extreme ATR relative to its own recent history.
+    """
+    adx_value = adx(ctx.m15_candles, period=14)
+    adx_min = ctx.settings.get("adx_min", 20.0)
+    if adx_value < adx_min:
+        return False, f"ADX {adx_value:.1f} is below the {adx_min:.0f} trend-strength minimum.", {}
+
+    series = atr_series(ctx.m15_candles, period=14)
+    if not series:
+        return False, "Not enough M15 history to assess the ATR regime.", {}
+    recent = series[-100:]
+    current_atr = recent[-1]
+    pct = percentile_rank(recent, current_atr)
+    lo = ctx.settings.get("atr_percentile_min", 20.0)
+    hi = ctx.settings.get("atr_percentile_max", 90.0)
+    if not (lo <= pct <= hi):
+        return False, f"ATR is at the {pct:.0f}th percentile of its last 100 bars, outside {lo:.0f}-{hi:.0f}%.", {}
+
+    return True, "Market regime OK.", {"adx": adx_value, "atr_percentile": pct}
+
+
+def check_strat_04_trend_agreement(ctx):
+    """FR-STRAT-04: H1 and M15 trend must agree."""
+    h1_ema50 = ema(ctx.h1_candles, 50)
+    h1_ema200 = ema(ctx.h1_candles, 200)
+    m15_ema20 = ema(ctx.m15_candles, 20)
+    m15_ema50 = ema(ctx.m15_candles, 50)
+    if None in (h1_ema50, h1_ema200, m15_ema20, m15_ema50):
+        return False, "Not enough candle history to determine trend.", {}
+
+    h1_close = ctx.h1_candles[-1].close
+    if h1_ema50 > h1_ema200 and h1_close > h1_ema50:
+        h1_direction = "buy"
+    elif h1_ema50 < h1_ema200 and h1_close < h1_ema50:
+        h1_direction = "sell"
+    else:
+        h1_direction = None
+
+    if m15_ema20 > m15_ema50:
+        m15_direction = "buy"
+    elif m15_ema20 < m15_ema50:
+        m15_direction = "sell"
+    else:
+        m15_direction = None
+
+    if h1_direction is None or h1_direction != m15_direction:
+        return False, "H1 and M15 trend don't agree.", {}
+    return True, f"H1 and M15 trend agree: {h1_direction}.", {"direction": h1_direction}
+
+
+def check_strat_05_news_agreement(ctx, direction):
+    """FR-STRAT-05: news/AI bias must agree with the trend, with enough
+    confidence. Auto-passes until the AI/news layer lands in Phase 5.
+    """
+    if ctx.news_bias is None:
+        return True, "News/AI layer not active yet (Phase 5) — skipped.", {}
+    if ctx.news_bias != direction:
+        return False, "News/AI bias disagrees with the trend.", {}
+    min_confidence = ctx.settings.get("news_confidence_min_pct", 60.0)
+    if (ctx.news_confidence_pct or 0.0) < min_confidence:
+        return False, "News/AI confidence is below the minimum.", {}
+    return True, "News/AI agrees with the trend.", {}
+
+
+def check_strat_06_entry_trigger(ctx, direction):
+    """FR-STRAT-06: enter on a pullback to the M15 EMA20 confirmed by the
+    next M5 candle closing back in the trend direction, with RSI not at an
+    extreme. Evaluated against the latest M15/M5 candles rather than a full
+    multi-candle pullback state machine — a reasonable, documented
+    simplification for this phase.
+    """
+    m15_ema20 = ema(ctx.m15_candles, 20)
+    atr_m15 = atr(ctx.m15_candles, period=14)
+    if m15_ema20 is None or atr_m15 <= 0:
+        return False, "Not enough M15 history for the entry trigger.", {}
+
+    rsi_m15 = rsi(ctx.m15_candles, period=14)
+    overbought = ctx.settings.get("rsi_overbought", 75.0)
+    oversold = ctx.settings.get("rsi_oversold", 25.0)
+    if direction == "buy" and rsi_m15 > overbought:
+        return False, f"RSI {rsi_m15:.0f} is overbought.", {}
+    if direction == "sell" and rsi_m15 < oversold:
+        return False, f"RSI {rsi_m15:.0f} is oversold.", {}
+
+    last_m15 = ctx.m15_candles[-1]
+    touch_distance = ctx.settings.get("pullback_atr_mult", 0.3) * atr_m15
+    if abs(last_m15.close - m15_ema20) > touch_distance:
+        return False, "Price hasn't pulled back to the M15 EMA20 yet.", {}
+
+    if not ctx.m5_candles:
+        return False, "Not enough M5 history to confirm the entry candle.", {}
+    last_m5 = ctx.m5_candles[-1]
+    closed_back_in_direction = (last_m5.close > last_m5.open) if direction == "buy" else (last_m5.close < last_m5.open)
+    if not closed_back_in_direction:
+        return False, "The latest M5 candle hasn't closed back in the trend direction yet.", {}
+
+    return True, "Pullback entry trigger confirmed.", {}
+
+
+def check_strat_07_spread_filter(ctx):
+    """FR-STRAT-07: no entry if the spread is above the per-symbol maximum."""
+    max_points = ctx.settings.get("spread_max_points", {}).get(ctx.symbol)
+    if max_points is not None and ctx.spread_points > max_points:
+        return False, f"Spread {ctx.spread_points:.0f} points exceeds the {max_points}-point limit.", {}
+    return True, "Spread within limit.", {}
+
+
+def evaluate_signal(ctx) -> SignalResult:
+    for check in (check_strat_01_session_filter, check_strat_02_news_blackout, check_strat_03_regime_filter):
+        passed, reason, _ = check(ctx)
+        if not passed:
+            return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+
+    passed, reason, data = check_strat_04_trend_agreement(ctx)
+    if not passed:
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+    direction = data["direction"]
+
+    passed, reason, _ = check_strat_05_news_agreement(ctx, direction)
+    if not passed:
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+
+    passed, reason, _ = check_strat_06_entry_trigger(ctx, direction)
+    if not passed:
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+
+    passed, reason, _ = check_strat_07_spread_filter(ctx)
+    if not passed:
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+
+    entry_price = ctx.ask if direction == "buy" else ctx.bid
+    sl, tp = compute_sl_tp(ctx, direction, entry_price)
+    if sl is None:
+        return SignalResult(symbol=ctx.symbol, direction=None, reason="Not enough ATR history to size a stop loss.")
+
+    return SignalResult(
+        symbol=ctx.symbol, direction=direction, reason="All strategy layers agree.",
+        entry_price=entry_price, sl_price=sl, tp_price=tp,
+    )

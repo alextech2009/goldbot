@@ -12,6 +12,12 @@ imply profits. Trading carries a real risk of loss, and you can lose some or
 all of the money in your account. Nothing in this project is financial
 advice.**
 
+![GoldBot dashboard — Overview page running in mock mode](docs/screenshots/overview-mock-mode.png)
+
+*The Overview page running against the built-in mock MT5 client (no real
+broker needed to try it out), showing the live chart, connection status, and
+a real-time toast notification.*
+
 ## Status
 
 Built in phases; each phase only starts once the previous one's tests pass.

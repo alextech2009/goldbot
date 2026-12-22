@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from core.paths import get_data_dir
+from core.paths import get_data_dir, get_logs_dir
 from core.secret_key import get_or_create_secret_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -112,3 +112,44 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# FR-PKG-03/08: the packaged launcher hides console windows, so a rotating
+# log file is the only record of what happened — and what "Export
+# diagnostics" bundles up. 5 x 2MB files is plenty for a desktop app that
+# isn't under heavy load.
+#
+# Tests run with this same settings module, in the same project directory,
+# as the live dev run_bot/runserver processes — without this guard, running
+# the test suite would interleave its own log lines into the real
+# devdata/logs/goldbot.log that a developer is watching for actual bot
+# activity. Tests still exercise every logger call (via caplog); they just
+# don't need a persistent shared file to do it.
+_RUNNING_UNDER_PYTEST = "pytest" in sys.modules
+_LOG_HANDLERS = ["console"] if _RUNNING_UNDER_PYTEST else ["file", "console"]
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "default": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
+    },
+    "handlers": {
+        "file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": str(get_logs_dir() / "goldbot.log"),
+            "maxBytes": 2 * 1024 * 1024,
+            "backupCount": 5,
+            "formatter": "default",
+        },
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "default",
+        },
+    },
+    "root": {
+        "handlers": _LOG_HANDLERS,
+        "level": "INFO",
+    },
+    "loggers": {
+        "django.server": {"handlers": _LOG_HANDLERS, "level": "INFO", "propagate": False},
+    },
+}

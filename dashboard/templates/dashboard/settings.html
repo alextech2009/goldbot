@@ -105,11 +105,43 @@
     </div>
   {% endif %}
 
-  <div class="card">
+  <div class="card" style="margin-bottom:16px;">
     <h2 style="margin-top:0;">Backups</h2>
     <p class="text-muted" style="font-size:0.85rem;">
       Backup now, restore, and see the automatic daily backups (last 7 kept) on the
       <a href="{% url 'dashboard:backups' %}">Backups page</a> (FR-SET-08).
     </p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Updates &amp; diagnostics</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Export diagnostics bundles the log files and your settings (secrets
+      and broker passwords always left out) into one ZIP to attach to a bug
+      report (FR-PKG-08). Checking for updates only reads a manifest URL
+      you configure above — nothing is ever downloaded or installed
+      automatically.
+    </p>
+    <div class="btn-row">
+      <a href="{% url 'dashboard:export_diagnostics' %}" class="btn btn-secondary">Export diagnostics</a>
+      <form method="post" style="display:inline;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="check_updates">
+        <button type="submit" class="btn btn-secondary">Check for updates</button>
+      </form>
+    </div>
+    {% if update_check_result %}
+      <p style="margin-top:12px;" class="{% if update_check_result.update_available %}text-green{% else %}text-muted{% endif %}">
+        {% if not update_check_result.checked %}
+          {{ update_check_result.reason }}
+        {% elif update_check_result.update_available %}
+          A newer version is available: {{ update_check_result.latest_version }} (you have {{ update_check_result.current_version }}).
+          {% if update_check_result.download_url %}<a href="{{ update_check_result.download_url }}" target="_blank" rel="noopener">Download</a>.{% endif %}
+          {{ update_check_result.notes }}
+        {% else %}
+          You're up to date ({{ update_check_result.current_version }}).
+        {% endif %}
+      </p>
+    {% endif %}
   </div>
 {% endblock %}

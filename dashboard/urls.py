@@ -19,6 +19,7 @@ urlpatterns = [
     path("accounts/", views.AccountsView.as_view(), name="accounts"),
     path("settings/", views.SettingsView.as_view(), name="settings"),
     path("backups/", views.BackupsView.as_view(), name="backups"),
+    path("settings/diagnostics/", views.ExportDiagnosticsView.as_view(), name="export_diagnostics"),
     path("logs/", views.LogsView.as_view(), name="logs"),
     path("help/", views.HelpView.as_view(), name="help"),
     path("notifications/poll/", views.notifications_poll, name="notifications_poll"),

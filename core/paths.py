@@ -24,3 +24,14 @@ def get_data_dir() -> Path:
 
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
+
+
+def get_logs_dir() -> Path:
+    """Where goldbot.log lives (FR-PKG-08's diagnostics export reads this).
+
+    The packaged launcher hides the console window (FR-PKG-03), so this
+    file is the only record of what happened once that's true.
+    """
+    logs_dir = get_data_dir() / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    return logs_dir

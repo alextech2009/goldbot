@@ -1,8 +1,11 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from core.models import Command
+from core.models import AccountSnapshot, Command, Tick
+from journal.models import Trade
+from marketdata.models import CandleBar, SymbolSpec
 
 
 class TradeViewTests(TestCase):
@@ -123,3 +126,49 @@ class TradeViewTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(self.url)
         self.assertNotIn("impact", response.context)
+
+    def test_open_trade_without_cached_data_shows_no_risk_badge(self):
+        self.client.force_login(self.user)
+        Trade.objects.create(
+            symbol="XAUUSDm", direction="buy", volume=0.1, open_price=2650.3,
+            sl=2640.0, tp=2670.0, initial_sl_distance=10.3, opened_at=timezone.now(),
+        )
+        response = self.client.get(self.url)
+        self.assertContains(response, "Open trades")
+        open_trades = response.context["open_trades"]
+        self.assertEqual(len(open_trades), 1)
+        self.assertFalse(open_trades[0].risk.available)
+
+    def test_open_trade_with_cached_data_shows_a_live_risk_badge_and_drilldown(self):
+        AccountSnapshot.objects.update_or_create(
+            pk=1, defaults={
+                "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
+                "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
+            },
+        )
+        SymbolSpec.objects.update_or_create(
+            symbol="XAUUSDm", defaults={
+                "point": 0.01, "contract_size": 100.0, "tick_value": 1.0, "trade_stops_level": 50,
+                "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01,
+            },
+        )
+        Tick.objects.create(symbol="XAUUSDm", bid=2650.0, ask=2650.3)
+        now = timezone.now()
+        for i in range(20):
+            CandleBar.objects.create(
+                symbol="XAUUSDm", timeframe="M15", time=int(now.timestamp()) - (20 - i) * 900,
+                open=2640 + i, high=2641 + i, low=2639 + i, close=2640 + i,
+            )
+        Trade.objects.create(
+            symbol="XAUUSDm", direction="buy", volume=0.1, open_price=2650.3,
+            sl=2640.0, tp=2670.0, initial_sl_distance=10.3, opened_at=now,
+        )
+
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        open_trades = response.context["open_trades"]
+        self.assertTrue(open_trades[0].risk.available)
+        self.assertIn(open_trades[0].risk.level, ("normal", "fair", "risky"))
+        self.assertContains(response, open_trades[0].risk.level.upper())
+        self.assertContains(response, "News")
+        self.assertContains(response, "AI view")

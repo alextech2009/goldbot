@@ -3,6 +3,8 @@ talks to MT5. Everything it learns is written to the database for the web
 process to read — see marketdata/engine.py for the actual work.
 """
 
+import logging
+import signal
 import time
 
 from django.core.management.base import BaseCommand
@@ -36,6 +38,8 @@ AI_ACCURACY_REFRESH_SECONDS = 900  # FR-AI-07
 LIMIT_CHECK_SECONDS = 30  # FR-RISK-09's kill switch + FR-RISK-07/08's one-time notification
 RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
 
+logger = logging.getLogger(__name__)
+
 
 def _connect_client(client):
     """Connects using the active BrokerAccount (FR-SET-03/04) if one has
@@ -62,15 +66,18 @@ class Command(BaseCommand):
             _connect_client(client)
         except Exception as exc:
             self.stderr.write(self.style.ERROR(f"Could not connect to MT5: {exc}"))
+            logger.error("Could not connect to MT5: %s", exc)
             return
 
         symbols = get_setting("active_symbols")
         interval = get_setting("tick_stream_interval_ms") / 1000
         self.stdout.write(self.style.SUCCESS(f"Bot engine connected. Streaming {symbols} every {interval}s."))
+        logger.info("Bot engine connected. Streaming %s every %ss.", symbols, interval)
 
         recovered = recover_open_positions(client)  # FR-EXEC-06
         if recovered:
             self.stdout.write(self.style.WARNING(f"Recovered {recovered} open position(s) from a previous run."))
+            logger.warning("Recovered %s open position(s) from a previous run.", recovered)
 
         last_account_update = 0.0
         last_candle_refresh = 0.0
@@ -87,7 +94,18 @@ class Command(BaseCommand):
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
 
-        while True:
+        # FR-PKG-04: the launcher's Stop/Quit sends SIGTERM for a clean exit.
+        # Open positions keep their SL/TP on the broker side regardless, so
+        # there's nothing to "save" here beyond disconnecting tidily.
+        stop_requested = {"flag": False}
+
+        def _request_stop(signum, frame):
+            stop_requested["flag"] = True
+
+        signal.signal(signal.SIGTERM, _request_stop)
+        signal.signal(signal.SIGINT, _request_stop)
+
+        while not stop_requested["flag"]:
             loop_start = time.monotonic()
 
             # NFR-REL-01: nothing in a single iteration is allowed to kill
@@ -175,6 +193,7 @@ class Command(BaseCommand):
                 BotHeartbeat.beat(mt5_connected=client.is_connected())
             except Exception as exc:
                 self.stderr.write(self.style.WARNING(f"Bot loop error: {exc}"))
+                logger.exception("Bot loop error")
                 try:
                     BotHeartbeat.beat(mt5_connected=client.is_connected(), detail=str(exc))
                 except Exception:
@@ -182,3 +201,10 @@ class Command(BaseCommand):
 
             elapsed = time.monotonic() - loop_start
             time.sleep(max(0, interval - elapsed))
+
+        self.stdout.write(self.style.WARNING("Stop requested — disconnecting from MT5 (SL/TP stay in place on the broker)."))
+        logger.info("Stop requested — disconnecting from MT5.")
+        try:
+            client.disconnect()
+        except Exception:
+            pass

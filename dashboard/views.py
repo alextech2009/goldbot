@@ -1,5 +1,7 @@
 import csv
 import secrets
+import tempfile
+from pathlib import Path
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login
@@ -17,13 +19,16 @@ from django.views.generic import TemplateView
 
 from ai.models import Briefing
 from ai.report_card import accuracy_by_direction, accuracy_by_symbol, calibration_buckets, call_budget_status, scenario_accuracy
+from analysis.open_trade_risk import assess_open_trade
 from analysis.trade_impact import analyze_trade
 from backtest.models import BacktestRun
 from core.backups import create_backup, list_backups, restore_backup
+from core.diagnostics import export_diagnostics
 from core.models import AccountSnapshot, AuditLog, BrokerAccount, Command, NotificationEvent, RecoveryCode, Tick
 from core.secrets_store import get_secret, set_secret
 from core.settings_schema import SETTINGS_SCHEMA
 from core.settings_store import get_setting, set_setting
+from core.update_check import check_for_updates
 from dashboard.reauth import password_confirmed
 from execution.accounts import set_account_password
 from execution.sizing import calculate_volume
@@ -117,10 +122,15 @@ class TradeView(LoginRequiredMixin, View):
     template_name = "dashboard/trade.html"
 
     def get(self, request):
+        open_trades = list(Trade.objects.filter(closed_at__isnull=True).order_by("-opened_at")[:20])
+        now = timezone.now()
+        for trade in open_trades:
+            trade.risk = assess_open_trade(trade, now=now)
+
         context = {
             "active_symbols": get_setting("active_symbols"),
             "bot_paused": get_setting("bot_paused"),
-            "open_trades": Trade.objects.filter(closed_at__isnull=True).order_by("-opened_at")[:20],
+            "open_trades": open_trades,
             "recent_signals": Signal.objects.all()[:20],
             "recent_commands": Command.objects.all()[:20],
         }
@@ -399,6 +409,7 @@ class SettingsView(LoginRequiredMixin, View):
             "kill_switch_locked": get_setting("risk_kill_switch_locked"),
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
             "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
+            "update_check_result": request.session.pop("update_check_result", None),
         }
         return render(request, self.template_name, context)
 
@@ -443,6 +454,10 @@ class SettingsView(LoginRequiredMixin, View):
             set_setting("risk_kill_switch_locked", False, user=request.user)
             AuditLog.objects.create(user=request.user, action="kill_switch_reset", detail="")
             messages.success(request, "Kill switch reset — the bot can trade again.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "check_updates":
+            request.session["update_check_result"] = check_for_updates()
             return redirect(reverse("dashboard:settings"))
 
         # Plain save: one or more ordinary (non-risk) or risk settings from the form.
@@ -501,6 +516,22 @@ class BackupsView(LoginRequiredMixin, View):
         else:
             messages.error(request, "Unknown action.")
         return redirect(reverse("dashboard:backups"))
+
+
+class ExportDiagnosticsView(LoginRequiredMixin, View):
+    """FR-PKG-08: streams back a ZIP of logs + settings with every secret
+    stripped out (core/diagnostics.py), to attach to a bug report.
+    """
+
+    def get(self, request):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "goldbot-diagnostics.zip"
+            export_diagnostics(destination)
+            data = destination.read_bytes()
+        AuditLog.objects.create(user=request.user, action="diagnostics_exported", detail="")
+        response = HttpResponse(data, content_type="application/zip")
+        response["Content-Disposition"] = 'attachment; filename="goldbot-diagnostics.zip"'
+        return response
 
 
 class LogsView(LoginRequiredMixin, TemplateView):

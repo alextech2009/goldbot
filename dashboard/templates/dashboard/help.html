@@ -41,6 +41,19 @@
       <li><strong>Settings</strong> — every tunable value, API keys, live trading, and the kill switch.</li>
       <li><strong>Logs</strong> — why the bot took, or skipped, every trade; the security audit trail.</li>
     </ul>
+
+    <h2>6. Running on macOS or Linux</h2>
+    <p>MetaTrader 5's Python package only works on Windows, so <strong>real,
+      live trading needs an actual Windows machine</strong> — Parallels
+      Desktop or a Windows VPS both work fine. Without that, GoldBot
+      automatically runs against a built-in mock MT5 client instead (like
+      this install, if you're reading this on a Mac or Linux box): simulated
+      prices, no real broker connection, so you can try out the dashboard,
+      the setup wizard and every other page safely. The packaged Windows
+      installer, launcher and system tray icon (<code>FR-PKG</code>) are
+      Windows-only; on other platforms, run it the same way you're running
+      it now — <code>python manage.py runserver</code> and
+      <code>python manage.py run_bot</code>.</p>
   </div>
 
   <div class="card">

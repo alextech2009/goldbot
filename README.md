@@ -32,7 +32,7 @@ Built in phases; each phase only starts once the previous one's tests pass.
 | 5 | News, calendar, AI scoring, briefing | ✅ Done |
 | 6 | Trade impact analysis, AI report card, analytics, backtester | ✅ Done |
 | 7 | Setup wizard, accounts page, settings, backups, logs, help, notifications | ✅ Done |
-| 8 | Packaging (installer, launcher, tray, portable mode) | ⏳ |
+| 8 | Packaging (installer, launcher, tray, portable mode), live open-trade risk | ✅ Done |
 | 9 | Hardening pass | ⏳ |
 
 ## Architecture
@@ -460,6 +460,83 @@ an in-app help guide, and live toast/sound/desktop notifications.
   when MT5 drops, connecting to whichever `BrokerAccount` is marked active
   (falling back to the original mock dev credentials if none has been added
   yet, so a fresh checkout still runs unchanged).
+
+## Packaging (installer, launcher, tray, portable mode) & live open-trade risk
+
+Phase 8 turns the dev checkout into something a non-technical Windows user
+can double-click, and adds a live risk read on trades while they're open.
+
+- **One frozen entry point** (`build_packaging/entrypoint.py`) — a frozen
+  PyInstaller build has no separate Python interpreter to hand `manage.py`
+  to (`sys.executable` *is* the one bundled `.exe`), so the frozen binary
+  re-invokes itself: `GoldBot.exe --django <command> ...` behaves exactly
+  like `manage.py <command> ...`, and plain `GoldBot.exe` shows the launcher.
+  `launcher/process_manager.py` picks the right form of this automatically
+  depending on whether it's running frozen or from source.
+- **Launcher window** (`launcher/window.py`, pywebview, `FR-PKG-03`) — Start
+  bot/Stop bot/Open dashboard/Settings/View logs and a status light. Start
+  runs the web server and bot with no console window, waits for the
+  dashboard to answer, then opens it.
+- **System tray icon** (`launcher/tray.py`, pystray, `FR-PKG-04`) —
+  Start/Stop/Open/Quit; Quit shuts both processes down cleanly (SL/TP stay
+  on the broker's side regardless, since they were never dependent on
+  GoldBot staying open).
+- **Watchdog** (`launcher/watchdog.py`, `NFR-REL-04`) — turns the status
+  light red and offers a restart if the bot process dies unexpectedly,
+  capped at 3 automatic restarts an hour so a crash loop can't hammer MT5.
+- **"Start with Windows"** (`launcher/startup.py`, `FR-PKG-05`, off by
+  default) — a per-user `Run` registry key; a no-op on anything but
+  Windows, with `winreg` imported lazily so the module still imports
+  cleanly cross-platform for tests.
+- **Installed vs. portable mode** (`core/paths.py`, `FR-PKG-06`) — installed
+  data lives in `%LOCALAPPDATA%\GoldBot\`; portable mode (a `portable.flag`
+  file next to the frozen app) keeps data alongside it instead. `build.py`
+  produces both forms from the one PyInstaller build.
+- **Non-Windows message** (`FR-PKG-07`) — the Help page explains that MT5's
+  Python package is Windows-only, so a Mac/Linux checkout automatically
+  runs the mock client, and that real live trading needs Parallels or a
+  Windows VPS; the launcher/tray/installer are Windows-only too.
+- **Export diagnostics & check for updates** (`core/diagnostics.py`,
+  `core/update_check.py`, Settings page, `FR-PKG-08`) — a downloadable ZIP
+  of the logs, settings and broker-account metadata, with every secret
+  (API keys, broker passwords, even the account login number) excluded by
+  key name rather than just left encrypted; and a read-only JSON-manifest
+  version check against a URL you configure — notify only, never a silent
+  update.
+- **One build command** (`build.py`, `FR-PKG-09`) — reads the version once
+  from `core/version.py`, runs PyInstaller, then builds the portable ZIP
+  and, on Windows with Inno Setup installed, the installer
+  (`build_packaging/installer.iss`, which also checks for an MT5 terminal
+  and offers the download page if none is found) — both from the one
+  build, so they can never drift apart.
+- **Live open-trade risk** (`analysis/open_trade_risk.py`, Trade page) — the
+  original ask for this phase: a **Normal / Fair / Risky** badge on every
+  open trade, updated on every page load, with a "Why \<level\>?" panel
+  showing the news and analysis behind it. It reuses the exact same engine
+  as the pre-trade preview (`analysis/trade_impact.py`'s GREEN/AMBER/RED
+  verdict, news agreement and AI view) called with the trade's *actual*
+  open price/SL/TP, plus one thing that engine has no notion of because it
+  was built for a trade that hadn't happened yet: how far price has
+  already moved toward the stop or the target since the trade opened. That
+  live R-multiple nudges the verdict up or down by one level, so a trade
+  that was a clean GREEN at entry but has since given back half its stop
+  distance shows as Fair or Risky, not a stale Normal.
+- **A real gap found while building this**: `analyze_trade()`'s own
+  docstring already claimed to cover "live on an open trade", but nothing
+  in the codebase ever actually called it for one — it was wired only into
+  the pre-trade preview. The live badge above is that gap actually closed,
+  not a new parallel system.
+- **PyInstaller bugs only a real frozen build caught**: Django's
+  `DJANGO_SETTINGS_MODULE`, every `include("app.urls")`, and
+  `django-htmx`'s middleware are all loaded from dotted *strings*, which
+  PyInstaller's static import analysis can't see — so a naive build runs
+  fine locally and then throws `ModuleNotFoundError` the moment it's
+  actually started. Building and running the frozen app for real on this
+  dev machine (not shippable here, since the real `MetaTrader5` package
+  and `winreg` are Windows-only, but PyInstaller's import analysis runs on
+  any OS) caught all three; fixed generically in `goldbot.spec` by
+  `collect_submodules()`-ing every first-party app rather than guessing
+  which modules needed it.
 
 ## Security notes
 

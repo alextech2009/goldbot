@@ -165,7 +165,7 @@
             <thead>
               <tr>
                 <th>Opened</th><th>Symbol</th><th>Dir</th><th>Volume</th>
-                <th>Open price</th><th>SL</th><th>TP</th><th>Ticket</th>
+                <th>Open price</th><th>SL</th><th>TP</th><th>Ticket</th><th>Risk</th>
               </tr>
             </thead>
             <tbody>
@@ -179,7 +179,51 @@
                   <td>{{ trade.sl|default:"—" }}</td>
                   <td>{{ trade.tp|default:"—" }}</td>
                   <td>{{ trade.ticket|default:"—" }}</td>
+                  <td>
+                    {% if trade.risk.available %}
+                      <span class="badge badge-{{ trade.risk.level }}">{{ trade.risk.level|upper }}</span>
+                    {% else %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
                 </tr>
+                {% if trade.risk.available %}
+                  <tr>
+                    <td colspan="9" style="border-bottom:1px solid var(--border);">
+                      <details class="risk-detail">
+                        <summary>Why {{ trade.risk.level }}? (ticket {{ trade.ticket|default:"—" }})</summary>
+                        <dl>
+                          <dt>Price &amp; expected value</dt>
+                          <dd>
+                            {{ trade.risk.level_reason }}
+                            {% if trade.risk.r_now != None %}Currently {{ trade.risk.r_now }}R.{% endif %}
+                          </dd>
+                          <dt>News</dt>
+                          <dd>
+                            News score is {{ trade.risk.impact.news.news_score|floatformat:2 }}, which
+                            {{ trade.risk.impact.news.agreement }} with this trade's direction.
+                            {% if trade.risk.impact.news.events_before_resolution %}
+                              Events expected before this trade likely resolves:
+                              {% for event in trade.risk.impact.news.events_before_resolution %}{{ event.title }} ({{ event.event_time|date:"M j, H:i" }}){% if not forloop.last %}, {% endif %}{% endfor %}.
+                            {% else %}
+                              No calendar events expected before this trade likely resolves.
+                            {% endif %}
+                          </dd>
+                          <dt>AI view</dt>
+                          <dd>
+                            {% if trade.risk.impact.human.available %}
+                              {{ trade.risk.impact.human.text }}
+                              (bias: {{ trade.risk.impact.human.bias }}, confidence {{ trade.risk.impact.human.confidence_pct }}%,
+                              {{ trade.risk.impact.human.age_minutes|floatformat:0 }} min old)
+                            {% else %}
+                              {{ trade.risk.impact.human.text }}
+                            {% endif %}
+                          </dd>
+                        </dl>
+                      </details>
+                    </td>
+                  </tr>
+                {% endif %}
               {% endfor %}
             </tbody>
           </table>

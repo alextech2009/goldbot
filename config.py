@@ -89,4 +89,9 @@ DEFAULTS = {
     "setup_wizard_completed": False,
     "notifications_sound_enabled": True,
     "notifications_desktop_enabled": True,
+    # --- Packaging (FR-PKG-08). Empty by default — "Check for updates"
+    # quietly does nothing until you point this at a JSON manifest you
+    # control, e.g. {"version": "0.9.0", "notes": "...", "url": "..."}.
+    "update_check_url": "",
+    "launch_on_windows_startup": False,  # FR-PKG-05, off by default
 }

@@ -1,3 +1,7 @@
+import zipfile
+from io import BytesIO
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -71,3 +75,24 @@ class SettingsViewTests(TestCase):
             "action": "reset_kill_switch", "confirm_password": "correct-horse-battery",
         })
         self.assertFalse(get_setting("risk_kill_switch_locked"))
+
+    @patch("dashboard.views.check_for_updates")
+    def test_check_updates_shows_result_on_next_load(self, mock_check):
+        mock_check.return_value = {
+            "checked": True, "update_available": True, "current_version": "0.8.0",
+            "latest_version": "0.9.0", "notes": "", "download_url": "", "reason": "",
+        }
+        response = self.client.post(reverse("dashboard:settings"), {"action": "check_updates"}, follow=True)
+        self.assertEqual(response.context["update_check_result"]["latest_version"], "0.9.0")
+
+        # Shown only once — a second load doesn't repeat it.
+        second = self.client.get(reverse("dashboard:settings"))
+        self.assertIsNone(second.context["update_check_result"])
+
+    def test_export_diagnostics_returns_a_zip(self):
+        response = self.client.get(reverse("dashboard:export_diagnostics"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        with zipfile.ZipFile(BytesIO(response.content)) as zf:
+            self.assertIn("settings.json", zf.namelist())
+        self.assertTrue(AuditLog.objects.filter(action="diagnostics_exported").exists())

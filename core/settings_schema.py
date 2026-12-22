@@ -102,6 +102,10 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
     SettingGroup("Active symbols", "Which symbols the bot watches and trades.", [
         SettingField("active_symbols", "Active symbols", "Broker symbol names the bot streams, analyzes and can trade.", "symbol_list"),
     ]),
+    SettingGroup("Updates & diagnostics", "The packaged app's update check and Windows auto-start (FR-PKG-05/08).", [
+        SettingField("update_check_url", "Update check URL", "A JSON manifest URL to check for newer releases. Leave blank to disable — nothing is ever downloaded or installed automatically.", "str"),
+        SettingField("launch_on_windows_startup", "Start with Windows", "Launch GoldBot's launcher automatically when Windows starts. Has no effect outside the packaged Windows build.", "bool"),
+    ]),
 ]
 
 

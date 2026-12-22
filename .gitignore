@@ -9,3 +9,7 @@ htmlcov/
 *.sqlite3
 portable.flag
 .DS_Store
+build/
+dist/
+installer_output/
+*.spec.bak

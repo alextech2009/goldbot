@@ -357,6 +357,22 @@ table.data-table td {
 .badge-running { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
 .badge-done { background: rgba(31, 157, 85, 0.15); color: var(--green); }
 .badge-failed { background: rgba(214, 69, 69, 0.15); color: var(--red); }
+.badge-normal { background: rgba(31, 157, 85, 0.15); color: var(--green); }
+.badge-fair { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
+.badge-risky { background: rgba(214, 69, 69, 0.15); color: var(--red); }
+
+.risk-detail {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+.risk-detail summary { cursor: pointer; color: var(--text-muted); }
+.risk-detail dl { margin: 8px 0 0; }
+.risk-detail dt { font-weight: 600; margin-top: 8px; }
+.risk-detail dd { margin: 2px 0 0; color: var(--text-muted); }
 
 /* --- News page (FR-DASH-09) --- */
 

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone as dt_timezone
+from datetime import UTC, datetime
 
 from backtest.engine import _manage_and_maybe_close, run_backtest
 
@@ -84,14 +84,14 @@ def _position(direction="buy", entry=2650.0, sl=2640.0, tp=2670.0):
     return {
         "direction": direction, "entry_price": entry, "sl": sl, "tp": tp, "volume": 0.1,
         "initial_sl_distance": abs(entry - sl), "breakeven_done": False,
-        "open_time": datetime(2026, 1, 1, tzinfo=dt_timezone.utc),
+        "open_time": datetime(2026, 1, 1, tzinfo=UTC),
     }
 
 
 def test_manage_closes_on_sl_touch_with_correct_pnl():
     position = _position()
     bar = Bar(time=0, open=2645.0, high=2646.0, low=2639.0, close=2644.0)  # low breaches SL (2640)
-    now = datetime(2026, 1, 1, 0, 5, tzinfo=dt_timezone.utc)
+    now = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
     trade = _manage_and_maybe_close(position, bar, [], SETTINGS, now)
     assert trade is not None
     assert trade.pnl == (2640.0 - 2650.0) * 0.1 * 100.0 - 7.0 * 0.1
@@ -101,7 +101,7 @@ def test_manage_closes_on_sl_touch_with_correct_pnl():
 def test_manage_closes_on_tp_touch_with_correct_pnl():
     position = _position()
     bar = Bar(time=0, open=2665.0, high=2671.0, low=2664.0, close=2668.0)  # high clears TP (2670)
-    now = datetime(2026, 1, 1, 0, 5, tzinfo=dt_timezone.utc)
+    now = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
     trade = _manage_and_maybe_close(position, bar, [], SETTINGS, now)
     assert trade is not None
     assert trade.pnl == (2670.0 - 2650.0) * 0.1 * 100.0 - 7.0 * 0.1
@@ -111,7 +111,7 @@ def test_manage_closes_on_tp_touch_with_correct_pnl():
 def test_manage_moves_sl_to_breakeven_once_1r_is_reached():
     position = _position()  # initial_sl_distance = 10
     bar = Bar(time=0, open=2660.0, high=2661.0, low=2659.0, close=2660.0)  # +1R, no touch
-    now = datetime(2026, 1, 1, 0, 5, tzinfo=dt_timezone.utc)
+    now = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
     trade = _manage_and_maybe_close(position, bar, [], SETTINGS, now)
     assert trade is None
     assert position["breakeven_done"] is True
@@ -123,6 +123,6 @@ def test_manage_never_widens_the_stop():
     position["sl"] = 2648.0  # already moved tighter than the original 2640
     position["breakeven_done"] = True
     bar = Bar(time=0, open=2649.0, high=2650.0, low=2647.5, close=2649.0)
-    now = datetime(2026, 1, 1, 0, 5, tzinfo=dt_timezone.utc)
+    now = datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
     _manage_and_maybe_close(position, bar, [], SETTINGS, now)
     assert position["sl"] >= 2648.0

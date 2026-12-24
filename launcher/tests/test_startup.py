@@ -1,7 +1,7 @@
 import sys
 from unittest.mock import MagicMock, patch
 
-import launcher.startup as startup
+from launcher import startup
 
 
 class TestStartupNonWindows:

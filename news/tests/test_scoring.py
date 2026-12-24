@@ -6,13 +6,13 @@ from news.scoring import compute_news_score, record_news_score_snapshot
 
 
 def _headline(**kwargs):
-    defaults = dict(
-        source="Reuters", headline=f"headline {kwargs.get('url', 'x')}", url=kwargs.get("url", "https://x"),
-        content_hash=kwargs.get("url", "https://x"), published_at=timezone.now(),
-        analyzed=True, affects_xauusd=False, affects_eurusd=False,
-        direction_xauusd="neutral", direction_eurusd="neutral",
-        impact_score=50.0, confidence_pct=80.0, horizon="hours", trade_effect="not_relevant",
-    )
+    defaults = {
+        "source": "Reuters", "headline": f"headline {kwargs.get('url', 'x')}", "url": kwargs.get("url", "https://x"),
+        "content_hash": kwargs.get("url", "https://x"), "published_at": timezone.now(),
+        "analyzed": True, "affects_xauusd": False, "affects_eurusd": False,
+        "direction_xauusd": "neutral", "direction_eurusd": "neutral",
+        "impact_score": 50.0, "confidence_pct": 80.0, "horizon": "hours", "trade_effect": "not_relevant",
+    }
     defaults.update(kwargs)
     return Headline.objects.create(**defaults)
 

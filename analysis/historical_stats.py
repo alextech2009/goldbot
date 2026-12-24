@@ -10,8 +10,8 @@ from datetime import datetime
 
 from django.utils import timezone as dj_timezone
 
-from marketdata.indicators import atr_series
 from analysis.simulate import simulate_trade_forward
+from marketdata.indicators import atr_series
 
 ATR_MULTIPLES = [1.0, 1.5, 2.0, 2.5, 3.0]
 

@@ -18,7 +18,7 @@ test_engine.py asserts this by inspecting the dataclass fields directly.
 """
 
 from dataclasses import dataclass, field
-from datetime import timedelta, timezone as dt_timezone
+from datetime import UTC, timedelta
 
 from risk import constants
 
@@ -344,9 +344,12 @@ def check_risk_11_revenge_trading(request: TradeRequest, ctx: RiskContext) -> Ru
                 f"Revenge-trading cooldown on {request.symbol} active until {cooldown_until.isoformat()}.",
             )
 
-    if ctx.last_closed_trade_was_loss_for_symbol and ctx.last_closed_trade_volume_for_symbol is not None:
-        if request.volume > ctx.last_closed_trade_volume_for_symbol + 1e-9:
-            return RuleResult("FR-RISK-11", False, "Lot size cannot increase on the trade right after a loss.")
+    if (
+        ctx.last_closed_trade_was_loss_for_symbol
+        and ctx.last_closed_trade_volume_for_symbol is not None
+        and request.volume > ctx.last_closed_trade_volume_for_symbol + 1e-9
+    ):
+        return RuleResult("FR-RISK-11", False, "Lot size cannot increase on the trade right after a loss.")
 
     return RuleResult("FR-RISK-11", True, "No revenge-trading restriction in effect.")
 
@@ -469,7 +472,7 @@ def check_risk_16_weekend_edges(request: TradeRequest, ctx: RiskContext) -> Rule
     """
     now = ctx.now
     if now.tzinfo is not None:
-        now = now.astimezone(dt_timezone.utc)
+        now = now.astimezone(UTC)
 
     if now.weekday() == 4 and now.hour >= 21:  # Friday 21:00-23:59 UTC
         return RuleResult("FR-RISK-16", False, "Too close to the Friday market close.")

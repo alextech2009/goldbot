@@ -1,0 +1,34 @@
+[tool.black]
+line-length = 110
+target-version = ["py312"]
+extend-exclude = "/(venv|build|dist|staticfiles)/"
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["venv", "build", "dist", "staticfiles", "*/migrations/*"]
+
+[tool.ruff.lint]
+# Everything ruff turns on by default (pyflakes/pycodestyle) plus import
+# sorting (I) and a few common bug patterns (B) — NFR-MNT-01. Nothing
+# stricter: this project's docstring/typing conventions are enforced by
+# review, not a linter, so pydocstyle/annotation rules are left off.
+extend-select = ["I", "B"]
+ignore = [
+    # NFR-REL-01 is explicit: "the bot loop never crashes on network, API
+    # or MT5 errors — it logs, backs off and continues". That means a
+    # deliberately broad `except Exception` around every external call
+    # (MT5, Gemini, Finnhub) is the correct design here, not a bug to
+    # narrow — narrowing it risks missing exactly the error type that
+    # would otherwise crash the bot.
+    "BLE001",
+    # Django's own idiom — `class Meta: ordering = [...]` and a model's
+    # own `FOO_CHOICES = [...]` — is a class-level constant, never mutated
+    # per-instance; it only looks like Python's general "mutable default"
+    # antipattern to a linter that doesn't know Django.
+    "RUF012",
+    # manage.py's `#!/usr/bin/env python` shebang is Django's own standard
+    # boilerplate (every `django-admin startproject` generates it) — it's
+    # invoked as `python manage.py ...`, never executed directly, so there
+    # is deliberately no need to chmod +x it.
+    "EXE001",
+]

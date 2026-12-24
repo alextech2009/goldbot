@@ -50,11 +50,11 @@ class LauncherController:
         if sys.platform == "win32":
             import os
 
-            os.startfile(logs_dir)  # noqa: S606 — opening our own log folder
+            os.startfile(logs_dir)
         elif sys.platform == "darwin":
-            subprocess.run(["open", str(logs_dir)])
+            subprocess.run(["open", str(logs_dir)], check=False)
         else:
-            subprocess.run(["xdg-open", str(logs_dir)])
+            subprocess.run(["xdg-open", str(logs_dir)], check=False)
 
     def status(self) -> str:
         """"running" / "stopped" / "crashed" — FR-PKG-03's status light,

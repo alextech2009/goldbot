@@ -25,8 +25,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from core.paths import is_lan_access_allowed
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 MANAGE_PY = BASE_DIR / "manage.py"
+# The admin's own "Open dashboard" button always targets localhost,
+# regardless of NFR-SEC-04's LAN-access setting below — that setting is
+# about letting *other* devices reach it, not about where this one opens.
 DASHBOARD_URL = "http://127.0.0.1:8000/"
 DEFAULT_READY_TIMEOUT_SECONDS = 20
 
@@ -71,7 +76,7 @@ class ProcessManager:
         """Blocking — callers run this once before start_web()."""
         result = subprocess.run(
             _django_command_args("migrate", "--noinput"),
-            cwd=str(BASE_DIR), creationflags=_NO_WINDOW_FLAGS,
+            cwd=str(BASE_DIR), creationflags=_NO_WINDOW_FLAGS, check=False,
         )
         return result.returncode
 
@@ -79,7 +84,8 @@ class ProcessManager:
         if self.is_web_running():
             return
         self.run_migrations()
-        self._web_process = _spawn(["runserver", "127.0.0.1:8000", "--noreload"])
+        bind_address = "0.0.0.0:8000" if is_lan_access_allowed() else "127.0.0.1:8000"
+        self._web_process = _spawn(["runserver", bind_address, "--noreload"])
 
     def start_bot(self) -> None:
         if self.is_bot_running():

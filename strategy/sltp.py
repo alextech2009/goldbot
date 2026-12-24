@@ -92,8 +92,10 @@ def clamp_ai_levels(ctx, direction: str, entry_price: float, ai_sl, ai_tp):
     if not (min_distance <= sl_distance <= max_distance):
         return (
             fallback_sl, fallback_tp,
-            f"AI SL distance {sl_distance:.2f} is outside the allowed "
-            f"{min_distance:.2f}-{max_distance:.2f} range — used ATR/structure defaults.",
+            (
+                f"AI SL distance {sl_distance:.2f} is outside the allowed "
+                f"{min_distance:.2f}-{max_distance:.2f} range — used ATR/structure defaults."
+            ),
         )
 
     tp_distance = abs(ai_tp - entry_price)
@@ -101,8 +103,10 @@ def clamp_ai_levels(ctx, direction: str, entry_price: float, ai_sl, ai_tp):
     if tp_distance / sl_distance < reward_risk_min:
         return (
             fallback_sl, fallback_tp,
-            f"AI reward:risk {tp_distance / sl_distance:.2f} is below the {reward_risk_min:.1f} minimum — "
-            "used ATR/structure defaults.",
+            (
+                f"AI reward:risk {tp_distance / sl_distance:.2f} is below the {reward_risk_min:.1f} minimum — "
+                "used ATR/structure defaults."
+            ),
         )
 
     return ai_sl, ai_tp, f"Used AI-suggested levels (SL {ai_sl}, TP {ai_tp})."

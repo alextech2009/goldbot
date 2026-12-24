@@ -1,7 +1,7 @@
 import pytest
 
-from core.secrets_store import get_secret, set_secret
 from core.models import Setting
+from core.secrets_store import get_secret, set_secret
 
 
 @pytest.mark.django_db

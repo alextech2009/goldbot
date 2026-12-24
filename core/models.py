@@ -170,6 +170,7 @@ class NotificationEvent(models.Model):
         ("sl_moved", "Stop loss moved"), ("kill_switch", "Kill switch engaged"),
         ("daily_limit", "Daily loss limit hit"), ("weekly_limit", "Weekly loss limit hit"),
         ("disconnected", "MT5 disconnected"), ("reconnected", "MT5 reconnected"),
+        ("clock_drift", "PC clock drift"),
     ]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)

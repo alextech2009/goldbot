@@ -53,8 +53,9 @@ class NewsViewTests(TestCase):
 
     def test_page_shows_an_upcoming_calendar_event(self):
         self.client.force_login(self.user)
-        from django.utils import timezone
         from datetime import timedelta
+
+        from django.utils import timezone
 
         CalendarEvent.objects.create(
             external_id="nfp-1",

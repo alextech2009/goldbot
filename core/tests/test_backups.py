@@ -40,14 +40,14 @@ def wired(tmp_path, monkeypatch):
 
 
 def test_create_backup_copies_current_data(wired):
-    db_path, backups_dir = wired
+    _db_path, backups_dir = wired
     dest = backups.create_backup()
     assert dest.parent == backups_dir
     assert _read_rows(dest) == ["alpha", "beta"]
 
 
 def test_restore_backup_overwrites_the_live_database(wired):
-    db_path, backups_dir = wired
+    db_path, _backups_dir = wired
     dest = backups.create_backup()  # snapshot with alpha/beta
 
     conn = sqlite3.connect(str(db_path))
@@ -73,7 +73,7 @@ def test_restore_refuses_a_missing_backup(wired, tmp_path):
 
 
 def test_prune_keeps_only_the_last_seven(wired):
-    db_path, backups_dir = wired
+    _db_path, backups_dir = wired
     for i in range(10):
         _make_sqlite_file(backups_dir / f"goldbot-2026010{i}-000000.sqlite3", ["x"])
 
@@ -84,7 +84,7 @@ def test_prune_keeps_only_the_last_seven(wired):
 
 
 def test_create_backup_prunes_down_to_seven(wired):
-    db_path, backups_dir = wired
+    _db_path, backups_dir = wired
     for i in range(9):
         _make_sqlite_file(backups_dir / f"goldbot-2026010{i}-000000.sqlite3", ["x"])
 

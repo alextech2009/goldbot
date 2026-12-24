@@ -7,6 +7,7 @@ local-only app.
 """
 
 import asyncio
+import logging
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -18,6 +19,8 @@ from news.symbols import CANONICAL_SYMBOLS
 POLL_SECONDS = 3.0
 HEADLINE_LIMIT = 50
 SCORE_HISTORY_LIMIT = 50
+
+logger = logging.getLogger(__name__)
 
 
 def build_news_snapshot() -> dict:
@@ -75,5 +78,8 @@ class NewsConsumer(AsyncJsonWebsocketConsumer):
                 snapshot = await database_sync_to_async(build_news_snapshot)()
                 await self.send_json(snapshot)
             except Exception:
-                pass
+                # Usually just the client disconnecting mid-send — debug
+                # level, since this fires constantly on every page close,
+                # but still logged rather than silently eaten (NFR-REL-01).
+                logger.debug("News snapshot poll failed", exc_info=True)
             await asyncio.sleep(POLL_SECONDS)

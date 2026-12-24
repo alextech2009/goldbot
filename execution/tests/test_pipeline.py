@@ -57,7 +57,7 @@ def seed_small_atr_candles(symbol="EURUSDm", timeframe="M15", count=20):
 
 
 def buy_signal(**overrides):
-    base = dict(symbol="EURUSDm", direction="buy", reason="ok", entry_price=1.0500, sl_price=1.0490, tp_price=1.0515)
+    base = {"symbol": "EURUSDm", "direction": "buy", "reason": "ok", "entry_price": 1.0500, "sl_price": 1.0490, "tp_price": 1.0515}
     base.update(overrides)
     return SignalResult(**base)
 
@@ -202,15 +202,15 @@ def test_news_ai_inputs_detects_blackout_from_calendar():
 
 def test_news_ai_inputs_maps_fresh_trade_plan():
     TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
-    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("EURUSDm", timezone.now())
+    _blackout, bias, confidence, _ai_sl, _ai_tp = _news_ai_inputs("EURUSDm", timezone.now())
     assert bias == "buy"
     assert confidence == 75.0
 
 
 def test_news_ai_inputs_ignores_a_stale_trade_plan():
-    plan = TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
+    TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
     stale_future = timezone.now() + timezone.timedelta(hours=10)  # well past the staleness window
-    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("EURUSDm", stale_future)
+    _blackout, bias, confidence, _ai_sl, _ai_tp = _news_ai_inputs("EURUSDm", stale_future)
     assert (bias, confidence) == (None, None)
 
 

@@ -36,7 +36,7 @@ class RealMT5Client(MT5Client):
         self._mt5 = None
 
     def connect(self, login, password, server, terminal_path=None):
-        import MetaTrader5 as mt5  # noqa: N813
+        import MetaTrader5 as mt5
 
         self._mt5 = mt5
         kwargs = {"login": login, "password": password, "server": server}

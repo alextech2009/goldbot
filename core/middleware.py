@@ -2,6 +2,38 @@
 
 import time
 
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    # Every template uses plain inline style="" attributes rather than a
+    # nonce-based system — 'unsafe-inline' here is a deliberate, narrow
+    # trade-off (styles only, never scripts) rather than a retrofit across
+    # every template in the app.
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class ContentSecurityPolicyMiddleware:
+    """NFR-SEC-05. X-Frame-Options DENY (django's own XFrameOptionsMiddleware)
+    already stops this app being framed; frame-ancestors 'none' here is the
+    modern equivalent, kept alongside it rather than instead of it.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        response["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        return response
+
 from django.contrib.auth import get_user_model, logout
 from django.shortcuts import redirect
 from django.urls import reverse

@@ -13,7 +13,7 @@ position actually wants. That's computed here and used to nudge the
 verdict's RED/AMBER/GREEN up or down into the three-word label.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from django.utils import timezone
 

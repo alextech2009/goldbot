@@ -15,10 +15,10 @@ since copy_rates() only returns OHLC, not historical bid/ask spread.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone as dt_timezone
+from datetime import UTC, datetime
 
-from marketdata.indicators import atr
 from execution.sizing import calculate_volume
+from marketdata.indicators import atr
 from strategy.context import StrategyContext
 from strategy.engine import evaluate_signal
 
@@ -113,7 +113,7 @@ def run_backtest(symbol: str, h1_bars: list, m15_bars: list, m5_bars: list, sett
         h1_slice = h1_bars[:h1_idx + 1]
         m15_slice = m15_bars[:m15_idx + 1]
         m5_slice = m5_bars[:i + 1]
-        now = datetime.fromtimestamp(t, tz=dt_timezone.utc)
+        now = datetime.fromtimestamp(t, tz=UTC)
 
         if open_position is not None:
             closed = _manage_and_maybe_close(open_position, m5_bar, m15_slice, settings, now)

@@ -30,6 +30,22 @@ class IdleTimeoutTests(TestCase):
         self.assertIn(reverse("login"), response.url)
 
 
+class ContentSecurityPolicyTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="trader", password="correct-horse-battery"
+        )
+        self.client.force_login(self.user)
+
+    def test_every_response_carries_a_strict_csp_header(self):
+        response = self.client.get(reverse("dashboard:overview"))
+        csp = response["Content-Security-Policy"]
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("script-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("object-src 'none'", csp)
+
+
 class FirstRunRedirectTests(TestCase):
     """FR-SET-02: an anonymous visitor is only ever sent to the setup
     wizard when zero users exist at all — never once any user has been

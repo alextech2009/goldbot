@@ -5,8 +5,14 @@
   --text-muted: #5b6270;
   --border: #e2e4e9;
   --accent: #caa23a;
-  --green: #1f9d55;
-  --red: #d64545;
+  /* NFR-USE-02: --accent itself is tuned as a vivid *background* fill
+     (buttons, active nav) that always sits under dark #1a1d23 text, which
+     already clears WCAG AA. Used directly as *text* on the page/surface
+     background it only hits ~2.2:1, so text uses of accent (badges,
+     headings, links) take this darker variant instead — ~5.3:1. */
+  --accent-text: #7d611f;
+  --green: #157038;
+  --red: #c42b2b;
   --sidebar-width: 220px;
 }
 
@@ -17,6 +23,7 @@
   --text-muted: #9298a6;
   --border: #272b36;
   --accent: #d9b44a;
+  --accent-text: #d9b44a; /* already ~9.3:1 as text on the dark bg */
   --green: #35c56a;
   --red: #e8605f;
 }
@@ -51,7 +58,7 @@ html, body {
   font-weight: 700;
   font-size: 1.1rem;
   padding: 0 8px 16px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .sidebar a {
@@ -353,12 +360,12 @@ table.data-table td {
 
 .badge-buy { background: rgba(31, 157, 85, 0.15); color: var(--green); }
 .badge-sell { background: rgba(214, 69, 69, 0.15); color: var(--red); }
-.badge-pending { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
-.badge-running { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
+.badge-pending { background: rgba(217, 180, 74, 0.15); color: var(--accent-text); }
+.badge-running { background: rgba(217, 180, 74, 0.15); color: var(--accent-text); }
 .badge-done { background: rgba(31, 157, 85, 0.15); color: var(--green); }
 .badge-failed { background: rgba(214, 69, 69, 0.15); color: var(--red); }
 .badge-normal { background: rgba(31, 157, 85, 0.15); color: var(--green); }
-.badge-fair { background: rgba(217, 180, 74, 0.15); color: var(--accent); }
+.badge-fair { background: rgba(217, 180, 74, 0.15); color: var(--accent-text); }
 .badge-risky { background: rgba(214, 69, 69, 0.15); color: var(--red); }
 
 .risk-detail {
@@ -544,7 +551,7 @@ table.data-table td {
 }
 
 .verdict-green { background: rgba(31, 157, 85, 0.18); color: var(--green); }
-.verdict-amber { background: rgba(217, 180, 74, 0.2); color: var(--accent); }
+.verdict-amber { background: rgba(217, 180, 74, 0.2); color: var(--accent-text); }
 .verdict-red { background: rgba(214, 69, 69, 0.18); color: var(--red); }
 
 /* --- History & analytics, AI report card, backtest (FR-DASH-11/13/14) --- */
@@ -614,7 +621,7 @@ table.data-table td {
   font-size: 0.88rem;
 }
 
-.setup-banner a { color: var(--accent); font-weight: 600; }
+.setup-banner a { color: var(--accent-text); font-weight: 600; }
 
 .toast-container {
   position: fixed;
@@ -644,6 +651,7 @@ table.data-table td {
 .toast.kind-daily_limit,
 .toast.kind-weekly_limit,
 .toast.kind-disconnected { border-left-color: var(--red); }
+.toast.kind-clock_drift { border-left-color: var(--accent); }
 
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px); }

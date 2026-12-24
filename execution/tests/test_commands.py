@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from core.models import Command
 from core.settings_store import get_setting
@@ -117,3 +120,54 @@ def test_only_pending_commands_are_processed():
     process_pending_commands(client)
     done_command.refresh_from_db()
     assert done_command.result_detail == ""  # untouched
+
+
+def test_a_stale_command_expires_without_executing(django_user_model):
+    client = connected_client_with_a_real_balance()
+    seed_candles()
+    user = django_user_model.objects.create_user(username="trader", password="x")
+    command = Command.objects.create(action="buy", symbol="EURUSDm", created_by=user)
+    Command.objects.filter(pk=command.pk).update(created_at=timezone.now() - timedelta(seconds=45))
+
+    process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "failed"
+    assert "Expired" in command.result_detail
+    assert client.positions_get() == []  # never actually executed
+
+
+def test_a_double_submitted_command_is_suppressed_as_a_duplicate(django_user_model):
+    client = connected_client_with_a_real_balance()
+    seed_candles()
+    user = django_user_model.objects.create_user(username="trader", password="x")
+    first = Command.objects.create(action="buy", symbol="EURUSDm", created_by=user)
+    process_pending_commands(client)
+    first.refresh_from_db()
+    assert first.status == "done"
+
+    duplicate = Command.objects.create(action="buy", symbol="EURUSDm", created_by=user)
+    process_pending_commands(client)
+
+    duplicate.refresh_from_db()
+    assert duplicate.status == "failed"
+    assert "Duplicate" in duplicate.result_detail
+    assert len(client.positions_get()) == 1  # only the first one actually opened a trade
+
+
+def test_the_same_action_from_a_different_user_is_not_a_duplicate(django_user_model):
+    client = connected_client_with_a_real_balance()
+    seed_candles()
+    alice = django_user_model.objects.create_user(username="alice", password="x")
+    bob = django_user_model.objects.create_user(username="bob", password="x")
+    Command.objects.create(action="buy", symbol="EURUSDm", created_by=alice)
+    process_pending_commands(client)
+
+    bobs_command = Command.objects.create(action="buy", symbol="EURUSDm", created_by=bob)
+    process_pending_commands(client)
+
+    bobs_command.refresh_from_db()
+    # Whatever the strategy/risk engine decides about a second position on
+    # the same symbol is its own call — the only thing this test checks is
+    # that the duplicate check itself never fired for a different user.
+    assert "Duplicate" not in bobs_command.result_detail

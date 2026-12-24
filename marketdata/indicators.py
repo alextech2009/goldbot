@@ -121,7 +121,7 @@ def adx(candles, period=14):
     smoothed_minus_dm = wilder_smooth(minus_dm)
 
     dx_values = []
-    for tr, pdm, mdm in zip(smoothed_tr, smoothed_plus_dm, smoothed_minus_dm):
+    for tr, pdm, mdm in zip(smoothed_tr, smoothed_plus_dm, smoothed_minus_dm, strict=True):
         if tr == 0:
             dx_values.append(0.0)
             continue

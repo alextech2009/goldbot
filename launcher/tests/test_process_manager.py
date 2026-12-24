@@ -5,6 +5,11 @@ from unittest.mock import Mock, patch
 from launcher.process_manager import MANAGE_PY, ProcessManager, _django_command_args
 
 
+def _bind_address(mock_popen) -> str:
+    argv = mock_popen.call_args[0][0]
+    return argv[argv.index("runserver") + 1]
+
+
 def _fake_running_process():
     process = Mock()
     process.poll.return_value = None  # still running
@@ -37,6 +42,28 @@ class TestProcessManager:
         mock_popen.assert_called_once()
         assert "runserver" in mock_popen.call_args[0][0]
         assert pm.is_web_running()
+
+    @patch("launcher.process_manager.is_lan_access_allowed", return_value=False)
+    @patch("launcher.process_manager.subprocess.Popen")
+    @patch("launcher.process_manager.subprocess.run")
+    def test_start_web_binds_localhost_only_by_default(self, mock_run, mock_popen, mock_allowed):
+        mock_run.return_value = Mock(returncode=0)
+        mock_popen.return_value = _fake_running_process()
+
+        ProcessManager().start_web()
+
+        assert _bind_address(mock_popen) == "127.0.0.1:8000"
+
+    @patch("launcher.process_manager.is_lan_access_allowed", return_value=True)
+    @patch("launcher.process_manager.subprocess.Popen")
+    @patch("launcher.process_manager.subprocess.run")
+    def test_start_web_binds_every_interface_when_lan_access_is_allowed(self, mock_run, mock_popen, mock_allowed):
+        mock_run.return_value = Mock(returncode=0)
+        mock_popen.return_value = _fake_running_process()
+
+        ProcessManager().start_web()
+
+        assert _bind_address(mock_popen) == "0.0.0.0:8000"
 
     @patch("launcher.process_manager.subprocess.Popen")
     def test_start_bot_spawns_run_bot(self, mock_popen):

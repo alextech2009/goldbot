@@ -7,12 +7,6 @@ from dataclasses import dataclass, field
 
 from django.utils import timezone
 
-from core.models import AccountSnapshot, Tick
-from core.settings_store import get_setting
-from marketdata.indicators import atr
-from marketdata.models import CandleBar, SymbolSpec
-from news.symbols import canonical_symbol
-
 from analysis.distance_view import distance_view
 from analysis.expected_value import expected_value
 from analysis.historical_probability_view import historical_probability_view
@@ -22,6 +16,11 @@ from analysis.news_risk import news_risk_view
 from analysis.risk_preview import preview_risk_check
 from analysis.survival_view import survival_view
 from analysis.verdict import verdict as compute_verdict
+from core.models import AccountSnapshot, Tick
+from core.settings_store import get_setting
+from marketdata.indicators import atr
+from marketdata.models import CandleBar, SymbolSpec
+from news.symbols import canonical_symbol
 
 
 @dataclass

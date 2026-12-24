@@ -45,12 +45,12 @@ class AccountsViewTests(TestCase):
 
     def test_delete_requires_password_confirmation(self):
         account = BrokerAccount.objects.create(nickname="Demo", login=1, server="S")
-        response = self.client.post(reverse("dashboard:accounts"), {
+        self.client.post(reverse("dashboard:accounts"), {
             "action": "delete", "account_id": account.pk,
         })
         self.assertTrue(BrokerAccount.objects.filter(pk=account.pk).exists())
 
-        response = self.client.post(reverse("dashboard:accounts"), {
+        self.client.post(reverse("dashboard:accounts"), {
             "action": "delete", "account_id": account.pk,
             "confirm_password": "correct-horse-battery",
         })

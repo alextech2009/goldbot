@@ -29,6 +29,18 @@ def test_stream_ticks_writes_a_row_per_symbol(connected_client):
 
 
 @pytest.mark.django_db
+def test_stream_ticks_returns_the_last_tick_fetched(connected_client):
+    tick = stream_ticks(connected_client, ["XAUUSDm", "EURUSDm"])
+    assert tick is not None
+    assert tick.symbol == "EURUSDm"
+
+
+@pytest.mark.django_db
+def test_stream_ticks_with_no_symbols_returns_none(connected_client):
+    assert stream_ticks(connected_client, []) is None
+
+
+@pytest.mark.django_db
 def test_update_account_snapshot_upserts_single_row(connected_client):
     update_account_snapshot(connected_client)
     update_account_snapshot(connected_client)

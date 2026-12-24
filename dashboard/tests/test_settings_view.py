@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from config import DEFAULTS
 from core.models import AuditLog
+from core.paths import get_lan_access_flag_path
 from core.secrets_store import get_secret
 from core.settings_store import get_setting, set_setting
 
@@ -18,6 +19,7 @@ class SettingsViewTests(TestCase):
             username="trader", password="correct-horse-battery"
         )
         self.client.force_login(self.user)
+        self.addCleanup(lambda: get_lan_access_flag_path().unlink(missing_ok=True))
 
     def test_settings_page_renders(self):
         response = self.client.get(reverse("dashboard:settings"))
@@ -42,19 +44,35 @@ class SettingsViewTests(TestCase):
         self.client.post(reverse("dashboard:settings"), {"action": "reset_defaults"})
         self.assertEqual(get_setting("notifications_sound_enabled"), DEFAULTS["notifications_sound_enabled"])
 
+    def test_save_keys_requires_password_confirmation(self):
+        response = self.client.post(reverse("dashboard:settings"), {
+            "action": "save_keys", "news_finnhub_api_key": "abc123",
+        })
+        self.assertRedirects(response, reverse("dashboard:settings"))
+        self.assertEqual(get_secret("news_finnhub_api_key"), "")
+
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "save_keys", "news_finnhub_api_key": "abc123",
+            "confirm_password": "correct-horse-battery",
+        })
+        self.assertEqual(get_secret("news_finnhub_api_key"), "abc123")
+        self.assertTrue(AuditLog.objects.filter(action="api_key_changed", detail="news_finnhub_api_key").exists())
+
     def test_save_keys_does_not_wipe_existing_key_on_blank_submit(self):
         self.client.post(reverse("dashboard:settings"), {
             "action": "save_keys", "news_finnhub_api_key": "abc123",
+            "confirm_password": "correct-horse-battery",
         })
         self.assertEqual(get_secret("news_finnhub_api_key"), "abc123")
 
         self.client.post(reverse("dashboard:settings"), {
             "action": "save_keys", "news_finnhub_api_key": "",
+            "confirm_password": "correct-horse-battery",
         })
         self.assertEqual(get_secret("news_finnhub_api_key"), "abc123")
 
     def test_toggle_live_requires_password_confirmation(self):
-        response = self.client.post(reverse("dashboard:settings"), {
+        self.client.post(reverse("dashboard:settings"), {
             "action": "toggle_live", "live_trading_enabled": "on",
         })
         self.assertFalse(get_setting("live_trading_enabled"))
@@ -96,3 +114,24 @@ class SettingsViewTests(TestCase):
         with zipfile.ZipFile(BytesIO(response.content)) as zf:
             self.assertIn("settings.json", zf.namelist())
         self.assertTrue(AuditLog.objects.filter(action="diagnostics_exported").exists())
+
+    def test_set_lan_access_requires_password_confirmation(self):
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "set_lan_access", "lan_access_allowed": "on",
+        })
+        self.assertFalse(get_lan_access_flag_path().exists())
+
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "set_lan_access", "lan_access_allowed": "on",
+            "confirm_password": "correct-horse-battery",
+        })
+        self.assertTrue(get_lan_access_flag_path().exists())
+        self.assertTrue(AuditLog.objects.filter(action="lan_access_changed", detail="enabled=True").exists())
+
+    def test_set_lan_access_can_turn_it_back_off(self):
+        get_lan_access_flag_path().touch()
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "set_lan_access",
+            "confirm_password": "correct-horse-battery",
+        })
+        self.assertFalse(get_lan_access_flag_path().exists())

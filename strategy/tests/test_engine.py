@@ -1,13 +1,13 @@
-from datetime import datetime, timezone as dt_timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from mt5.client import Candle
 from strategy import engine
 from strategy.context import StrategyContext
 
-WEDNESDAY_IN_SESSION = datetime(2026, 1, 7, 14, 30, tzinfo=dt_timezone.utc)
-WEDNESDAY_BEFORE_SESSION = datetime(2026, 1, 7, 10, 0, tzinfo=dt_timezone.utc)
-WEDNESDAY_PAST_MAX_RUN = datetime(2026, 1, 7, 16, 30, tzinfo=dt_timezone.utc)
+WEDNESDAY_IN_SESSION = datetime(2026, 1, 7, 14, 30, tzinfo=UTC)
+WEDNESDAY_BEFORE_SESSION = datetime(2026, 1, 7, 10, 0, tzinfo=UTC)
+WEDNESDAY_PAST_MAX_RUN = datetime(2026, 1, 7, 16, 30, tzinfo=UTC)
 
 
 def _candle(close, high=None, low=None, open_=None, time=0):
@@ -40,21 +40,21 @@ def _choppy_candles(n, base=100.0, amplitude=0.5, time_start=0):
     return candles
 
 
-DEFAULT_SETTINGS = dict(
-    session_start="14:00", session_end="18:00", max_run_minutes=60,
-    adx_min=20.0, atr_percentile_min=20.0, atr_percentile_max=90.0,
-    pullback_atr_mult=0.3, rsi_overbought=75.0, rsi_oversold=25.0,
-    news_confidence_min_pct=60.0, spread_max_points={"XAUUSDm": 50, "EURUSDm": 20},
-)
+DEFAULT_SETTINGS = {
+    "session_start": "14:00", "session_end": "18:00", "max_run_minutes": 60,
+    "adx_min": 20.0, "atr_percentile_min": 20.0, "atr_percentile_max": 90.0,
+    "pullback_atr_mult": 0.3, "rsi_overbought": 75.0, "rsi_oversold": 25.0,
+    "news_confidence_min_pct": 60.0, "spread_max_points": {"XAUUSDm": 50, "EURUSDm": 20},
+}
 
 
 def make_ctx(**overrides):
-    base = dict(
-        symbol="XAUUSDm", now=WEDNESDAY_IN_SESSION, bid=2650.0, ask=2650.3, spread_points=10.0, point=0.01,
-        h1_candles=[], m15_candles=[], m5_candles=[],
-        news_blackout_active=False, news_bias=None, news_confidence_pct=None,
-        settings=dict(DEFAULT_SETTINGS),
-    )
+    base = {
+        "symbol": "XAUUSDm", "now": WEDNESDAY_IN_SESSION, "bid": 2650.0, "ask": 2650.3, "spread_points": 10.0, "point": 0.01,
+        "h1_candles": [], "m15_candles": [], "m5_candles": [],
+        "news_blackout_active": False, "news_bias": None, "news_confidence_pct": None,
+        "settings": dict(DEFAULT_SETTINGS),
+    }
     base.update(overrides)
     return StrategyContext(**base)
 

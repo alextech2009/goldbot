@@ -17,9 +17,9 @@ RiskContext:
 
 from django.utils import timezone
 
-from core.models import AccountSnapshot
-from core.models import Tick
+from core.models import AccountSnapshot, Tick
 from core.settings_store import get_setting
+from journal.models import Trade
 from journal.stats import (
     consecutive_losses,
     demo_trades_completed_count,
@@ -29,7 +29,6 @@ from journal.stats import (
     trades_opened_today_count,
     week_start_balance,
 )
-from journal.models import Trade
 from marketdata.indicators import atr
 from marketdata.models import CandleBar, SymbolSpec
 from risk.context_builder import load_settings

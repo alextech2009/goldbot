@@ -20,6 +20,13 @@ What it does, in order:
      message anywhere else — the exact kind of non-Windows limitation
      FR-PKG-07 asks the app itself to be upfront about.
 
+Before any of that, if `pip-audit` is on PATH, it's run against
+requirements.txt (NFR-SEC-09) and the result is printed — a known CVE in a
+pinned dependency is a loud warning, not a silent build failure, since a
+transitive constraint from another pin (see requirements.txt's own pillow
+comment) can make a given finding currently unfixable without a much
+bigger, separate change.
+
 Both outputs come from the one PyInstaller build in step 1, so there is
 never a version mismatch between the installer and the portable ZIP.
 """
@@ -32,7 +39,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
-from core.version import __version__  # noqa: E402
+from core.version import __version__
 
 DIST_DIR = BASE_DIR / "dist"
 APP_DIR = DIST_DIR / "GoldBot"
@@ -40,6 +47,22 @@ PORTABLE_STAGE_DIR = DIST_DIR / "GoldBot-portable-stage"
 PORTABLE_ZIP = DIST_DIR / f"GoldBot-{__version__}-portable"
 INSTALLER_SCRIPT = BASE_DIR / "build_packaging" / "installer.iss"
 INSTALLER_OUTPUT_DIR = BASE_DIR / "installer_output"
+
+
+def run_pip_audit() -> None:
+    pip_audit = shutil.which("pip-audit")
+    if pip_audit is None:
+        print("== Skipping pip-audit: not installed (`pip install pip-audit`). ==")
+        return
+
+    print("== Running pip-audit against requirements.txt (NFR-SEC-09) ==")
+    result = subprocess.run(
+        [pip_audit, "-r", "requirements.txt"], cwd=BASE_DIR, check=False,
+    )
+    if result.returncode != 0:
+        print("   pip-audit found known vulnerabilities above — see requirements.txt")
+        print("   for any that are a deliberate, documented exception; fix the rest")
+        print("   before shipping if you can.")
 
 
 def run_pyinstaller() -> None:
@@ -89,6 +112,7 @@ def build_installer() -> Path | None:
 
 
 def main() -> None:
+    run_pip_audit()
     run_pyinstaller()
     portable_zip = build_portable_zip()
     installer = build_installer()

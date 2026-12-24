@@ -17,9 +17,16 @@ STALE_AFTER_SECONDS = 10
 
 
 def stream_ticks(client, symbols):
+    """Returns the last tick fetched (or None for an empty symbol list) so
+    callers that already need a fresh server timestamp — the clock-sanity
+    check (NFR-REL-05) — don't have to make a second symbol_info_tick call
+    just to get one.
+    """
+    tick = None
     for symbol in symbols:
         tick = client.symbol_info_tick(symbol)
         Tick.objects.create(symbol=symbol, bid=tick.bid, ask=tick.ask)
+    return tick
 
 
 def update_account_snapshot(client):

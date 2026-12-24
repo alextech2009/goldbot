@@ -29,7 +29,7 @@ def seed_candles(symbol, timeframe, count):
 def test_build_context_populates_tick_and_spread():
     client = connected_client()
     ctx = build_context(client, "XAUUSDm")
-    tick = client.symbol_info_tick("XAUUSDm")
+    client.symbol_info_tick("XAUUSDm")
     assert ctx.bid <= ctx.ask
     assert ctx.point == 0.01
     assert ctx.spread_points == pytest.approx((ctx.ask - ctx.bid) / 0.01, abs=1)

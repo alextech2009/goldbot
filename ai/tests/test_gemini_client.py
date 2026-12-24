@@ -2,7 +2,11 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from ai.gemini_client import AiClientError, DailyCapReachedError, GeminiClient, RateLimitedError, _strip_code_fences
+from ai.gemini_client import (
+    AiClientError,
+    GeminiClient,
+    _strip_code_fences,
+)
 from ai.models import AiCallLog
 
 

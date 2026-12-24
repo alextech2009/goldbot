@@ -13,6 +13,7 @@ from ai.jobs import evaluate_ai_accuracy, refresh_trade_plans_and_briefings
 from analysis.jobs import refresh_historical_stats
 from backtest.jobs import process_pending_backtests
 from core.backups import run_daily_backup_if_due
+from core.clock_sanity import check_clock_drift
 from core.models import BotHeartbeat
 from core.notifications import notify
 from core.settings_store import get_setting
@@ -22,7 +23,11 @@ from execution.pipeline import consider_new_trade
 from execution.recovery import recover_open_positions
 from execution.trade_management import manage_open_trades, reconcile_closed_trades
 from marketdata.engine import (
-    prune_old_ticks, refresh_candles, refresh_symbol_specs, stream_ticks, update_account_snapshot,
+    prune_old_ticks,
+    refresh_candles,
+    refresh_symbol_specs,
+    stream_ticks,
+    update_account_snapshot,
 )
 from mt5.factory import get_client
 from news.jobs import refresh_calendar, refresh_headlines_and_scores
@@ -36,6 +41,7 @@ MANAGE_TRADES_SECONDS = 5  # FR-EXEC-03
 SYMBOL_SPEC_REFRESH_SECONDS = 300  # broker metadata barely changes
 AI_ACCURACY_REFRESH_SECONDS = 900  # FR-AI-07
 LIMIT_CHECK_SECONDS = 30  # FR-RISK-09's kill switch + FR-RISK-07/08's one-time notification
+CLOCK_CHECK_SECONDS = 300  # NFR-REL-05
 RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
 
 logger = logging.getLogger(__name__)
@@ -91,6 +97,8 @@ class Command(BaseCommand):
         last_ai_accuracy_refresh = 0.0
         last_analysis_stats_refresh = 0.0
         last_limit_check = 0.0
+        last_clock_check = 0.0
+        clock_drift_notified = False
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
 
@@ -130,8 +138,22 @@ class Command(BaseCommand):
                     time.sleep(max(0, interval - elapsed))
                     continue
 
-                stream_ticks(client, symbols)
+                last_tick = stream_ticks(client, symbols)
                 process_pending_commands(client)  # FR-EXEC-04/05 — manual trades, close all, pause/resume
+
+                if last_tick is not None and loop_start - last_clock_check >= CLOCK_CHECK_SECONDS:
+                    drift = check_clock_drift(last_tick.time)
+                    if drift["is_off"] and not clock_drift_notified:
+                        message = (
+                            f"This PC's clock is off by {drift['drift_seconds']:.0f}s from the "
+                            "broker's server time — market-hours rules may be affected."
+                        )
+                        logger.warning(message)
+                        notify("clock_drift", message)
+                        clock_drift_notified = True
+                    elif not drift["is_off"]:
+                        clock_drift_notified = False
+                    last_clock_check = loop_start
 
                 if loop_start - last_account_update >= ACCOUNT_REFRESH_SECONDS:
                     update_account_snapshot(client)
@@ -197,7 +219,7 @@ class Command(BaseCommand):
                 try:
                     BotHeartbeat.beat(mt5_connected=client.is_connected(), detail=str(exc))
                 except Exception:
-                    pass
+                    logger.debug("Could not record the heartbeat for the error above", exc_info=True)
 
             elapsed = time.monotonic() - loop_start
             time.sleep(max(0, interval - elapsed))
@@ -207,4 +229,4 @@ class Command(BaseCommand):
         try:
             client.disconnect()
         except Exception:
-            pass
+            logger.debug("MT5 disconnect on shutdown raised (already disconnected?)", exc_info=True)

@@ -1,7 +1,8 @@
+import socket
 import sys
 from pathlib import Path
 
-from core.paths import get_data_dir, get_logs_dir
+from core.paths import get_data_dir, get_logs_dir, is_lan_access_allowed
 from core.secret_key import get_or_create_secret_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -10,7 +11,23 @@ sys.path.insert(0, str(BASE_DIR))
 DEBUG = sys.platform != "win32"
 SECRET_KEY = get_or_create_secret_key()
 
-ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+
+def _lan_ip_addresses() -> list:
+    """The machine's own LAN-reachable IPs — never a wildcard (NFR-SEC-04's
+    "restricted ALLOWED_HOSTS"), just whatever a device on the same network
+    would actually put in its Host header to reach this one.
+    """
+    try:
+        return list(set(socket.gethostbyname_ex(socket.gethostname())[2]))
+    except OSError:
+        return []
+
+
+# NFR-SEC-04: 127.0.0.1-only unless "Allow access from other devices on my
+# network" (Settings page) is explicitly turned on — see
+# core.paths.is_lan_access_allowed's docstring for why this is a flag file
+# rather than a DB setting.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"] + (_lan_ip_addresses() if is_lan_access_allowed() else [])
 
 INSTALLED_APPS = [
     "daphne",  # must be first so `runserver` serves ASGI/WebSockets, not WSGI-only
@@ -45,6 +62,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
+    "core.middleware.ContentSecurityPolicyMiddleware",
     "core.middleware.IdleTimeoutMiddleware",
     "core.middleware.FirstRunRedirectMiddleware",
 ]

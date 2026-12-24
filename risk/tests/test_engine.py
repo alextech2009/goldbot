@@ -8,72 +8,71 @@ aggregation, the SL-edit skip behaviour, and the FR-RISK-22 guard.
 """
 
 from dataclasses import fields
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import UTC, datetime, timedelta
 
 from risk import engine
 
-
-FIXED_NOW = datetime(2026, 1, 7, 12, 0, tzinfo=dt_timezone.utc)  # a plain Wednesday noon
+FIXED_NOW = datetime(2026, 1, 7, 12, 0, tzinfo=UTC)  # a plain Wednesday noon
 
 
 def make_request(**overrides):
-    base = dict(
-        symbol="XAUUSDm",
-        direction="buy",
-        volume=0.1,
-        entry_price=2000.0,
-        sl_price=1996.0,
-        tp_price=2020.0,
-    )
+    base = {
+        "symbol": "XAUUSDm",
+        "direction": "buy",
+        "volume": 0.1,
+        "entry_price": 2000.0,
+        "sl_price": 1996.0,
+        "tp_price": 2020.0,
+    }
     base.update(overrides)
     return engine.TradeRequest(**base)
 
 
 def make_settings(**overrides):
-    base = dict(
-        max_risk_pct=2.0, max_risk_abs_usd=50.0, reward_min=1.5,
-        daily_loss_pct=5.0, weekly_loss_pct=10.0, drawdown_pct=15.0,
-        losing_streak_count=3, losing_streak_cooldown_minutes=60,
-        revenge_cooldown_minutes=15, max_positions_per_symbol=1,
-        max_positions_total=2, margin_level_min_pct=300.0,
-        margin_usage_max_pct=20.0, spread_max_points={"XAUUSDm": 50, "EURUSDm": 20},
-        balance_floor_usd=10.0, ai_confidence_min_pct=60.0,
-        min_demo_trades_for_live=20, max_trades_per_day=5,
-        sl_atr_min_mult=0.5, sl_atr_max_mult=3.0,
-    )
+    base = {
+        "max_risk_pct": 2.0, "max_risk_abs_usd": 50.0, "reward_min": 1.5,
+        "daily_loss_pct": 5.0, "weekly_loss_pct": 10.0, "drawdown_pct": 15.0,
+        "losing_streak_count": 3, "losing_streak_cooldown_minutes": 60,
+        "revenge_cooldown_minutes": 15, "max_positions_per_symbol": 1,
+        "max_positions_total": 2, "margin_level_min_pct": 300.0,
+        "margin_usage_max_pct": 20.0, "spread_max_points": {"XAUUSDm": 50, "EURUSDm": 20},
+        "balance_floor_usd": 10.0, "ai_confidence_min_pct": 60.0,
+        "min_demo_trades_for_live": 20, "max_trades_per_day": 5,
+        "sl_atr_min_mult": 0.5, "sl_atr_max_mult": 3.0,
+    }
     base.update(overrides)
     return base
 
 
 def make_context(**overrides):
-    base = dict(
-        now=FIXED_NOW,
-        balance=10000.0,
-        equity=10000.0,
-        peak_equity=10000.0,
-        margin_used=0.0,
-        margin_free=10000.0,
-        required_margin=100.0,
-        point=0.01,
-        tick_value=1.0,
-        trade_stops_level_points=20,
-        spread_points=10.0,
-        atr14=5.0,
-        open_positions=[],
-        today_start_balance=10000.0,
-        week_start_balance=10000.0,
-        consecutive_losses=0,
-        last_loss_at=None,
-        last_loss_at_for_symbol=None,
-        last_closed_trade_volume_for_symbol=None,
-        last_closed_trade_was_loss_for_symbol=False,
-        demo_trades_completed=20,
-        trades_opened_today=0,
-        live_trading_enabled=True,
-        news_blackout_active=False,
-        kill_switch_locked=False,
-        settings=make_settings(),
-    )
+    base = {
+        "now": FIXED_NOW,
+        "balance": 10000.0,
+        "equity": 10000.0,
+        "peak_equity": 10000.0,
+        "margin_used": 0.0,
+        "margin_free": 10000.0,
+        "required_margin": 100.0,
+        "point": 0.01,
+        "tick_value": 1.0,
+        "trade_stops_level_points": 20,
+        "spread_points": 10.0,
+        "atr14": 5.0,
+        "open_positions": [],
+        "today_start_balance": 10000.0,
+        "week_start_balance": 10000.0,
+        "consecutive_losses": 0,
+        "last_loss_at": None,
+        "last_loss_at_for_symbol": None,
+        "last_closed_trade_volume_for_symbol": None,
+        "last_closed_trade_was_loss_for_symbol": False,
+        "demo_trades_completed": 20,
+        "trades_opened_today": 0,
+        "live_trading_enabled": True,
+        "news_blackout_active": False,
+        "kill_switch_locked": False,
+        "settings": make_settings(),
+    }
     base.update(overrides)
     return engine.RiskContext(**base)
 
@@ -467,21 +466,21 @@ def test_fr_risk_16_passes_midweek():
 
 
 def test_fr_risk_16_fails_near_friday_close():
-    friday_late = datetime(2026, 1, 9, 21, 30, tzinfo=dt_timezone.utc)
+    friday_late = datetime(2026, 1, 9, 21, 30, tzinfo=UTC)
     ctx = make_context(now=friday_late)
     result = engine.check_risk_16_weekend_edges(make_request(), ctx)
     assert not result.passed
 
 
 def test_fr_risk_16_fails_just_after_sunday_open():
-    sunday_open = datetime(2026, 1, 4, 22, 5, tzinfo=dt_timezone.utc)
+    sunday_open = datetime(2026, 1, 4, 22, 5, tzinfo=UTC)
     ctx = make_context(now=sunday_open)
     result = engine.check_risk_16_weekend_edges(make_request(), ctx)
     assert not result.passed
 
 
 def test_fr_risk_16_passes_later_on_sunday():
-    sunday_evening = datetime(2026, 1, 4, 23, 0, tzinfo=dt_timezone.utc)
+    sunday_evening = datetime(2026, 1, 4, 23, 0, tzinfo=UTC)
     ctx = make_context(now=sunday_evening)
     result = engine.check_risk_16_weekend_edges(make_request(), ctx)
     assert result.passed

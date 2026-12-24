@@ -18,13 +18,28 @@ from django.views import View
 from django.views.generic import TemplateView
 
 from ai.models import Briefing
-from ai.report_card import accuracy_by_direction, accuracy_by_symbol, calibration_buckets, call_budget_status, scenario_accuracy
+from ai.report_card import (
+    accuracy_by_direction,
+    accuracy_by_symbol,
+    calibration_buckets,
+    call_budget_status,
+    scenario_accuracy,
+)
 from analysis.open_trade_risk import assess_open_trade
 from analysis.trade_impact import analyze_trade
 from backtest.models import BacktestRun
 from core.backups import create_backup, list_backups, restore_backup
 from core.diagnostics import export_diagnostics
-from core.models import AccountSnapshot, AuditLog, BrokerAccount, Command, NotificationEvent, RecoveryCode, Tick
+from core.models import (
+    AccountSnapshot,
+    AuditLog,
+    BrokerAccount,
+    Command,
+    NotificationEvent,
+    RecoveryCode,
+    Tick,
+)
+from core.paths import get_lan_access_flag_path, is_lan_access_allowed
 from core.secrets_store import get_secret, set_secret
 from core.settings_schema import SETTINGS_SCHEMA
 from core.settings_store import get_setting, set_setting
@@ -410,6 +425,7 @@ class SettingsView(LoginRequiredMixin, View):
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
             "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
             "update_check_result": request.session.pop("update_check_result", None),
+            "lan_access_allowed": is_lan_access_allowed(),
         }
         return render(request, self.template_name, context)
 
@@ -427,13 +443,18 @@ class SettingsView(LoginRequiredMixin, View):
             return redirect(reverse("dashboard:settings"))
 
         if action == "save_keys":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to change API keys.")
+                return redirect(reverse("dashboard:settings"))
             finnhub_key = request.POST.get("news_finnhub_api_key", "").strip()
             gemini_key = request.POST.get("ai_gemini_api_key", "").strip()
             if finnhub_key:
                 set_secret("news_finnhub_api_key", finnhub_key, user=request.user)
+                AuditLog.objects.create(user=request.user, action="api_key_changed", detail="news_finnhub_api_key")
                 messages.success(request, "Finnhub API key saved.")
             if gemini_key:
                 set_secret("ai_gemini_api_key", gemini_key, user=request.user)
+                AuditLog.objects.create(user=request.user, action="api_key_changed", detail="ai_gemini_api_key")
                 messages.success(request, "Gemini API key saved.")
             return redirect(reverse("dashboard:settings"))
 
@@ -458,6 +479,25 @@ class SettingsView(LoginRequiredMixin, View):
 
         if action == "check_updates":
             request.session["update_check_result"] = check_for_updates()
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "set_lan_access":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to change network access.")
+                return redirect(reverse("dashboard:settings"))
+            enable = request.POST.get("lan_access_allowed") == "on"
+            flag_path = get_lan_access_flag_path()
+            if enable:
+                flag_path.touch()
+            else:
+                flag_path.unlink(missing_ok=True)
+            AuditLog.objects.create(user=request.user, action="lan_access_changed", detail=f"enabled={enable}")
+            messages.success(
+                request,
+                ("Other devices on your network can now reach GoldBot." if enable
+                 else "GoldBot is back to localhost-only access.")
+                + " Restart GoldBot for this to take effect.",
+            )
             return redirect(reverse("dashboard:settings"))
 
         # Plain save: one or more ordinary (non-risk) or risk settings from the form.

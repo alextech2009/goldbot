@@ -8,7 +8,7 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "goldbot.settings")
 
 django_asgi_app = get_asgi_application()
 
-from goldbot.routing import websocket_urlpatterns  # noqa: E402
+from goldbot.routing import websocket_urlpatterns
 
 application = ProtocolTypeRouter(
     {

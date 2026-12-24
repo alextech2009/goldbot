@@ -33,9 +33,7 @@ def validate_headline_analysis_item(item: dict) -> bool:
         return False
     if item.get("trade_effect") not in TRADE_EFFECTS:
         return False
-    if not isinstance(item.get("trade_effect_why"), str):
-        return False
-    return True
+    return isinstance(item.get("trade_effect_why"), str)
 
 
 def validate_headline_batch(data, expected_indices: set[int]) -> bool:

@@ -17,11 +17,11 @@ def _candles(closes):
 
 
 def _ctx(m15_closes, *, bid=0.0, ask=0.0, ai_sl=None, ai_tp=None, **settings_overrides):
-    settings = dict(
-        sl_swing_buffer_atr_mult=0.2, sl_min_atr_mult=1.0, sl_max_atr_mult=3.0,
-        sl_fallback_atr_mult=1.5, tp_reward_mult=2.0, tp_min_r=1.5,
-        reward_risk_min=1.5, sltp_mode="atr_structure",
-    )
+    settings = {
+        "sl_swing_buffer_atr_mult": 0.2, "sl_min_atr_mult": 1.0, "sl_max_atr_mult": 3.0,
+        "sl_fallback_atr_mult": 1.5, "tp_reward_mult": 2.0, "tp_min_r": 1.5,
+        "reward_risk_min": 1.5, "sltp_mode": "atr_structure",
+    }
     settings.update(settings_overrides)
     return StrategyContext(
         symbol="XAUUSDm", now=None, bid=bid, ask=ask, spread_points=0, point=0.01,
@@ -39,7 +39,7 @@ def test_returns_none_with_insufficient_atr_history():
 def test_buy_uses_swing_low_when_within_band():
     closes = [100, 100, 100, 100, 100, 99.6, 99.2, 98.8, 98.4, 98.0, 98.4, 98.8, 99.2, 99.6, 100]
     ctx = _ctx(closes)
-    sl, tp = compute_sl_tp(ctx, "buy", 100.0)
+    sl, _tp = compute_sl_tp(ctx, "buy", 100.0)
     assert sl is not None
     assert sl < 98.0  # below the swing low (97.5), minus the ATR buffer
     assert sl > 95.0  # and not the much-wider ATR-fallback distance
@@ -48,7 +48,7 @@ def test_buy_uses_swing_low_when_within_band():
 def test_sell_uses_swing_high_when_within_band():
     closes = [100, 100, 100, 100, 100, 100.4, 100.8, 101.2, 101.6, 102.0, 101.6, 101.2, 100.8, 100.4, 100]
     ctx = _ctx(closes)
-    sl, tp = compute_sl_tp(ctx, "sell", 100.0)
+    sl, _tp = compute_sl_tp(ctx, "sell", 100.0)
     assert sl is not None
     assert sl > 102.0  # above the swing high (102.5), plus the ATR buffer
     assert sl < 105.0
@@ -57,7 +57,7 @@ def test_sell_uses_swing_high_when_within_band():
 def test_falls_back_to_atr_multiple_with_no_swing_point():
     closes = [100 + i for i in range(15)]  # one-directional run, no pullback
     ctx = _ctx(closes)
-    sl, tp = compute_sl_tp(ctx, "buy", closes[-1])
+    sl, _tp = compute_sl_tp(ctx, "buy", closes[-1])
     assert sl is not None
     assert sl < closes[-1]
 

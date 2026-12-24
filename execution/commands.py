@@ -4,6 +4,8 @@ section 2), so a manual Buy/Sell, Close all or Pause/Resume from the web
 process has to be queued here rather than acted on directly.
 """
 
+from datetime import timedelta
+
 from django.utils import timezone
 
 from ai.jobs import generate_briefing_now
@@ -12,9 +14,47 @@ from execution.accounts import check_account_connection, switch_active_account
 from execution.controls import close_all, set_bot_paused
 from execution.pipeline import execute_manual_trade
 
+# NFR-SEC-07: a command is tied to the user who queued it and timestamped
+# already (Command.created_by/created_at); the two remaining pieces are
+# a staleness cutoff, so a browser that was left open for a while can't
+# fire an old click into a market that's since moved, and duplicate
+# suppression, so a double-click (or a retried POST) can't open two
+# trades instead of one.
+COMMAND_EXPIRY_SECONDS = 30
+DUPLICATE_WINDOW_SECONDS = 5
+
+
+def _is_duplicate(command) -> bool:
+    """Same user, same action and same target (symbol or account), queued
+    within DUPLICATE_WINDOW_SECONDS just before this one — almost always a
+    double-submit of the same click, never a deliberate second one.
+    """
+    window_start = command.created_at - timedelta(seconds=DUPLICATE_WINDOW_SECONDS)
+    earlier = Command.objects.filter(
+        created_by=command.created_by, action=command.action,
+        symbol=command.symbol, account=command.account,
+        created_at__gte=window_start, created_at__lt=command.created_at,
+    ).exclude(pk=command.pk)
+    return earlier.exists()
+
 
 def process_pending_commands(mt5_client) -> None:
     for command in Command.objects.filter(status="pending").order_by("created_at"):
+        age_seconds = (timezone.now() - command.created_at).total_seconds()
+        if age_seconds > COMMAND_EXPIRY_SECONDS:
+            command.status = "failed"
+            command.result_detail = f"Expired — queued {int(age_seconds)}s ago, more than the {COMMAND_EXPIRY_SECONDS}s limit."
+            command.processed_at = timezone.now()
+            command.save()
+            continue
+
+        if _is_duplicate(command):
+            command.status = "failed"
+            command.result_detail = "Duplicate — an identical command was already queued moments earlier."
+            command.processed_at = timezone.now()
+            command.save()
+            continue
+
         try:
             if command.action in ("buy", "sell"):
                 trade = execute_manual_trade(mt5_client, command.symbol, command.action)

@@ -1,4 +1,3 @@
-from mt5.client import Candle
 from marketdata.indicators import (
     adx,
     atr,
@@ -10,6 +9,7 @@ from marketdata.indicators import (
     recent_swing_low,
     rsi,
 )
+from mt5.client import Candle
 
 
 def _candle(high, low, close, time=0):

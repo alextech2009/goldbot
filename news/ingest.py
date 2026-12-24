@@ -4,7 +4,7 @@ creates doubles.
 """
 
 import hashlib
-from datetime import datetime, timezone as dt_timezone
+from datetime import UTC, datetime
 
 from django.utils import timezone
 
@@ -34,7 +34,7 @@ def ingest_finnhub_items(raw_items: list[dict]) -> int:
         published_at = None
         raw_datetime = item.get("datetime")
         if isinstance(raw_datetime, (int, float)) and raw_datetime > 0:
-            published_at = datetime.fromtimestamp(raw_datetime, tz=dt_timezone.utc)
+            published_at = datetime.fromtimestamp(raw_datetime, tz=UTC)
 
         Headline.objects.create(
             source=(item.get("source") or "")[:100],

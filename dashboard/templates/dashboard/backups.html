@@ -24,7 +24,7 @@
           <tr>
             <td>{{ backup.name }}</td>
             <td>
-              <form method="post" onsubmit="return confirm('Restore {{ backup.name }}? This overwrites the current database.');">
+              <form method="post" data-confirm="Restore {{ backup.name }}? This overwrites the current database.">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="restore">
                 <input type="hidden" name="filename" value="{{ backup.name }}">

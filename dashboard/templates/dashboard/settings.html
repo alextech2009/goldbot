@@ -70,6 +70,7 @@
         <label>Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">get a free key</a>)</label>
         <input type="password" name="ai_gemini_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
       </div>
+      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
       <button type="submit" class="btn btn-secondary">Save keys</button>
     </form>
   </div>
@@ -143,5 +144,24 @@
         {% endif %}
       </p>
     {% endif %}
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Network access</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Currently: <strong class="{% if lan_access_allowed %}text-red{% else %}text-green{% endif %}">
+        {{ lan_access_allowed|yesno:"Other devices on your network can reach GoldBot,Localhost only" }}
+      </strong>. GoldBot binds to 127.0.0.1 by default so only this computer can reach it
+      (NFR-SEC-04). Turning this on lets other devices on your network open the
+      dashboard too — still password-protected, but anyone on the same network
+      could try to log in. A restart is needed after changing this.
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="set_lan_access">
+      <div class="field-group"><label><input type="checkbox" name="lan_access_allowed" {% if lan_access_allowed %}checked{% endif %}> Allow access from other devices on my network</label></div>
+      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+      <button type="submit" class="btn btn-danger">Update network access</button>
+    </form>
   </div>
 {% endblock %}

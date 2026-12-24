@@ -16,7 +16,6 @@ from django.utils import timezone
 from core.crypto import decrypt, encrypt
 from core.models import AuditLog, BrokerAccount
 from core.notifications import notify
-from core.settings_store import set_setting
 from execution.controls import set_bot_paused
 from mt5.client import MT5ClientError
 

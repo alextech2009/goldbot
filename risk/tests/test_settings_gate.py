@@ -2,7 +2,7 @@
 waits for the next trading day.
 """
 
-from datetime import datetime, timezone as dt_timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -10,8 +10,8 @@ from risk.settings_gate import set_risk_setting
 
 pytestmark = pytest.mark.django_db
 
-WEDNESDAY_NOON = datetime(2026, 1, 7, 12, 0, tzinfo=dt_timezone.utc)
-FRIDAY_NOON = datetime(2026, 1, 9, 12, 0, tzinfo=dt_timezone.utc)
+WEDNESDAY_NOON = datetime(2026, 1, 7, 12, 0, tzinfo=UTC)
+FRIDAY_NOON = datetime(2026, 1, 9, 12, 0, tzinfo=UTC)
 
 
 def test_tightening_a_lower_is_tighter_setting_applies_immediately():

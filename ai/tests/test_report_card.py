@@ -1,8 +1,13 @@
 import pytest
-from django.utils import timezone
 
 from ai.models import AiCallLog, Briefing, BriefingOutcome, PredictionOutcome, TradePlan
-from ai.report_card import accuracy_by_direction, accuracy_by_symbol, calibration_buckets, call_budget_status, scenario_accuracy
+from ai.report_card import (
+    accuracy_by_direction,
+    accuracy_by_symbol,
+    calibration_buckets,
+    call_budget_status,
+    scenario_accuracy,
+)
 from core.settings_store import set_setting
 
 

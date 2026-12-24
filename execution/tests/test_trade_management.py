@@ -41,7 +41,7 @@ def make_trade(client, *, direction="buy", open_price=2650.0, sl=2640.0, volume=
 
 def test_no_action_below_breakeven_threshold():
     client = connected_client()
-    trade, position = make_trade(client)
+    trade, _position = make_trade(client)
     set_setting("exec_breakeven_r", 1.0)
     set_setting("exec_partial_enabled", False)
     set_setting("exec_trail_start_r", 1.5)
@@ -55,7 +55,7 @@ def test_no_action_below_breakeven_threshold():
 
 def test_moves_to_breakeven_plus_spread_at_1r():
     client = connected_client()
-    trade, position = make_trade(client, open_price=2650.0, sl=2640.0)  # 1R = 10
+    trade, _position = make_trade(client, open_price=2650.0, sl=2640.0)  # 1R = 10
     set_setting("exec_breakeven_r", 1.0)
     set_setting("exec_partial_enabled", False)
     set_setting("exec_trail_start_r", 100.0)  # keep trailing out of the way
@@ -75,7 +75,7 @@ def test_moves_to_breakeven_plus_spread_at_1r():
 
 def test_never_moves_sl_backward():
     client = connected_client()
-    trade, position = make_trade(client, open_price=2650.0, sl=2655.0, direction="sell")  # 1R = 5, sell
+    trade, _position = make_trade(client, open_price=2650.0, sl=2655.0, direction="sell")  # 1R = 5, sell
     set_setting("exec_breakeven_r", 100.0)  # never trips breakeven
     set_setting("exec_partial_enabled", False)
     set_setting("exec_trail_start_r", 100.0)  # never trips trailing
@@ -88,7 +88,7 @@ def test_never_moves_sl_backward():
 
 def test_takes_partial_profit_at_configured_r():
     client = connected_client()
-    trade, position = make_trade(client, open_price=2650.0, sl=2640.0, volume=0.1)
+    trade, _position = make_trade(client, open_price=2650.0, sl=2640.0, volume=0.1)
     set_setting("exec_breakeven_r", 100.0)
     set_setting("exec_partial_enabled", True)
     set_setting("exec_partial_r", 1.0)
@@ -107,7 +107,7 @@ def test_takes_partial_profit_at_configured_r():
 
 def test_trails_sl_by_atr_multiple_past_trail_threshold():
     client = connected_client()
-    trade, position = make_trade(client, open_price=2650.0, sl=2640.0)
+    trade, _position = make_trade(client, open_price=2650.0, sl=2640.0)
     seed_m15_candles(width=1.0)  # ATR(14) == 1.0 for this flat series
     set_setting("exec_breakeven_r", 100.0)
     set_setting("exec_partial_enabled", False)
@@ -148,7 +148,7 @@ def test_reconcile_closes_a_trade_whose_position_disappeared():
 
 def test_reconcile_leaves_open_trades_alone():
     client = connected_client()
-    trade, position = make_trade(client)
+    trade, _position = make_trade(client)
     reconcile_closed_trades(client)
     trade.refresh_from_db()
     assert not trade.is_closed

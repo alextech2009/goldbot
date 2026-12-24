@@ -1,5 +1,16 @@
 # GoldBot — AI Gold (XAUUSD) & Forex (EURUSD) Trading Bot for MetaTrader 5
 
+[![Latest release](https://img.shields.io/github/v/release/alextech2009/goldbot?label=latest%20release)](https://github.com/alextech2009/goldbot/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+## Download
+
+**[⬇ Download the latest Windows build](https://github.com/alextech2009/goldbot/releases/latest)**
+— a portable ZIP (no install) and a one-click installer, both built and
+published automatically from this repo's source on every release (see
+`.github/workflows/release.yml`). No broker account needed to try it —
+GoldBot runs in demo/mock mode out of the box.
+
 GoldBot is an open-source, AI-assisted algorithmic trading bot for
 **MetaTrader 5 (MT5)**, built for **gold (XAUUSD)** and **EUR/USD** trading.
 It combines live market news, the economic calendar, AI-generated trade

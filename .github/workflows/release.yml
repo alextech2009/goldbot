@@ -1,0 +1,58 @@
+name: Build & release Windows installer
+
+# FR-PKG-09's one build command (build.py), run on a real Windows machine
+# via GitHub's hosted runner — this repo's own dev machine is a Mac, and
+# PyInstaller can only ever produce a *working* Windows build by running
+# on Windows (see build_packaging/goldbot.spec's own docstring).
+#
+# Push a tag shaped like v0.9.0 (matching core/version.py's __version__,
+# so the release name and the built files agree) to trigger this.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y
+
+      - name: Build (PyInstaller + portable ZIP + installer)
+        shell: pwsh
+        run: |
+          $env:Path += ";C:\Program Files (x86)\Inno Setup 6"
+          python build.py
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldbot-windows-build
+          path: |
+            dist/*-portable.zip
+            installer_output/*.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*-portable.zip
+            installer_output/*.exe

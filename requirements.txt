@@ -37,3 +37,13 @@ Twisted==26.4.0
 # conscious, documented risk acceptance, not an oversight — revisit if
 # google-genai is ever upgraded off 0.x (a separate, much bigger change).
 pillow<12.0.0,>=11.3.0
+
+# The official MetaTrader5 package (mt5/real_client.py) only ships Windows
+# wheels, and is imported lazily inside that module specifically so a
+# non-Windows `pip install -r requirements.txt` never fails on it (section
+# 1.3's mock-mode dev setup depends on that). The marker below means pip
+# skips it everywhere except Windows — including the Windows CI runner that
+# builds the installer/portable ZIP, which does need it actually installed
+# so PyInstaller bundles it for a build that can connect to a real MT5
+# terminal, not just one that mechanically builds.
+MetaTrader5==5.0.6231; sys_platform == "win32"

@@ -139,7 +139,28 @@ run, and they're the only login GoldBot ever has.
    your password, and have completed at least 20 demo trades.
 
 A packaged Windows installer/portable build (with a system-tray launcher)
-is also available — see `build.py` and the `launcher/` package.
+is also available — see `build.py` and the `launcher/` package. Prebuilt
+downloads are published automatically on the
+[Releases page](https://github.com/alextech2009/goldbot/releases) — see
+below for how a release is produced.
+
+### Releasing a Windows build
+
+Every tag push shaped `vX.Y.Z` runs `.github/workflows/release.yml` on a
+GitHub-hosted Windows runner, which builds the frozen app with
+PyInstaller, zips the portable version, compiles the Inno Setup installer,
+and attaches both to a new GitHub Release — no manual Windows build
+required:
+
+```bash
+# bump core/version.py's __version__ first, then:
+git tag v0.9.0
+git push origin v0.9.0
+```
+
+The workflow can also be run on demand from the Actions tab
+(`workflow_dispatch`) without pushing a tag, to sanity-check a build
+without publishing a release.
 
 ## External services & API keys
 

@@ -19,11 +19,18 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Install a virtual display (Xvfb)
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+        # pystray (launcher/tray.py) probes X11 via Xlib the moment it's
+        # imported, even in a test that never shows a tray icon — fine on
+        # macOS/Windows (different backend), but a headless Linux runner
+        # has no display at all without this.
+
       - name: Lint (ruff)
         run: ruff check .
 
       - name: Run the test suite
-        run: pytest --cov=. --cov-report=term-missing
+        run: xvfb-run -a pytest --cov=. --cov-report=term-missing
 
       - name: Risk engine must stay at 100% coverage
-        run: pytest risk/ --cov=risk --cov-fail-under=100
+        run: xvfb-run -a pytest risk/ --cov=risk --cov-fail-under=100

@@ -279,5 +279,7 @@ pass and fail case for every rule above; the project overall stays above
 
 ## License
 
-No license has been chosen yet — all rights reserved by default. Contact
-the repository owner before reusing this code.
+[MIT](LICENSE) — free to use, modify and distribute, provided "as is"
+without warranty of any kind. See the [LICENSE](LICENSE) file for the full
+text, and the risk disclaimer at the top of this README before using
+GoldBot with real money.

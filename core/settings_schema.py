@@ -102,6 +102,10 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
     SettingGroup("Active symbols", "Which symbols the bot watches and trades.", [
         SettingField("active_symbols", "Active symbols", "Broker symbol names the bot streams, analyzes and can trade.", "symbol_list"),
     ]),
+    SettingGroup("Broker connection", "How the bot talks to MetaTrader 5 (MAC-01).", [
+        SettingField("mt5_adapter", "MT5 adapter", "How this machine connects to MetaTrader 5. \"Auto\" picks the real package on Windows, the EA bridge on Mac, and the simulator everywhere else.", "choice",
+                     choices=[("auto", "Auto-detect"), ("windows_native", "Windows (official package)"), ("eabridge", "Mac/EA bridge"), ("mock", "Simulator")]),
+    ]),
     SettingGroup("Updates & diagnostics", "The packaged app's update check and Windows auto-start (FR-PKG-05/08).", [
         SettingField("update_check_url", "Update check URL", "A JSON manifest URL to check for newer releases. Leave blank to disable — nothing is ever downloaded or installed automatically.", "str"),
         SettingField("launch_on_windows_startup", "Start with Windows", "Launch GoldBot's launcher automatically when Windows starts. Has no effect outside the packaged Windows build.", "bool"),

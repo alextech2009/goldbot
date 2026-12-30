@@ -1,5 +1,12 @@
 """The interface every MT5 client (real or mock) implements (NFR-MNT-02).
 
+This is also the addon spec's "one BrokerAdapter interface" (MAC-01) —
+already satisfied by this ABC rather than a separate class under a new
+name, since every backend (real, mock, and eabridge_client.py's
+EABridgeClient) implements it identically and nothing outside this app
+calls MetaTrader5 (or the EA bridge) directly. mt5/tests/test_contract.py
+runs the same behavioral suite against every concrete implementation.
+
 Connection, read-only account/symbol/tick/position methods, candle history,
 margin calculation and order placement/modification/closing all live here.
 Nothing outside the execution app calls order_send/order_modify/

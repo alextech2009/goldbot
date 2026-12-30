@@ -10,6 +10,9 @@ DEFAULTS = {
     "session_idle_timeout_minutes": 30,  # NFR-SEC-03
     "active_symbols": ["XAUUSDm", "EURUSDm"],
     "tick_stream_interval_ms": 500,  # FR-DATA-01
+    # "auto" picks windows_native on win32, eabridge on darwin (once that
+    # backend exists), mock elsewhere — see mt5/factory.py (MAC-01).
+    "mt5_adapter": "auto",
     # --- Risk engine (FR-RISK): configurable, but never past the hard
     # ceilings hardcoded in risk/constants.py.
     "risk_max_risk_pct": 2.0,  # FR-RISK-03

@@ -13,6 +13,7 @@ DEFAULTS = {
     # "auto" picks windows_native on win32, eabridge on darwin (once that
     # backend exists), mock elsewhere — see mt5/factory.py (MAC-01).
     "mt5_adapter": "auto",
+    "mt5_eabridge_port": 53535,  # MAC-01a: the Python bridge server's TCP port; the EA dials out to it
     # --- Risk engine (FR-RISK): configurable, but never past the hard
     # ceilings hardcoded in risk/constants.py.
     "risk_max_risk_pct": 2.0,  # FR-RISK-03

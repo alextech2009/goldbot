@@ -105,6 +105,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
     SettingGroup("Broker connection", "How the bot talks to MetaTrader 5 (MAC-01).", [
         SettingField("mt5_adapter", "MT5 adapter", "How this machine connects to MetaTrader 5. \"Auto\" picks the real package on Windows, the EA bridge on Mac, and the simulator everywhere else.", "choice",
                      choices=[("auto", "Auto-detect"), ("windows_native", "Windows (official package)"), ("eabridge", "Mac/EA bridge"), ("mock", "Simulator")]),
+        SettingField("mt5_eabridge_port", "EA bridge port", "The TCP port the Python bridge server listens on; the GoldBotBridge EA connects out to it on this port.", "int", min=1024, max=65535),
     ]),
     SettingGroup("Updates & diagnostics", "The packaged app's update check and Windows auto-start (FR-PKG-05/08).", [
         SettingField("update_check_url", "Update check URL", "A JSON manifest URL to check for newer releases. Leave blank to disable — nothing is ever downloaded or installed automatically.", "str"),

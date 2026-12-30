@@ -3,15 +3,17 @@ MT5Client behavior, run against every concrete backend. Asserts only what
 the ABC itself promises — never a backend-specific helper like
 MockMT5Client.force_next_order_result() (that stays in test_mock_client.py).
 
-RealMT5Client and EABridgeClient join the `BACKENDS` list once they exist
-and have a way to run against a reachable terminal/bridge in CI-less local
-runs; until then this suite exercises MockMT5Client, which already
-implements the full interface identically.
+RealMT5Client isn't parametrized here — it only runs on Windows against a
+real terminal, nothing this suite can reach. EABridgeClient is: it tries a
+short, real connect and skips (not fails) when no EA is actually attached
+and running — the normal case everywhere except the user's own Mac during
+Phase 11's live build-order checks.
 """
 
 import pytest
 
 from mt5.client import Candle, MT5ClientError, OrderResult, SymbolInfo
+from mt5.eabridge_client import EABridgeClient
 from mt5.mock_client import MockMT5Client
 
 
@@ -21,7 +23,19 @@ def _connected_mock():
     return client
 
 
-BACKENDS = [pytest.param(_connected_mock, id="mock")]
+def _connected_eabridge():
+    client = EABridgeClient(connect_timeout_seconds=1.0)
+    try:
+        client.connect(login=0, password="", server="")
+    except MT5ClientError:
+        pytest.skip("No EA is connected to the bridge on this machine.")
+    return client
+
+
+BACKENDS = [
+    pytest.param(_connected_mock, id="mock"),
+    pytest.param(_connected_eabridge, id="eabridge"),
+]
 
 
 @pytest.fixture(params=BACKENDS)
@@ -29,6 +43,7 @@ def client(request):
     return request.param()
 
 
+@pytest.mark.django_db
 class TestMT5ClientContract:
     def test_is_connected_after_connect(self, client):
         assert client.is_connected()

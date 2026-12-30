@@ -28,8 +28,10 @@ def get_client() -> MT5Client:
 
         return EABridgeClient()
 
-    # "auto": today's exact behaviour, unchanged until eabridge_client.py
-    # exists (Phase 11) — macOS stays on the mock until then.
+    # "auto" stays on the mock on macOS even though EABridgeClient now
+    # exists: it still needs live verification against a real MT5
+    # terminal + EA before it becomes the automatic choice. Until then,
+    # a Mac user opts in explicitly via the "eabridge" setting.
     if sys.platform == "win32":
         from mt5.real_client import RealMT5Client
 

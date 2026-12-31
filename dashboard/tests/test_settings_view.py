@@ -30,10 +30,22 @@ class SettingsViewTests(TestCase):
 
     def test_save_updates_a_plain_setting(self):
         response = self.client.post(reverse("dashboard:settings"), {
-            "notifications_sound_enabled": "on",
+            "notifications_sound_enabled": ["off", "on"],
         })
         self.assertRedirects(response, reverse("dashboard:settings"))
         self.assertTrue(get_setting("notifications_sound_enabled"))
+
+    def test_save_can_turn_a_boolean_setting_back_off(self):
+        """The settings form sends a hidden "off" input alongside every
+        checkbox (see settings.html), so an unchecked box still submits a
+        value instead of vanishing from POST — otherwise no boolean
+        setting could ever be turned off this way.
+        """
+        set_setting("notifications_sound_enabled", True, user=self.user)
+        self.client.post(reverse("dashboard:settings"), {
+            "notifications_sound_enabled": "off",
+        })
+        self.assertFalse(get_setting("notifications_sound_enabled"))
 
     def test_save_updates_a_risk_setting_through_the_gate(self):
         self.client.post(reverse("dashboard:settings"), {

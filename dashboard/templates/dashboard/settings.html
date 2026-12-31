@@ -22,7 +22,8 @@
             </label>
             <p class="text-muted" style="font-size:0.78rem;margin:2px 0 6px;">{{ field.help_text }}</p>
             {% if field.kind == "bool" %}
-              <input type="checkbox" id="id_{{ field.key }}" name="{{ field.key }}"
+              <input type="hidden" name="{{ field.key }}" value="off">
+              <input type="checkbox" id="id_{{ field.key }}" name="{{ field.key }}" value="on"
                 {% if values|get_item:field.key %}checked{% endif %}>
             {% elif field.kind == "choice" %}
               <select id="id_{{ field.key }}" name="{{ field.key }}" style="width:100%;padding:8px;">
@@ -162,7 +163,7 @@
           <p>{{ claude_code_test_result.reason }}</p>
           <p class="text-muted" style="font-size:0.78rem;">
             Latency {{ claude_code_test_result.latency_ms }}ms
-            {% if claude_code_test_result.cost_usd != None %}&middot; plan usage estimate ${{ claude_code_test_result.cost_usd|floatformat:4 }} (not real money charged separately){% endif %}
+            {% if claude_code_test_result.cost_usd != None %}&middot; ${{ claude_code_test_result.cost_usd|floatformat:4 }} equivalent API cost, informational only — your Claude Code login is a subscription (metered by usage limits, not per call), so this isn't a real charge{% endif %}
           </p>
         </div>
       {% endif %}

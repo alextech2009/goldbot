@@ -104,6 +104,15 @@ DEFAULTS = {
     "ai_rate_limit_per_minute": 10,  # FR-AI-01
     "ai_daily_call_cap": 200,  # FR-AI-06
     "ai_briefing_interval_minutes": 30,  # FR-AI-04
+    # --- Claude Code personal mode (CC-01..08) — a signed-in claude.ai
+    # login, not an API key; hidden entirely in customer builds (CC-14,
+    # core/build_flavor.py). The skill text itself lives under its own
+    # key, ai_claude_skill_text (ai/skill_manager.py), empty by default.
+    "ai_claude_code_enabled": False,  # CC-01
+    "ai_claude_code_method": "cli",  # CC-02: "cli" or "sdk"
+    "ai_claude_code_model": "sonnet",  # CC-02
+    "ai_claude_code_timeout_seconds": 120,  # CC-02
+    "ai_claude_skill_text": "",  # CC-06/08: "" = use the default template
     # --- Trade impact analysis (FR-ANL)
     "fx_usd_ngn_rate": 1500.0,  # manual rate — no live FX feed in this app
     "analysis_history_months": 3,  # FR-ANL-03: months of M15 history to simulate

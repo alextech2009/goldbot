@@ -1,11 +1,13 @@
 import zipfile
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
+from ai.claude_code_client import ClaudeCodeUsageLimitedError
+from ai.skill_manager import default_skill_text, is_default, read_skill, write_skill
 from config import DEFAULTS
 from core.models import AuditLog
 from core.paths import get_lan_access_flag_path
@@ -135,3 +137,76 @@ class SettingsViewTests(TestCase):
             "confirm_password": "correct-horse-battery",
         })
         self.assertFalse(get_lan_access_flag_path().exists())
+
+    def test_save_updates_claude_code_settings(self):
+        self.client.post(reverse("dashboard:settings"), {
+            "ai_claude_code_enabled": "on",
+            "ai_claude_code_method": "cli",
+            "ai_claude_code_model": "opus",
+            "ai_claude_code_timeout_seconds": "60",
+        })
+        self.assertTrue(get_setting("ai_claude_code_enabled"))
+        self.assertEqual(get_setting("ai_claude_code_model"), "opus")
+        self.assertEqual(get_setting("ai_claude_code_timeout_seconds"), 60)
+
+    def test_save_skill_persists_edited_text(self):
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "save_skill", "skill_text": "a custom skill",
+        })
+        self.assertEqual(read_skill(), "a custom skill")
+
+    def test_reset_skill_restores_default(self):
+        write_skill("a custom skill", user=self.user)
+        self.client.post(reverse("dashboard:settings"), {"action": "reset_skill"})
+        self.assertTrue(is_default(read_skill()))
+        self.assertEqual(read_skill(), default_skill_text())
+
+    @patch("dashboard.views.get_configured_claude_code_client")
+    @patch("dashboard.views.test_skill")
+    def test_test_claude_code_stores_result_in_session(self, mock_test_skill, mock_get_client):
+        mock_get_client.return_value = (Mock(), "")
+        mock_test_skill.return_value = {"bias": "bullish", "confidence_pct": 70, "reason": "ok", "cost_usd": 0.01}
+        response = self.client.post(reverse("dashboard:settings"), {"action": "test_claude_code"}, follow=True)
+        self.assertEqual(response.context["claude_code_test_result"]["bias"], "bullish")
+
+        # Shown only once.
+        second = self.client.get(reverse("dashboard:settings"))
+        self.assertIsNone(second.context["claude_code_test_result"])
+
+    @patch("dashboard.views.get_configured_claude_code_client")
+    def test_test_claude_code_shows_error_when_client_unavailable(self, mock_get_client):
+        mock_get_client.return_value = (None, "claude CLI not found")
+        response = self.client.post(reverse("dashboard:settings"), {"action": "test_claude_code"}, follow=True)
+        messages = [str(m) for m in response.context["messages"]]
+        self.assertTrue(any("claude CLI not found" in m for m in messages))
+
+    @patch("dashboard.views.get_configured_claude_code_client")
+    @patch("dashboard.views.test_skill")
+    def test_test_claude_code_shows_usage_limit_message(self, mock_test_skill, mock_get_client):
+        mock_get_client.return_value = (Mock(), "")
+        mock_test_skill.side_effect = ClaudeCodeUsageLimitedError("usage limit reached")
+        response = self.client.post(reverse("dashboard:settings"), {"action": "test_claude_code"}, follow=True)
+        messages = [str(m) for m in response.context["messages"]]
+        self.assertTrue(any("usage limit" in m.lower() for m in messages))
+
+    @patch("dashboard.views.is_customer_build", return_value=True)
+    def test_claude_code_card_absent_in_customer_build(self, _mock_is_customer):
+        response = self.client.get(reverse("dashboard:settings"))
+        self.assertNotIn("claude_code_detection", response.context)
+        self.assertNotContains(response, "Claude Code (personal)")
+
+    @patch("dashboard.views.is_customer_build", return_value=True)
+    def test_save_skill_is_a_no_op_in_customer_build(self, _mock_is_customer):
+        write_skill("original", user=self.user)
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "save_skill", "skill_text": "attempted override",
+        })
+        self.assertEqual(read_skill(), "original")
+
+    @patch("dashboard.views.is_customer_build", return_value=True)
+    def test_plain_save_cannot_touch_claude_code_settings_in_customer_build(self, _mock_is_customer):
+        before = get_setting("ai_claude_code_enabled")
+        self.client.post(reverse("dashboard:settings"), {
+            "ai_claude_code_enabled": "on",
+        })
+        self.assertEqual(get_setting("ai_claude_code_enabled"), before)

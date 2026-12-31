@@ -17,6 +17,11 @@ from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
 
+from ai.claude_code_client import (
+    ClaudeCodeUsageLimitedError,
+    detection_status,
+    get_configured_claude_code_client,
+)
 from ai.models import Briefing
 from ai.report_card import (
     accuracy_by_direction,
@@ -25,10 +30,18 @@ from ai.report_card import (
     call_budget_status,
     scenario_accuracy,
 )
+from ai.skill_manager import (
+    is_default,
+    read_skill,
+    reset_to_default,
+    test_skill,
+    write_skill,
+)
 from analysis.open_trade_risk import assess_open_trade
 from analysis.trade_impact import analyze_trade
 from backtest.models import BacktestRun
 from core.backups import create_backup, list_backups, restore_backup
+from core.build_flavor import is_customer_build
 from core.diagnostics import export_diagnostics
 from core.models import (
     AccountSnapshot,
@@ -485,10 +498,21 @@ class SettingsView(LoginRequiredMixin, View):
 
     template_name = "dashboard/settings.html"
 
+    @staticmethod
+    def _visible_schema_groups():
+        """CC-14: the Claude Code (personal) group is entirely absent from
+        customer builds — not just visually hidden, so neither a rendered
+        form field nor a reset/save loop can touch it there.
+        """
+        if not is_customer_build():
+            return SETTINGS_SCHEMA
+        return [g for g in SETTINGS_SCHEMA if not g.hide_in_customer_build]
+
     def get(self, request):
+        groups = self._visible_schema_groups()
         context = {
-            "groups": SETTINGS_SCHEMA,
-            "values": {f.key: get_setting(f.key) for f in (field for group in SETTINGS_SCHEMA for field in group.fields)},
+            "groups": groups,
+            "values": {f.key: get_setting(f.key) for f in (field for group in groups for field in group.fields)},
             "live_trading_enabled": get_setting("live_trading_enabled"),
             "kill_switch_locked": get_setting("risk_kill_switch_locked"),
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
@@ -496,6 +520,11 @@ class SettingsView(LoginRequiredMixin, View):
             "update_check_result": request.session.pop("update_check_result", None),
             "lan_access_allowed": is_lan_access_allowed(),
         }
+        if not is_customer_build():
+            context["claude_code_detection"] = detection_status()
+            context["claude_code_skill_text"] = read_skill()
+            context["claude_code_skill_is_default"] = is_default(read_skill())
+            context["claude_code_test_result"] = request.session.pop("claude_code_test_result", None)
         return render(request, self.template_name, context)
 
     def post(self, request):
@@ -503,12 +532,49 @@ class SettingsView(LoginRequiredMixin, View):
 
         if action == "reset_defaults":
             from config import DEFAULTS
-            for field in (f for group in SETTINGS_SCHEMA for f in group.fields):
+            for field in (f for group in self._visible_schema_groups() for f in group.fields):
                 if field.is_risk:
                     set_risk_setting(field.key, DEFAULTS[field.key], user=request.user)
                 else:
                     set_setting(field.key, DEFAULTS[field.key], user=request.user)
             messages.success(request, "All settings reset to their defaults.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "save_skill":
+            if is_customer_build():
+                return redirect(reverse("dashboard:settings"))
+            write_skill(request.POST.get("skill_text", ""), user=request.user)
+            messages.success(request, "Market-analyst skill saved.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "reset_skill":
+            if is_customer_build():
+                return redirect(reverse("dashboard:settings"))
+            reset_to_default(user=request.user)
+            messages.success(request, "Market-analyst skill reset to the default template.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "test_claude_code":
+            if is_customer_build():
+                return redirect(reverse("dashboard:settings"))
+            client, error = get_configured_claude_code_client(
+                get_setting("ai_claude_code_method"),
+                model=get_setting("ai_claude_code_model"),
+                timeout_seconds=get_setting("ai_claude_code_timeout_seconds"),
+            )
+            if client is None:
+                messages.error(request, f"Couldn't test Claude Code: {error}")
+                return redirect(reverse("dashboard:settings"))
+            try:
+                result = test_skill(client)
+            except ClaudeCodeUsageLimitedError as exc:
+                messages.error(request, f"Claude Code usage limit reached: {exc}")
+                return redirect(reverse("dashboard:settings"))
+            if result is None:
+                messages.error(request, "Claude Code didn't return a usable answer — check Logs for details.")
+            else:
+                request.session["claude_code_test_result"] = result
+                messages.success(request, "Claude Code test completed.")
             return redirect(reverse("dashboard:settings"))
 
         if action == "save_keys":
@@ -570,7 +636,7 @@ class SettingsView(LoginRequiredMixin, View):
             return redirect(reverse("dashboard:settings"))
 
         # Plain save: one or more ordinary (non-risk) or risk settings from the form.
-        for field in (f for group in SETTINGS_SCHEMA for f in group.fields):
+        for field in (f for group in self._visible_schema_groups() for f in group.fields):
             if field.key not in request.POST:
                 continue
             raw = request.POST.get(field.key)

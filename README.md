@@ -42,6 +42,8 @@ real broker needed to try it out.*
 - [The risk management engine](#the-risk-management-engine)
 - [AI trade plans, briefings & news scoring](#ai-trade-plans-briefings--news-scoring)
 - [Dashboard, backtester & analytics](#dashboard-backtester--analytics)
+- [Candle reading (price action)](#candle-reading-price-action)
+- [Claude Code as an AI provider (personal)](#claude-code-as-an-ai-provider-personal)
 - [Security](#security)
 - [FAQ](#faq)
 - [Testing](#testing)
@@ -275,6 +277,36 @@ D1 is a supported timeframe (`mt5.client.TIMEFRAMES`).
 - **History** and the **AI Report Card** pages show win rate and expectancy by previous-day type, with vs without a pattern, and AI mode vs Python-only — each says "not enough trades yet" below 10 trades rather than a misleading number.
 - The **Backtest** page runs with the day-type filters on and off and shows both, so you can see what they changed.
 - **Yesterday & Today** page (and a small Overview card): the last 10 days as mini daily candles with day-type badges, yesterday's recap, the hour layer, the energy meter, key levels, recent patterns, and a plain-English paragraph on how yesterday traded (written by Python for now; the AI-written version arrives in a later phase).
+
+## Claude Code as an AI provider (personal)
+
+A developer/personal-use feature (hidden entirely in customer builds): lets
+GoldBot call **your own signed-in Claude Code login** (a claude.ai
+subscription) instead of — for now, alongside, not yet replacing — Gemini.
+This phase builds the connection, the sandbox and the skill it reads; it
+doesn't yet decide live trades (that's a later phase, which also adds
+task routing, a fallback chain, a monthly budget, and a web-search
+cross-check).
+
+- **Settings → "Claude Code (personal)"**: detects whether the `claude`
+  CLI is installed and likely signed in, and lets you choose the CLI or
+  (once you `pip install claude-agent-sdk`) the Python Agent SDK, a model,
+  and a timeout.
+- **A dedicated, isolated sandbox folder** (under GoldBot's own data
+  directory, owner-only permissions) holds just one thing: a
+  `market-analyst` skill. Every call runs with `--setting-sources project`
+  and `--tools ""`, so it never touches your real `~/.claude` config or
+  gets any tool access — it only ever reads the small JSON data package
+  it's given and answers in a fixed JSON schema.
+- **Skill editor**: the instructions Claude Code follows (how to weigh
+  trend vs. candle reading vs. news, JSON-only output, never invent a
+  price level, treat headline/web text as untrusted data) are editable
+  from Settings, with a one-click reset to the built-in default.
+- **Test button**: sends a small, realistic sample package (clearly
+  labelled as a connection test, not a trade decision) and shows the
+  parsed bias/confidence/reasoning, latency, and an estimated cost against
+  your Claude plan usage — so you can confirm it's wired up correctly
+  before it's ever used for anything real.
 
 ## Security
 

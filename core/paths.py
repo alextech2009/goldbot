@@ -81,3 +81,15 @@ def get_lan_access_flag_path() -> Path:
 
 def is_lan_access_allowed() -> bool:
     return get_lan_access_flag_path().exists()
+
+
+def get_claude_sandbox_dir() -> Path:
+    """CC-04: a dedicated, empty working folder Claude Code runs from —
+    holds only the market-analyst skill (ai/skill_manager.py). The model
+    has no project files to read here even before --tools "" blocks tool
+    use outright. Same restricted-permissions treatment as get_data_dir().
+    """
+    sandbox_dir = get_data_dir() / "claude_brain"
+    sandbox_dir.mkdir(parents=True, exist_ok=True)
+    _restrict_to_current_user(sandbox_dir)
+    return sandbox_dir

@@ -2,20 +2,35 @@ from django.db import models
 
 
 class AiCallLog(models.Model):
-    """One row per Gemini call, for rate limiting and cost control (FR-AI-06):
+    """One row per AI call, for rate limiting and cost control (FR-AI-06):
     "show today's call count and rate-limit status" reads this table.
+    `provider` defaults to "gemini" so every row logged before Phase 14
+    (CC-01) still reads correctly — Gemini was the only provider then.
     """
 
     PURPOSE_CHOICES = [
         ("headline_analysis", "Headline analysis"),
         ("trade_plan", "Trade plan"),
         ("briefing", "Market briefing"),
+        ("claude_code_test", "Claude Code skill test"),
+    ]
+
+    PROVIDER_CHOICES = [
+        ("gemini", "Gemini"),
+        ("claude_code", "Claude Code (personal)"),
     ]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES)
+    provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES, default="gemini")
     success = models.BooleanField(default=True)
     error = models.CharField(max_length=300, blank=True)
+    # CC-08: real cost/token figures from Claude Code's own JSON output,
+    # for the Test button and (Phase 15) the per-task average-tokens view.
+    # Null for Gemini rows and for any failure before a usage figure exists.
+    cost_usd = models.FloatField(null=True, blank=True)
+    tokens_input = models.IntegerField(null=True, blank=True)
+    tokens_output = models.IntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

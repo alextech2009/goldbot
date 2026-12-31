@@ -106,6 +106,69 @@
     </div>
   {% endif %}
 
+  {% if claude_code_detection %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Claude Code (personal) — connection &amp; skill (CC-01..08)</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Uses your own signed-in Claude Code login (claude.ai subscription), not an API
+        key. Every call runs from a dedicated, empty sandbox folder with no file, shell
+        or web access — it can only read the market-analyst skill below and the small
+        data package sent to it. This card is for connecting and testing it; it doesn't
+        decide trades yet (that's a later phase).
+      </p>
+      <p>
+        Status:
+        {% if claude_code_detection.found and claude_code_detection.likely_signed_in %}
+          <span class="text-green">Found &amp; likely signed in</span> ({{ claude_code_detection.path }})
+        {% elif claude_code_detection.found %}
+          <span class="text-red">Found, not signed in</span> ({{ claude_code_detection.path }})
+        {% else %}
+          <span class="text-red">Not found</span>
+        {% endif %}
+      </p>
+      {% if claude_code_detection.fix_it %}
+        <p class="text-muted" style="font-size:0.82rem;">{{ claude_code_detection.fix_it }}</p>
+      {% endif %}
+
+      <h3>Skill editor</h3>
+      <p class="text-muted" style="font-size:0.8rem;">
+        The long, stable instructions Claude Code reads (CC-06).
+        {% if claude_code_skill_is_default %}Currently the default template.{% else %}Currently edited from the default template.{% endif %}
+      </p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_skill">
+        <textarea name="skill_text" rows="14" style="width:100%;padding:8px;font-family:monospace;font-size:0.8rem;">{{ claude_code_skill_text }}</textarea>
+        <div class="btn-row" style="margin-top:8px;">
+          <button type="submit" class="btn btn-secondary">Save skill</button>
+        </div>
+      </form>
+      <form method="post" style="margin-top:8px;" onsubmit="return confirm('Reset the skill to the default template?');">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="reset_skill">
+        <button type="submit" class="btn btn-secondary">Reset to default</button>
+      </form>
+
+      <h3>Test</h3>
+      <p class="text-muted" style="font-size:0.8rem;">Sends a small sample data package and shows the parsed answer — not a real trade decision.</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="test_claude_code">
+        <button type="submit" class="btn btn-secondary">Test Claude Code</button>
+      </form>
+      {% if claude_code_test_result %}
+        <div class="card" style="margin-top:12px;background:rgba(255,255,255,0.03);">
+          <p><strong>Bias:</strong> {{ claude_code_test_result.bias }} &middot; <strong>Confidence:</strong> {{ claude_code_test_result.confidence_pct }}%</p>
+          <p>{{ claude_code_test_result.reason }}</p>
+          <p class="text-muted" style="font-size:0.78rem;">
+            Latency {{ claude_code_test_result.latency_ms }}ms
+            {% if claude_code_test_result.cost_usd != None %}&middot; plan usage estimate ${{ claude_code_test_result.cost_usd|floatformat:4 }} (not real money charged separately){% endif %}
+          </p>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+
   <div class="card" style="margin-bottom:16px;">
     <h2 style="margin-top:0;">Backups</h2>
     <p class="text-muted" style="font-size:0.85rem;">

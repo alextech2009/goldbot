@@ -12,7 +12,7 @@ class SettingField:
     key: str
     label: str
     help_text: str
-    kind: str  # "bool", "int", "float", "choice", "symbol_list"
+    kind: str  # "bool", "int", "float", "str", "choice", "symbol_list"
     min: float | None = None
     max: float | None = None
     choices: list[tuple[str, str]] = field(default_factory=list)
@@ -24,6 +24,7 @@ class SettingGroup:
     title: str
     description: str
     fields: list[SettingField]
+    hide_in_customer_build: bool = False  # CC-14: e.g. Claude Code (personal)
 
 
 SETTINGS_SCHEMA: list[SettingGroup] = [
@@ -96,6 +97,18 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("ai_daily_call_cap", "AI calls per day", "Daily cap on Gemini calls.", "int", min=1, max=2000),
         SettingField("ai_briefing_interval_minutes", "Briefing refresh interval (minutes)", "How often a new trade plan/briefing is generated per symbol.", "int", min=5, max=240),
     ]),
+    SettingGroup(
+        "Claude Code (personal)",
+        "Use your own signed-in Claude Code login as an AI provider (CC-01..08). Hidden in customer builds.",
+        [
+            SettingField("ai_claude_code_enabled", "Enable Claude Code (personal)", "Lets the app call your signed-in Claude Code CLI/SDK as an AI provider.", "bool"),
+            SettingField("ai_claude_code_method", "Connection method", "How the app calls Claude Code.", "choice",
+                         choices=[("cli", "CLI (claude -p)"), ("sdk", "Python Agent SDK")]),
+            SettingField("ai_claude_code_model", "Model", "The Claude Code model alias to use, e.g. sonnet or opus.", "str"),
+            SettingField("ai_claude_code_timeout_seconds", "Call timeout (seconds)", "How long to wait for one Claude Code call before treating it as failed.", "int", min=10, max=600),
+        ],
+        hide_in_customer_build=True,
+    ),
     SettingGroup("Analysis & backtesting", "Trade impact analysis and the backtester (FR-ANL, FR-EXEC-07).", [
         SettingField("analysis_history_months", "Historical probability window (months)", "Months of M15 history simulated for the historical-probability view.", "int", min=1, max=12),
         SettingField("analysis_stats_refresh_hours", "Historical stats refresh (hours)", "How often the historical-probability table is recomputed.", "int", min=1, max=168),

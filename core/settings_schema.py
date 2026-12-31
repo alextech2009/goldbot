@@ -106,6 +106,9 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("mt5_adapter", "MT5 adapter", "How this machine connects to MetaTrader 5. \"Auto\" picks the real package on Windows, the EA bridge on Mac, and the simulator everywhere else.", "choice",
                      choices=[("auto", "Auto-detect"), ("windows_native", "Windows (official package)"), ("eabridge", "Mac/EA bridge"), ("mock", "Simulator")]),
         SettingField("mt5_eabridge_port", "EA bridge port", "The TCP port the Python bridge server listens on; the GoldBotBridge EA connects out to it on this port.", "int", min=1024, max=65535),
+        SettingField("mt5_eabridge_transport", "EA bridge transport", "How GoldBot talks to the EA. \"Auto\" (default) runs socket and file together and uses whichever the EA is actually sending on — force \"Socket\" or \"File\" only to test one in isolation.", "choice",
+                     choices=[("auto", "Auto (socket + file, default)"), ("socket", "Socket only"), ("file", "File only")]),
+        SettingField("mt5_eabridge_file_dir", "EA bridge file folder", "Needed for \"Auto\" and \"File\": the absolute path to the terminal's MQL5/Files/goldbot_bridge folder (the Common/Files one, not a per-profile one).", "str"),
     ]),
     SettingGroup("Updates & diagnostics", "The packaged app's update check and Windows auto-start (FR-PKG-05/08).", [
         SettingField("update_check_url", "Update check URL", "A JSON manifest URL to check for newer releases. Leave blank to disable — nothing is ever downloaded or installed automatically.", "str"),

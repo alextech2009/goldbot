@@ -190,6 +190,7 @@ class Response:
 class Heartbeat:
     account_login: int | None = None
     account_balance: float | None = None
+    transport: str | None = None  # the EA's own report of which channel it's using ("socket"/"file")
     ts: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict:
@@ -197,6 +198,7 @@ class Heartbeat:
             "type": MessageType.HEARTBEAT.value,
             "ts": self.ts,
             "account": {"login": self.account_login, "balance": self.account_balance},
+            "transport": self.transport,
         }
 
 

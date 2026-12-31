@@ -51,6 +51,7 @@ class BridgeServer:
         self._pending_lock = threading.Lock()
         self._last_heartbeat_at: float | None = None
         self._last_hello: dict | None = None
+        self._last_reported_transport: str | None = None
         self._state_lock = threading.Lock()
 
     def start(self) -> None:
@@ -73,6 +74,15 @@ class BridgeServer:
         if msg_type == MessageType.HEARTBEAT.value:
             with self._state_lock:
                 self._last_heartbeat_at = time.time()
+                if payload.get("transport"):
+                    self._last_reported_transport = payload["transport"]
+                if self._last_hello is None:
+                    # The file transport has no separate hello handshake
+                    # (MAC-03) — the heartbeat's own account block is the
+                    # only source of account_login() until one arrives.
+                    account = payload.get("account") or {}
+                    if account.get("login") is not None:
+                        self._last_hello = {"account_login": account["login"]}
             return
 
         if msg_type == MessageType.HELLO.value:
@@ -116,6 +126,18 @@ class BridgeServer:
     def account_login(self) -> int | None:
         with self._state_lock:
             return (self._last_hello or {}).get("account_login")
+
+    def active_transport_name(self) -> str:
+        """For a dashboard line (MAC-03): the composite transport's own
+        view if it has one (it knows which channel actually delivered the
+        last heartbeat), else what the EA itself last reported, else
+        "unknown" before any heartbeat has ever arrived.
+        """
+        composite_view = getattr(self.transport, "active_transport_name", None)
+        if composite_view is not None:
+            return composite_view
+        with self._state_lock:
+            return self._last_reported_transport or "unknown"
 
     def call_raw(self, command, params: dict | None = None, timeout: float = 5.0) -> dict:
         """Returns the full response (ok/result/error/retcode) without

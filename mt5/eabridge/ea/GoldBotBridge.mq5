@@ -4,8 +4,13 @@
 //|                                                                    |
 //|  Connects OUT to GoldBot's Python bridge server (MQL5 has no      |
 //|  listen socket, so the EA always dials the Python side, never the |
-//|  other way round — MAC-03), sends a 1-second heartbeat, and       |
-//|  executes the commands the server sends it.                       |
+//|  other way round — MAC-03). Runs a hybrid transport: it always    |
+//|  tries the socket first, and if that's blocked (e.g. error 4014,  |
+//|  ERR_FUNCTION_NOT_ALLOWED) it falls back to files under           |
+//|  MQL5\Files\goldbot_bridge\ while retrying the socket every 10s in|
+//|  the background, switching back up automatically the moment it    |
+//|  connects. A one-line chart Comment() always shows which one is   |
+//|  currently active.                                                 |
 //|                                                                    |
 //|  Every command is checked against this EA's own safety net BEFORE |
 //|  it touches the market (MAC-05) — a second, independent layer      |
@@ -18,22 +23,24 @@
 //|    - order volume may never exceed InpMaxLotSize                   |
 //|                                                                    |
 //|  Wire protocol: mt5/eabridge/protocol.py. One JSON object per      |
-//|  line, newline-delimited, over a plain TCP socket (or, if          |
-//|  InpUseFileFallback is set, over files under MQL5/Files/           |
-//|  goldbot_bridge/ — see transport_file.py for that layout).         |
+//|  line, newline-delimited, over a plain TCP socket, or (file        |
+//|  fallback) one JSON object per file under MQL5\Files\              |
+//|  goldbot_bridge\ — see transport_file.py for that layout. Every    |
+//|  file this EA writes (heartbeat.json, ticks.json, from_ea/*.json)  |
+//|  is written to a .tmp file and FileMove()'d into place, so neither |
+//|  side ever reads a half-written file.                              |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.00"
+#property version   "1.01"
 
 #include <Trade\Trade.mqh>
 CTrade trade;
 
 //--- inputs -------------------------------------------------------------
-input string InpServerHost      = "127.0.0.1";
+input string InpServerHost      = "127.0.0.1";  // must be a literal IP — MQL5 sockets don't resolve "localhost"
 input int    InpServerPort      = 53535;
 input string InpToken           = "";     // paste the token GoldBot's connection wizard shows you
 input double InpMaxLotSize      = 1.0;    // EA-side hard cap (MAC-05), independent of GoldBot's risk engine
-input bool   InpUseFileFallback = false;  // set true only if the socket can't connect (see README.md)
 input int    InpDeviationPoints = 20;
 
 //--- protocol constants (mirrors mt5/eabridge/protocol.py — keep in sync)
@@ -47,10 +54,30 @@ input int    InpDeviationPoints = 20;
 #define RETCODE_VOLUME_OVER_CAP  -4
 #define RETCODE_UNKNOWN_COMMAND  -5
 
-int      g_socket          = INVALID_HANDLE;
-string   g_rxBuffer        = "";
-string   g_lastProcessedId = "";
-string   g_fileDir         = "goldbot_bridge\\";
+//--- hybrid transport ------------------------------------------------
+#define TRANSPORT_FILE            0
+#define TRANSPORT_SOCKET          1
+#define SOCKET_CONNECT_TIMEOUT_MS 1000  // local loopback — a real connect is near-instant either way
+#define SOCKET_RETRY_INTERVAL_MS  10000 // MAC-03: retry the socket every 10s while on the file fallback
+#define SOCKET_SEND_TIMEOUT_MS    3000  // give up on one message after this, rather than stall the EA
+#define HISTORY_TIME_BUDGET_MS    150   // per cycle cap on copy_rates/copy_ticks/history_* processing
+#define MAX_PENDING_FILES         64
+#define MAX_TICK_SYMBOLS          64
+#define TICK_WRITE_THROTTLE_MS    1000  // at most one ticks.json write per symbol per second
+
+int      g_socket            = INVALID_HANDLE;
+string   g_rxBuffer           = "";
+string   g_lastProcessedId    = "";
+string   g_fileDir            = "goldbot_bridge\\";
+int      g_activeTransport    = TRANSPORT_FILE;
+uint     g_lastSocketRetryAt  = 0;
+uint     g_lastHeartbeatAt    = 0;
+
+string   g_tickSymbols[MAX_TICK_SYMBOLS];
+double   g_tickBid[MAX_TICK_SYMBOLS];
+double   g_tickAsk[MAX_TICK_SYMBOLS];
+uint     g_tickWrittenAt[MAX_TICK_SYMBOLS];
+int      g_tickSymbolCount    = 0;
 
 //+------------------------------------------------------------------+
 //| Expert initialization                                              |
@@ -63,24 +90,32 @@ int OnInit()
       return(INIT_PARAMETERS_INCORRECT);
    }
 
-   if(InpUseFileFallback)
-   {
-      FolderCreate(g_fileDir + "to_ea");
-      FolderCreate(g_fileDir + "from_ea");
-      Print("GoldBotBridge: using the file-fallback transport under MQL5\\Files\\", g_fileDir);
-   }
-   else
-   {
-      ConnectSocket();
-   }
+   FolderCreate(g_fileDir + "to_ea", FILE_COMMON);
+   FolderCreate(g_fileDir + "from_ea", FILE_COMMON);
 
-   EventSetTimer(HEARTBEAT_INTERVAL_SECONDS);
+   g_activeTransport = TRANSPORT_FILE; // until the socket attempt below proves otherwise
+   g_lastSocketRetryAt = GetTickCount();
+   g_lastHeartbeatAt = 0;
+
+   if(ConnectSocket())
+      g_activeTransport = TRANSPORT_SOCKET;
+   else
+      Print("GoldBotBridge: starting on the file-fallback transport under MQL5\\Files\\", g_fileDir,
+            " — retrying the socket every ", (SOCKET_RETRY_INTERVAL_MS / 1000),
+            "s in the background and switching up automatically once it connects.");
+
+   // One sub-second timer drives both transports: file-fallback polling
+   // and the background socket retry both need finer granularity than
+   // the socket path's own 1s heartbeat cadence.
+   EventSetMillisecondTimer(250);
+
    return(INIT_SUCCEEDED);
 }
 
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   Comment("");
    if(g_socket != INVALID_HANDLE)
    {
       SocketClose(g_socket);
@@ -89,53 +124,123 @@ void OnDeinit(const int reason)
 }
 
 //+------------------------------------------------------------------+
-//| Socket connect/reconnect                                           |
+//| Socket connect / background retry                                  |
 //+------------------------------------------------------------------+
-void ConnectSocket()
+bool ConnectSocket()
 {
    g_socket = SocketCreate();
    if(g_socket == INVALID_HANDLE)
    {
-      Print("GoldBotBridge: SocketCreate failed, error ", GetLastError());
-      return;
+      int err = GetLastError();
+      Print("GoldBotBridge: SocketCreate failed, error ", err, " (", SocketErrorMeaning(err), ")");
+      return false;
    }
-   if(!SocketConnect(g_socket, InpServerHost, InpServerPort, 5000))
+   if(!SocketConnect(g_socket, InpServerHost, InpServerPort, SOCKET_CONNECT_TIMEOUT_MS))
    {
+      int err = GetLastError();
       Print("GoldBotBridge: could not connect to ", InpServerHost, ":", InpServerPort,
-            " (error ", GetLastError(), "). Will retry on the next heartbeat tick, ",
-            "or set InpUseFileFallback=true and re-attach if this keeps failing.");
+            " (error ", err, " — ", SocketErrorMeaning(err), "). ",
+            "Staying on the file fallback; will retry in ", (SOCKET_RETRY_INTERVAL_MS / 1000), "s.");
       SocketClose(g_socket);
       g_socket = INVALID_HANDLE;
-      return;
+      return false;
    }
    Print("GoldBotBridge: connected to the bridge server at ", InpServerHost, ":", InpServerPort);
    SendHello();
+   return true;
+}
+
+void TryConnectSocket()
+{
+   if(ConnectSocket())
+   {
+      g_activeTransport = TRANSPORT_SOCKET;
+      Print("GoldBotBridge: switched from the file fallback up to the socket transport.");
+   }
+}
+
+string SocketErrorMeaning(int code)
+{
+   // The commonly-seen ones on a MetaTrader5 socket/connect path; see
+   // https://www.mql5.com/en/docs/constants/errorswarnings for the rest.
+   switch(code)
+   {
+      case 4014: return "ERR_FUNCTION_NOT_ALLOWED — raw sockets are gated behind the same allowlist as "
+                         "WebRequest(): tick \"Allow WebRequest for listed URL\" under Tools > Options > "
+                         "Expert Advisors and list 127.0.0.1 (or http://127.0.0.1:PORT) there, then restart MT5.";
+      case 5271: return "ERR_NETSOCKET_INVALIDHANDLE";
+      case 5272: return "ERR_NETSOCKET_TOOMANY_OPENED";
+      case 5273: return "ERR_NETSOCKET_CANNOT_CONNECT — nothing is listening on that host:port right now";
+      case 5274: return "ERR_NETSOCKET_CONNECT_TIMEOUT";
+      case 5275: return "ERR_NETSOCKET_SEND_FAILED";
+      case 5276: return "ERR_NETSOCKET_SEND_TIMEOUT";
+      case 5277: return "ERR_NETSOCKET_RECV_FAILED";
+      case 5278: return "ERR_NETSOCKET_RECV_TIMEOUT";
+      case 5280: return "ERR_NETSOCKET_HANDSHAKE_FAILED";
+      default:   return StringFormat("unrecognised error %d — see MQL5's ErrorsWarnings constants page", code);
+   }
 }
 
 //+------------------------------------------------------------------+
-//| Timer: heartbeat + (socket mode) retry connect + poll inbound      |
+//| Timer: heartbeat first, then whichever transport is active         |
 //+------------------------------------------------------------------+
 void OnTimer()
 {
-   if(InpUseFileFallback)
+   uint now = GetTickCount();
+
+   // Priority 0 (MAC-01a): heartbeat, on its own cadence, before any
+   // other work this cycle — a busy cycle (e.g. a big history fetch)
+   // can never starve it.
+   if(now - g_lastHeartbeatAt >= (uint)(HEARTBEAT_INTERVAL_SECONDS * 1000))
    {
-      SendHeartbeatFile();
-      PollRequestFiles();
-      return;
+      g_lastHeartbeatAt = now;
+      SendHeartbeat();
+      UpdateDashboard();
    }
 
-   if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
+   if(g_activeTransport == TRANSPORT_FILE && now - g_lastSocketRetryAt >= SOCKET_RETRY_INTERVAL_MS)
    {
-      if(g_socket != INVALID_HANDLE)
-         SocketClose(g_socket);
-      g_socket = INVALID_HANDLE;
-      ConnectSocket();
-      if(g_socket == INVALID_HANDLE)
+      g_lastSocketRetryAt = now;
+      TryConnectSocket();
+      UpdateDashboard();
+   }
+
+   if(g_activeTransport == TRANSPORT_SOCKET)
+   {
+      if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
+      {
+         Print("GoldBotBridge: socket dropped, falling back to the file transport.");
+         if(g_socket != INVALID_HANDLE) SocketClose(g_socket);
+         g_socket = INVALID_HANDLE;
+         g_activeTransport = TRANSPORT_FILE;
+         g_lastSocketRetryAt = now;
+         UpdateDashboard();
+      }
+      else
+      {
+         PollSocket();
+         // Still drain to_ea: a request Python sent over the file channel
+         // just before the switch (or while its socket view was catching
+         // up) would otherwise sit there unanswered. Answers go back the
+         // way the request came, so this is safe on the socket path.
+         PollRequestFiles();
          return;
+      }
    }
 
-   SendHeartbeatSocket();
-   PollSocket();
+   // File-fallback path, in priority order (MAC-01a): order commands ->
+   // ticks -> history (time-boxed) — see PollRequestFiles/MaybePushTicks.
+   PollRequestFiles();
+}
+
+void UpdateDashboard()
+{
+   Comment(StringFormat("GoldBotBridge — transport: %s", TransportName()));
+}
+
+string TransportName()
+{
+   return (g_activeTransport == TRANSPORT_SOCKET) ? "socket" : "file";
 }
 
 //+------------------------------------------------------------------+
@@ -155,19 +260,19 @@ string BuildHeartbeatJson()
    long login = AccountInfoInteger(ACCOUNT_LOGIN);
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
    return StringFormat(
-      "{\"type\":\"heartbeat\",\"ts\":%d,\"account\":{\"login\":%d,\"balance\":%.2f}}",
-      (int)TimeGMT(), login, balance);
+      "{\"type\":\"heartbeat\",\"ts\":%d,\"account\":{\"login\":%d,\"balance\":%.2f},\"transport\":\"%s\"}",
+      (int)TimeGMT(), login, balance, TransportName());
 }
 
-void SendHello()      { SocketSendLine(g_socket, BuildHelloJson()); }
-void SendHeartbeatSocket() { if(g_socket != INVALID_HANDLE) SocketSendLine(g_socket, BuildHeartbeatJson()); }
+void SendHello() { SocketSendLine(g_socket, BuildHelloJson()); }
 
-void SendHeartbeatFile()
+void SendHeartbeat()
 {
-   int handle = FileOpen(g_fileDir + "heartbeat.json", FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
-   if(handle == INVALID_HANDLE) return;
-   FileWriteString(handle, BuildHeartbeatJson());
-   FileClose(handle);
+   string json = BuildHeartbeatJson();
+   if(g_activeTransport == TRANSPORT_SOCKET)
+      SocketSendLine(g_socket, json);
+   else
+      AtomicWriteCommonFile(g_fileDir + "heartbeat.json", json);
 }
 
 //+------------------------------------------------------------------+
@@ -180,11 +285,34 @@ void SocketSendLine(int sock, string line)
    uchar bytes[];
    int len = StringToCharArray(withNewline, bytes, 0, -1, CP_UTF8) - 1; // drop the trailing NUL
    if(len <= 0) return;
-   if(SocketSend(sock, bytes, len) < 0)
+
+   // SocketSend may accept only part of a large buffer (a 50-candle or
+   // all-symbols reply); the rest must follow, or Python gets a cut-off
+   // line it can't parse and the call times out.
+   int sent = 0;
+   uint deadline = GetTickCount() + SOCKET_SEND_TIMEOUT_MS;
+   while(sent < len)
    {
-      Print("GoldBotBridge: SocketSend failed, error ", GetLastError());
-      SocketClose(sock);
-      g_socket = INVALID_HANDLE;
+      uchar rest[];
+      ArrayCopy(rest, bytes, 0, sent, len - sent);
+      int n = SocketSend(sock, rest, len - sent);
+      if(n < 0)
+      {
+         int err = GetLastError();
+         Print("GoldBotBridge: SocketSend failed, error ", err, " (", SocketErrorMeaning(err), ")");
+         SocketClose(sock);
+         g_socket = INVALID_HANDLE;
+         return;
+      }
+      sent += n;
+      if(sent < len && GetTickCount() > deadline)
+      {
+         Print("GoldBotBridge: SocketSend sent only ", sent, " of ", len, " bytes within ",
+               SOCKET_SEND_TIMEOUT_MS, "ms; dropping the connection so it reconnects clean.");
+         SocketClose(sock);
+         g_socket = INVALID_HANDLE;
+         return;
+      }
    }
 }
 
@@ -213,39 +341,190 @@ void PollSocket()
 }
 
 //+------------------------------------------------------------------+
-//| File-fallback I/O                                                  |
+//| File-fallback I/O — priority-tiered (MAC-01a): order commands      |
+//| (uncapped) -> ticks push -> history requests (time-boxed)          |
 //+------------------------------------------------------------------+
+bool IsOrderCommand(string command)
+{
+   return command == "order_send" || command == "order_modify" || command == "position_close";
+}
+
+bool IsHistoryCommand(string command)
+{
+   return command == "copy_rates" || command == "copy_ticks" ||
+          command == "history_orders_get" || command == "history_deals_get";
+}
+
+string ReadWholeFile(string path)
+{
+   int handle = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(handle == INVALID_HANDLE) return "";
+   string line = "";
+   while(!FileIsEnding(handle))
+      line += FileReadString(handle);
+   FileClose(handle);
+   return line;
+}
+
+void ProcessPendingFile(string filename, string line)
+{
+   FileDelete(g_fileDir + "to_ea\\" + filename, FILE_COMMON);
+   if(StringLen(line) > 0)
+      ProcessLine(line, true);
+}
+
 void PollRequestFiles()
 {
+   string filenames[];
+   int total = 0;
    string filename;
    long search = FileFindFirst(g_fileDir + "to_ea\\*.json", filename, FILE_COMMON);
-   if(search == INVALID_HANDLE) return;
-
-   do
+   if(search != INVALID_HANDLE)
    {
-      string path = g_fileDir + "to_ea\\" + filename;
-      int handle = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON);
-      if(handle != INVALID_HANDLE)
+      do
       {
-         string line = "";
-         while(!FileIsEnding(handle))
-            line += FileReadString(handle);
-         FileClose(handle);
-         FileDelete(path, FILE_COMMON);
-         if(StringLen(line) > 0)
-            ProcessLine(line, true);
+         if(total < MAX_PENDING_FILES)
+         {
+            ArrayResize(filenames, total + 1);
+            filenames[total] = filename;
+            total++;
+         }
+      }
+      while(FileFindNext(search, filename));
+      FileFindClose(search);
+   }
+
+   string lines[];
+   string commands[];
+   if(total > 0)
+   {
+      ArrayResize(lines, total);
+      ArrayResize(commands, total);
+      for(int i = 0; i < total; i++)
+      {
+         lines[i] = ReadWholeFile(g_fileDir + "to_ea\\" + filenames[i]);
+         commands[i] = JsonStringValue(lines[i], "command");
+      }
+
+      // Tier 1: order commands, uncapped — never delayed behind a big history fetch.
+      for(int i = 0; i < total; i++)
+         if(IsOrderCommand(commands[i]))
+            ProcessPendingFile(filenames[i], lines[i]);
+
+      // Tier 2: every other cheap read (account/symbol/tick/etc).
+      for(int i = 0; i < total; i++)
+         if(!IsOrderCommand(commands[i]) && !IsHistoryCommand(commands[i]))
+            ProcessPendingFile(filenames[i], lines[i]);
+   }
+
+   // Tier 3: push the latest ticks — cheap, and more useful fresh than
+   // stuck behind a big history batch.
+   MaybePushTicks();
+
+   // Tier 4: history requests, time-boxed; anything left over stays on
+   // disk (never deleted above) and is picked up again next cycle.
+   if(total > 0)
+   {
+      uint historyDeadline = GetTickCount() + HISTORY_TIME_BUDGET_MS;
+      for(int i = 0; i < total; i++)
+      {
+         if(!IsHistoryCommand(commands[i])) continue;
+         if(GetTickCount() >= historyDeadline) break;
+         ProcessPendingFile(filenames[i], lines[i]);
       }
    }
-   while(FileFindNext(search, filename));
-   FileFindClose(search);
 }
 
 void SendResponseFile(string id, string json)
 {
-   int handle = FileOpen(g_fileDir + "from_ea\\" + id + ".json", FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
-   if(handle == INVALID_HANDLE) return;
-   FileWriteString(handle, json);
+   AtomicWriteCommonFile(g_fileDir + "from_ea\\" + id + ".json", json);
+}
+
+//+------------------------------------------------------------------+
+//| Tick-cache push (file mode only): write only when bid/ask changed, |
+//| at most once a second per symbol, into one shared ticks.json so    |
+//| Python can read it instead of a request/response round trip per   |
+//| tick (this is what overloaded the file transport under load).     |
+//+------------------------------------------------------------------+
+int FindOrAddTickSymbol(string symbol)
+{
+   for(int i = 0; i < g_tickSymbolCount; i++)
+      if(g_tickSymbols[i] == symbol) return i;
+   if(g_tickSymbolCount >= MAX_TICK_SYMBOLS) return -1; // table full — skip silently rather than crash
+   g_tickSymbols[g_tickSymbolCount] = symbol;
+   g_tickBid[g_tickSymbolCount] = 0.0;
+   g_tickAsk[g_tickSymbolCount] = 0.0;
+   g_tickWrittenAt[g_tickSymbolCount] = 0;
+   g_tickSymbolCount++;
+   return g_tickSymbolCount - 1;
+}
+
+void MaybePushTicks()
+{
+   if(g_activeTransport != TRANSPORT_FILE) return;
+
+   bool anyChanged = false;
+   uint now = GetTickCount();
+   int total = SymbolsTotal(true); // Market Watch only
+   for(int s = 0; s < total; s++)
+   {
+      string symbol = SymbolName(s, true);
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick)) continue;
+
+      int idx = FindOrAddTickSymbol(symbol);
+      if(idx < 0) continue;
+
+      bool changed = (tick.bid != g_tickBid[idx] || tick.ask != g_tickAsk[idx]);
+      bool throttleOk = (now - g_tickWrittenAt[idx]) >= TICK_WRITE_THROTTLE_MS;
+      if(changed && throttleOk)
+      {
+         g_tickBid[idx] = tick.bid;
+         g_tickAsk[idx] = tick.ask;
+         g_tickWrittenAt[idx] = now;
+         anyChanged = true;
+      }
+   }
+
+   if(anyChanged)
+      WriteTicksFile();
+}
+
+void WriteTicksFile()
+{
+   string items = "";
+   for(int i = 0; i < g_tickSymbolCount; i++)
+   {
+      if(items != "") items += ",";
+      items += StringFormat("\"%s\":{\"bid\":%.5f,\"ask\":%.5f,\"time\":%d}",
+                             g_tickSymbols[i], g_tickBid[i], g_tickAsk[i], (int)TimeGMT());
+   }
+   AtomicWriteCommonFile(g_fileDir + "ticks.json", "{" + items + "}");
+}
+
+//+------------------------------------------------------------------+
+//| Atomic file writes (MAC-01a): write to a .tmp file, then FileMove  |
+//| it into place, so neither side ever reads a half-written file.     |
+//+------------------------------------------------------------------+
+bool AtomicWriteCommonFile(string path, string content)
+{
+   string tmpPath = path + ".tmp";
+   int handle = FileOpen(tmpPath, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(handle == INVALID_HANDLE)
+   {
+      Print("GoldBotBridge: could not open ", tmpPath, " for writing, error ", GetLastError());
+      return false;
+   }
+   FileWriteString(handle, content);
    FileClose(handle);
+
+   if(!FileMove(tmpPath, FILE_COMMON, path, FILE_COMMON | FILE_REWRITE))
+   {
+      Print("GoldBotBridge: atomic rename of ", tmpPath, " to ", path, " failed, error ", GetLastError());
+      FileDelete(tmpPath, FILE_COMMON);
+      return false;
+   }
+   return true;
 }
 
 //+------------------------------------------------------------------+
@@ -379,10 +658,11 @@ void DoCopyRates(string id, string params, bool viaFile)
    string symbol = JsonStringValue(params, "symbol");
    string timeframe = JsonStringValue(params, "timeframe");
    int count = (int)JsonNumberValue(params, "count");
+   int startPos = (int)JsonNumberValue(params, "start_pos"); // MAC-01a: chunked history fetches, 0 if omitted
    ENUM_TIMEFRAMES tf = TimeframeFromString(timeframe);
 
    MqlRates rates[];
-   int copied = CopyRates(symbol, tf, 0, count, rates);
+   int copied = CopyRates(symbol, tf, startPos, count, rates);
    string items = "";
    for(int i = 0; i < copied; i++)
    {

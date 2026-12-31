@@ -90,6 +90,10 @@ class TestProtocolEncoding:
         assert payload["type"] == "heartbeat"
         assert payload["account"] == {"login": 1, "balance": 100.0}
 
+    def test_heartbeat_carries_the_eas_self_reported_transport(self):
+        payload = decode_line(encode_line(Heartbeat(transport="file")))
+        assert payload["transport"] == "file"
+
     def test_request_is_stale_once_past_the_max_age(self):
         old_request = Request(command="account_info", ts=time.time() - 999)
         assert old_request.is_stale()
@@ -136,6 +140,31 @@ class TestBridgeServerConnection:
         server.start()
         with pytest.raises(BridgeNotConnectedError):
             server.call("account_info")
+
+    def test_active_transport_name_is_unknown_before_any_heartbeat(self):
+        transport = FakeTransport()
+        server = BridgeServer(transport, token=TOKEN)
+        server.start()
+        assert server.active_transport_name() == "unknown"
+
+    def test_active_transport_name_follows_the_eas_self_report(self):
+        server, transport = _connected_server()
+        transport.deliver(encode_line(Heartbeat(transport="file")))
+        assert server.active_transport_name() == "file"
+        transport.deliver(encode_line(Heartbeat(transport="socket")))
+        assert server.active_transport_name() == "socket"
+
+    def test_active_transport_name_prefers_a_composite_transports_own_view(self):
+        class FakeComposite(FakeTransport):
+            active_transport_name = "file"  # the composite transport's own property
+
+        transport = FakeComposite()
+        server = BridgeServer(transport, token=TOKEN)
+        server.start()
+        transport.deliver(encode_line(Heartbeat(transport="socket")))
+        # the EA self-reports "socket", but the composite transport's own
+        # view (which channel actually delivered the last line) wins
+        assert server.active_transport_name() == "file"
 
 
 class TestBridgeServerCalls:

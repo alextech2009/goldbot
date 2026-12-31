@@ -14,6 +14,23 @@ DEFAULTS = {
     # backend exists), mock elsewhere — see mt5/factory.py (MAC-01).
     "mt5_adapter": "auto",
     "mt5_eabridge_port": 53535,  # MAC-01a: the Python bridge server's TCP port; the EA dials out to it
+    # MAC-03: "auto" (the default) runs the socket and file transports at
+    # once — the EA retries the socket every 10s while it's on the file
+    # fallback and switches up automatically once it connects, and this
+    # side mirrors that by using whichever one is actually live
+    # (CompositeTransport). "socket"/"file" force one exclusively, mainly
+    # for testing or a build where raw sockets are known to be blocked
+    # outright (seen in practice on some Mac MT5 builds, error
+    # 4014/ERR_FUNCTION_NOT_ALLOWED even with WebRequest/DLL permissions
+    # granted).
+    "mt5_eabridge_transport": "auto",
+    # Needed whenever the file-fallback half of the transport might be
+    # used — i.e. for "auto" and "file", not just "file": the terminal's
+    # MQL5/Files/goldbot_bridge folder (FILE_COMMON — .../Common/Files/...),
+    # an absolute path on this machine. Blank until the setup wizard (or a
+    # user) fills it in; EABridgeClient raises a plain error if it's needed
+    # but still blank.
+    "mt5_eabridge_file_dir": "",
     # --- Risk engine (FR-RISK): configurable, but never past the hard
     # ceilings hardcoded in risk/constants.py.
     "risk_max_risk_pct": 2.0,  # FR-RISK-03

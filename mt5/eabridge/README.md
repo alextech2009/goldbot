@@ -42,14 +42,54 @@ will keep retrying once a second until GoldBot is up.
    - `InpMaxLotSize` — the EA's own hard cap, independent of GoldBot's risk
      engine (MAC-05).
 4. On the "Common" tab, make sure "Allow Algo Trading" is checked.
-5. In MT5's Tools → Options → Expert Advisors, confirm "Allow DLL imports"
-   is **not** required (native `Socket*` functions don't need it) but that
-   algorithmic trading is enabled globally.
-6. If the socket connection can't be established (uncommon — usually a
-   local firewall), set `InpUseFileFallback = true` and re-attach. The EA
-   then reads/writes JSON files under
-   `<data folder>/MQL5/Files/goldbot_bridge/` instead of a socket, polled by
-   `transport_file.py`.
+5. In MT5's Tools → Options → Expert Advisors, tick **"Allow WebRequest
+   for listed URL"** and add `127.0.0.1` (or `http://127.0.0.1:53535`) to
+   the list, then restart MT5. MQL5 gates raw `Socket*` calls behind this
+   same allowlist: without it every connect fails with error 4014
+   (`ERR_FUNCTION_NOT_ALLOWED`). "Allow DLL imports" is not needed.
+6. Nothing else to choose: the EA always runs a hybrid transport. It tries
+   the socket first; if that fails it works over JSON files under
+   `MQL5/Files/goldbot_bridge/` (the **Common** Files folder, `FILE_COMMON`),
+   retries the socket every 10 s, and switches back up on its own once it
+   connects. The chart comment shows which one is live.
+
+### Transport notes
+
+- GoldBot's **EA bridge transport** setting defaults to `auto`: it listens
+  on the socket *and* watches the folder, so whichever the EA uses works.
+  `socket`/`file` force one only, for testing. With `file` forced, nothing
+  listens on the port, and the EA's socket retries fail with error 5272
+  (`ERR_NETSOCKET_TOOMANY_OPENED`) — on the Mac (Wine) build that's what a
+  refused connection looks like, not a real socket shortage.
+- **EA bridge file folder** must point at the Common Files folder. On the
+  Mac app it's inside the Wine prefix, whose user is `user`, not your macOS
+  name:
+  `~/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/users/user/AppData/Roaming/MetaQuotes/Terminal/Common/Files/goldbot_bridge`
+- Every file either side writes is written to a temp name and renamed, so
+  no one reads a half-written file. Each Python client takes only the
+  responses to its own request ids, so several clients sharing the folder
+  don't steal each other's answers.
+- In file mode the EA works in priority order each cycle: heartbeat (its
+  own 1 s cadence, first), order commands, other reads, a pushed
+  `ticks.json` (only on a bid/ask change, at most once a second per
+  symbol), then history requests, capped at 150 ms per cycle.
+- `copy_rates` takes a `start_pos`; GoldBot fetches in 500-bar chunks and
+  caches candles in SQLite (`eabridge_candle_cache.sqlite3` in the data
+  folder). Once a symbol/timeframe has enough depth cached, each refresh
+  asks only for the last 50 bars.
+
+### Load test (Exness demo, 2 symbols, full run_bot job set, 3 min each)
+
+| | Socket | File |
+|---|---|---|
+| Heartbeat gap (mean / p95 / max) | 1.12 / 1.25 / 1.39 s | 1.12 / 1.28 / 1.38 s |
+| Heartbeat gaps over 2 s | 0 | 0 |
+| Requests / failures | 776 / 0 | 291 / 0 (ticks read from `ticks.json`) |
+| `copy_rates` p50 / p95 / max | 175 / 246 / 320 ms | 209 / 455 / 672 ms |
+| `account_info` p50 / p95 / max | 245 / 259 / 357 ms | 246 / 473 / 499 ms |
+
+Latency on both is set mainly by the EA's 250 ms timer, which is how often
+it checks for work.
 
 ## Reliability rules (MAC-04), enforced independently on both sides
 
@@ -95,7 +135,7 @@ user's Exness demo account before the next one starts.
 | `symbol_info()` | `symbol_info` | Written — symbols/ticks group (step 2). |
 | `symbol_info_tick()` | `symbol_info_tick` | Written — symbols/ticks group (step 2). |
 | `market_book_add/get/release()` | *(n/a)* | Out of scope — not requested; GoldBot has no order-book feature. |
-| `copy_rates_from/from_pos/range()` | `copy_rates` | Written — candles group (step 3). Takes a timeframe + count, matching `copy_rates_from_pos`'s shape; a date-range variant can reuse the same command with extra params later if needed. |
+| `copy_rates_from/from_pos/range()` | `copy_rates` | Live-verified (step 3). Takes a timeframe, count and `start_pos`, matching `copy_rates_from_pos`'s shape; a date-range variant can reuse the same command with extra params later if needed. |
 | `copy_ticks_from/range()` | `copy_ticks` | Written — candles group (step 3). |
 | `orders_total()` | *(n/a)* | Not separate: it's `len(orders_get result)`. |
 | `orders_get()` | `orders_get` | Written — positions/orders/history group (step 4). |

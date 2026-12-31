@@ -89,6 +89,12 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("exec_trail_start_r", "Start trailing at (R)", "R multiple at which ATR trailing starts.", "float", min=0.1, max=10.0),
         SettingField("exec_trail_atr_mult", "Trailing distance (× ATR)", "How far behind price the trailing stop sits, in ATR.", "float", min=0.1, max=5.0),
     ]),
+    SettingGroup("Signals", "Trading mode and how a published signal is decided (SIG).", [
+        SettingField("trading_mode", "Trading mode", "Auto trade places orders on its own; Signals only generates signals for you to review without placing any order; Both does one and logs the other.", "choice",
+                     choices=[("signals_only", "Signals only"), ("auto", "Auto trade"), ("both", "Both")]),
+        SettingField("sig_min_confidence_pct", "Minimum confidence to publish (%)", "A signal with an AI opinion below this confidence isn't published at all. Doesn't apply to a pure price-action setup with no AI opinion yet.", "float", min=0.0, max=100.0),
+        SettingField("sig_expiry_minutes", "Signal expiry (minutes)", "How long a published signal stays active before it's marked expired.", "int", min=1, max=1440),
+    ]),
     SettingGroup("News & AI", "External news/calendar polling and the AI's call budget (FR-NEWS, FR-AI).", [
         SettingField("news_poll_minutes", "News poll interval (minutes)", "How often Finnhub headlines are fetched. Minimum 15.", "int", min=15, max=180),
         SettingField("news_calendar_poll_hours", "Calendar poll interval (hours)", "How often the economic calendar is refreshed.", "int", min=1, max=72),

@@ -43,6 +43,7 @@ real broker needed to try it out.*
 - [AI trade plans, briefings & news scoring](#ai-trade-plans-briefings--news-scoring)
 - [Dashboard, backtester & analytics](#dashboard-backtester--analytics)
 - [Candle reading (price action)](#candle-reading-price-action)
+- [Signals: trading mode and risk-status badges](#signals-trading-mode-and-risk-status-badges)
 - [Claude Code as an AI provider (personal)](#claude-code-as-an-ai-provider-personal)
 - [AI task routing, fallback, budget & web-search cross-check](#ai-task-routing-fallback-budget--web-search-cross-check)
 - [Security](#security)
@@ -70,6 +71,11 @@ real broker needed to try it out.*
   history/analytics.
 - **A backtesting engine** that replays the bot's real, unmodified strategy
   logic bar-by-bar against months of real MT5 price history.
+- **A trading-mode switch** — Auto trade (places orders itself, today's
+  default behaviour), Signals only (publishes a reviewable signal with a
+  GREEN/AMBER/RED risk badge instead of placing anything), or Both. Every
+  signal is sized and risk-checked exactly like a real order before it's
+  shown.
 - **Multi-account support**, a guided first-run setup wizard, database
   backups, and desktop/sound notifications.
 - **A built-in mock MT5 client** — develop, demo and explore the entire app
@@ -107,6 +113,7 @@ Core modules:
 | `risk/` | The non-bypassable risk engine |
 | `strategy/` | Signal generation, stop-loss/take-profit calculation |
 | `execution/` | Position sizing, order placement, trade management |
+| `signals/` | Trading-mode switch, published signals, risk-status badges |
 | `news/` | Live news + economic calendar ingestion and scoring |
 | `ai/` | Gemini-powered trade plans, briefings, headline analysis |
 | `analysis/` | Pre-trade impact preview, live open-trade risk, backtester stats |
@@ -279,6 +286,31 @@ D1 is a supported timeframe (`mt5.client.TIMEFRAMES`).
 - **History** and the **AI Report Card** pages show win rate and expectancy by previous-day type, with vs without a pattern, and AI mode vs Python-only — each says "not enough trades yet" below 10 trades rather than a misleading number.
 - The **Backtest** page runs with the day-type filters on and off and shows both, so you can see what they changed.
 - **Yesterday & Today** page (and a small Overview card): the last 10 days as mini daily candles with day-type badges, yesterday's recap, the hour layer, the energy meter, key levels, recent patterns, and a plain-English paragraph on how yesterday traded (written by Python for now; the AI-written version arrives in a later phase).
+
+## Signals: trading mode and risk-status badges
+
+By default the bot still trades on its own ("Auto trade" mode, unchanged
+from earlier phases — upgrading never silently changes this). Switch
+**trading mode** on the Overview or Settings page to change that:
+
+- **Auto trade** — places orders itself (today's default).
+- **Signals only** — never places an order on its own; instead, every
+  trade-worthy setup is published to the **Signals** page as a `Signal`
+  with its entry/SL/target(s), suggested size, and a **GREEN/AMBER/RED**
+  risk-status badge — the same sizing and 21-rule risk-engine preview a
+  real order would go through, computed before anything is shown. A
+  fresh install starts here.
+- **Both** — places the order *and* publishes the signal for reference.
+
+A signal expires automatically after a configurable number of minutes
+(Settings) if nothing is done with it, and can be cancelled manually from
+the Signals page. Manual Buy/Sell and the trading mode itself are
+unaffected by each other — trading mode only governs the bot's own
+automated decisions.
+
+This is the foundation for the fuller Signals feature (multi-target
+trades, outcome tracking, "Take this trade", and a news-based early exit)
+planned for later phases.
 
 ## Claude Code as an AI provider (personal)
 

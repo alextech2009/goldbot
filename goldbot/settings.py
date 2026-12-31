@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "risk",
     "strategy",
     "execution",
+    "signals",
     "news",
     "ai",
     "analysis",

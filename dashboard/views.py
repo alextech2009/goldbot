@@ -71,10 +71,14 @@ from news.symbols import CANONICAL_SYMBOLS
 from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
+from signals.models import Signal as SignalsSignal
+from signals.models import SignalEvent
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
 from strategy.models import Signal
 from strategy.sltp import compute_sl_tp
+
+TRADING_MODE_LABELS = {"signals_only": "Signals only", "auto": "Auto trade", "both": "Both"}
 
 
 class OverviewView(LoginRequiredMixin, TemplateView):
@@ -84,6 +88,9 @@ class OverviewView(LoginRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         active_symbols = get_setting("active_symbols")
         context["active_symbols"] = active_symbols
+        trading_mode = get_setting("trading_mode")  # SIG-01
+        context["trading_mode"] = trading_mode
+        context["trading_mode_label"] = TRADING_MODE_LABELS.get(trading_mode, trading_mode)
         # PA-12 mini-card: yesterday's day type and today's energy per
         # symbol, straight from the stored summary (never computed here).
         context["pa_cards"] = [
@@ -265,6 +272,30 @@ class TradeView(LoginRequiredMixin, View):
             messages.error(request, "Unknown action.")
 
         return redirect(reverse("dashboard:trade"))
+
+
+class SignalsView(LoginRequiredMixin, View):
+    """SIG-03/04/10/11/12's Active tab: signals.pipeline.publish_signal_from_pipeline
+    writes the rows here; this only reads and offers a manual Cancel escape
+    hatch (also doubles as a way out of the duplicate-guard window).
+    """
+
+    template_name = "dashboard/signals.html"
+
+    def get(self, request):
+        context = {
+            "active_signals": SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets"),
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request):
+        signal_id = request.POST.get("signal_id")
+        sig = get_object_or_404(SignalsSignal, id=signal_id, status="active")
+        sig.status = "cancelled"
+        sig.save(update_fields=["status"])
+        SignalEvent.objects.create(signal=sig, event_type="cancelled", detail="Cancelled from the Signals page.")
+        messages.success(request, f"Cancelled the {sig.get_direction_display()} {sig.symbol} signal.")
+        return redirect(reverse("dashboard:signals"))
 
 
 class NewsView(LoginRequiredMixin, TemplateView):

@@ -1,0 +1,115 @@
+"""SIG-03/04/05/10/11/12: publishes a `signals.Signal` from a trade-worthy
+strategy decision, called from `execution.pipeline.consider_new_trade`
+when `trading_mode` is "signals_only" or "both" (never for a manual
+trade — SIG-01 governs only the bot's own automated decisions).
+
+Reuses the exact same sizing (`execution.sizing.calculate_volume`) and
+risk-engine preview (`analysis.trade_impact.analyze_trade`, which already
+implements SIG-11's GREEN/AMBER/RED verdict logic verbatim) the bot
+always runs before a real order — nothing here is a second, looser gate.
+"""
+
+from datetime import timedelta
+
+from django.utils import timezone
+
+from analysis.trade_impact import analyze_trade
+from core.settings_store import get_setting
+from execution.sizing import calculate_volume
+from news.scoring import compute_news_score
+from news.symbols import canonical_symbol
+from risk.context_builder import load_settings as load_risk_settings
+from risk.engine import risk_budget_usd
+from signals.models import Signal, SignalEvent, SignalTarget
+from strategy.models import Signal as StrategyDecisionLog
+
+
+def _log_skip(symbol, reason, *, direction, pa_context):
+    """Mirrors execution.pipeline._log_signal's decision-log entry without
+    importing that module back (it already imports this one).
+    """
+    StrategyDecisionLog.objects.create(symbol=symbol, reason=reason, direction=direction or "", pa_context=pa_context)
+
+
+def _already_published_recently(symbol: str, direction: str, *, now, window_minutes: int) -> bool:
+    """A minimal duplicate/spam guard (not SIG-13/14's full "genuinely
+    different setups" logic, a later phase) — without even this floor,
+    run_bot's ~15-second loop would publish a fresh row every cycle for
+    as long as the same setup holds.
+    """
+    window_start = now - timedelta(minutes=window_minutes)
+    return Signal.objects.filter(symbol=symbol, direction=direction, created_at__gte=window_start).exists()
+
+
+def publish_signal_from_pipeline(
+    mt5_client, signal, confidence, provider, *, mode: str, trade=None, now=None, news_blackout_active=False,
+):
+    """`signal` is a strategy.engine.SignalResult that already took a
+    trade (`signal.took_trade` is True). Returns the created Signal, or
+    None if nothing was published (every skip reason is still logged to
+    the existing strategy decision log, same as a real order's skip
+    reasons are).
+    """
+    now = now or timezone.now()
+    window_minutes = get_setting("sig_expiry_minutes")
+
+    min_confidence = get_setting("sig_min_confidence_pct")
+    if confidence is not None and confidence < min_confidence:
+        _log_skip(
+            signal.symbol, f"AI confidence {confidence:.0f}% is below the {min_confidence:.0f}% publish minimum.",
+            direction=signal.direction, pa_context=signal.pa_context,
+        )
+        return None
+
+    if _already_published_recently(signal.symbol, signal.direction, now=now, window_minutes=window_minutes):
+        return None
+
+    symbol_info = next((s for s in mt5_client.symbols_get() if s.name == signal.symbol), None)
+    account = mt5_client.account_info()
+    if symbol_info is None:
+        return None
+    budget = risk_budget_usd(account.balance, load_risk_settings())
+    sl_distance = abs(signal.entry_price - signal.sl_price)
+    volume, size_message = calculate_volume(
+        budget, sl_distance, symbol_info.tick_value,
+        symbol_info.volume_min, symbol_info.volume_max, symbol_info.volume_step, symbol_info.point,
+    )
+    if volume is None:
+        _log_skip(signal.symbol, size_message, direction=signal.direction, pa_context=signal.pa_context)
+        return None
+
+    result = analyze_trade(
+        symbol=signal.symbol, direction=signal.direction, entry_price=signal.entry_price,
+        sl_price=signal.sl_price, tp_price=signal.tp_price, volume=volume,
+        news_blackout_active=news_blackout_active, now=now,
+    )
+    if not result.available:
+        _log_skip(
+            signal.symbol, "Not enough cached account/market data yet to assess a signal's risk status.",
+            direction=signal.direction, pa_context=signal.pa_context,
+        )
+        return None
+
+    canonical = canonical_symbol(signal.symbol)
+    news_score = (
+        compute_news_score(canonical, now=now, half_life_hours=get_setting("news_score_half_life_hours"))
+        if canonical else None
+    )
+    status = "active" if result.verdict != "RED" else "rejected"
+
+    created = Signal.objects.create(
+        symbol=signal.symbol, direction=signal.direction, entry_price=signal.entry_price, sl_price=signal.sl_price,
+        confidence_pct=confidence, provider=provider, reason=signal.reason, news_score=news_score,
+        pa_context=signal.pa_context, risk_status=result.verdict, risk_reason=result.verdict_reason,
+        risk_checks=[{"rule_id": c.rule_id, "passed": c.passed, "message": c.message} for c in result.risk_checks],
+        money=result.money, suggested_volume=volume, status=status,
+        expires_at=now + timedelta(minutes=window_minutes), mode=mode, trade=trade,
+    )
+    SignalTarget.objects.create(
+        signal=created, target_index=1, price=signal.tp_price, close_pct=100.0,
+        r_multiple=result.money.get("reward_risk"), lot=volume,
+    )
+    SignalEvent.objects.create(
+        signal=created, event_type="created", detail=f"Published with risk status {result.verdict}.",
+    )
+    return created

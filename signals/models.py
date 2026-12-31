@@ -1,0 +1,114 @@
+from django.db import models
+
+# Every status the lifecycle will eventually use (SIG-16), listed up front
+# so a later phase can start producing one without a migration just to add
+# a choice (Django doesn't enforce `choices` at the DB level). This phase
+# only ever produces active -> expired/cancelled, or rejected directly —
+# entry_triggered/tp*_hit/sl_hit/stopped_*/ambiguous need "Take this
+# trade" (a later phase) and outcome tracking first.
+STATUS_CHOICES = [
+    ("active", "Active"),
+    ("entry_triggered", "Entry triggered"),
+    ("tp1_hit", "TP1 hit"),
+    ("tp2_hit", "TP2 hit"),
+    ("tp3_hit", "TP3 hit"),
+    ("sl_hit", "SL hit"),
+    ("stopped_breakeven", "Stopped at breakeven"),
+    ("stopped_tp1", "Stopped at TP1"),
+    ("expired", "Expired"),
+    ("cancelled", "Cancelled"),
+    ("rejected", "Rejected"),
+    ("ambiguous", "Ambiguous"),
+]
+
+RISK_STATUS_CHOICES = [("GREEN", "Green"), ("AMBER", "Amber"), ("RED", "Red")]
+
+MODE_CHOICES = [
+    ("signals_only", "Signals only"),
+    ("auto", "Auto trade"),
+    ("both", "Both"),
+]
+
+
+class Signal(models.Model):
+    """A published trading idea (SIG-03/04/05) — distinct from
+    `strategy.models.Signal`, which logs every strategy decision or skip
+    and is unrelated to this feature despite the name. Created from the
+    same strategy pipeline that would otherwise place an order
+    (`execution.pipeline.consider_new_trade`), after the same sizing and
+    risk-engine preview the bot always runs (`signals.pipeline`).
+    """
+
+    DIRECTION_CHOICES = [("buy", "Buy"), ("sell", "Sell")]
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    symbol = models.CharField(max_length=20, db_index=True)
+    direction = models.CharField(max_length=4, choices=DIRECTION_CHOICES)
+    entry_price = models.FloatField()
+    sl_price = models.FloatField()
+    # AI confidence/provider as of creation time (ai.models.TradePlan's
+    # latest fresh row for this symbol) — null/blank when there was no AI
+    # opinion yet, a pure price-action setup (FR-STRAT-05 already
+    # auto-passes that case).
+    confidence_pct = models.FloatField(null=True, blank=True)
+    provider = models.CharField(max_length=30, blank=True)
+    reason = models.TextField()
+    news_score = models.FloatField(null=True, blank=True)  # news.scoring.compute_news_score, -100..100
+    # PA-13's shape (strategy.pa_filters.build_pa_context), or None.
+    pa_context = models.JSONField(null=True, blank=True)
+
+    # SIG-10/11/12: analysis.trade_impact.analyze_trade()'s result, stored
+    # as of creation time (a signal's risk status is a snapshot, not
+    # re-evaluated live).
+    risk_status = models.CharField(max_length=5, choices=RISK_STATUS_CHOICES)
+    risk_reason = models.TextField()
+    risk_checks = models.JSONField(default=list)  # [{rule_id, passed, message}]
+    money = models.JSONField(default=dict)  # analysis.money_view.money_view's dict
+
+    suggested_volume = models.FloatField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active", db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    # The trading_mode setting at creation time, for later stats (not
+    # necessarily today's setting) — "both" signals are also placed as a
+    # real trade, linked below.
+    mode = models.CharField(max_length=15, choices=MODE_CHOICES)
+    trade = models.ForeignKey("journal.Trade", null=True, blank=True, on_delete=models.SET_NULL, related_name="signals")
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class SignalTarget(models.Model):
+    """One take-profit target (SIG-04). Exactly one row per Signal this
+    phase (`target_index=1`, `close_pct=100`) — the multi-target split
+    (SIG-06/07) is a later phase; the model's shape is introduced now so
+    that phase doesn't need a schema change.
+    """
+
+    signal = models.ForeignKey(Signal, on_delete=models.CASCADE, related_name="targets")
+    target_index = models.PositiveSmallIntegerField()
+    price = models.FloatField()
+    close_pct = models.FloatField()
+    r_multiple = models.FloatField(null=True, blank=True)
+    lot = models.FloatField()
+    reached = models.BooleanField(default=False)
+    reached_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["signal", "target_index"]
+
+
+class SignalEvent(models.Model):
+    """A lifecycle status-change log (SIG-16's audit trail) — "created",
+    "expired", "cancelled" this phase; "tp1_hit" etc. once outcome
+    tracking and "Take this trade" exist.
+    """
+
+    signal = models.ForeignKey(Signal, on_delete=models.CASCADE, related_name="events")
+    created_at = models.DateTimeField(auto_now_add=True)
+    event_type = models.CharField(max_length=30)
+    detail = models.TextField(blank=True)
+    price = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]

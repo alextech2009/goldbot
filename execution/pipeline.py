@@ -24,6 +24,7 @@ from risk.audit import record_risk_check_result
 from risk.context_builder import build_context as build_risk_context
 from risk.context_builder import load_settings as load_risk_settings
 from risk.engine import TradeRequest, evaluate_trade, risk_budget_usd
+from signals.pipeline import publish_signal_from_pipeline
 from strategy.context_builder import build_context as build_strategy_context
 from strategy.engine import SignalResult, evaluate_signal
 from strategy.models import Signal
@@ -38,15 +39,19 @@ def _news_ai_inputs(symbol: str, now):
     to what strategy.context_builder.build_context expects — kept here
     (the orchestration layer) rather than in strategy/ or news/, so neither
     of those needs to know about the other (FR-STRAT-02/05/10).
+
+    `provider` (which AI, if any, produced `bias`/`confidence`) is used
+    only by signals.pipeline (SIG-05) — kept alongside the rest here since
+    it comes from the exact same freshness-checked TradePlan lookup.
     """
     canonical = canonical_symbol(symbol)
     if canonical is None:
-        return False, None, None, None, None
+        return False, None, None, None, None, ""
 
     blackout = news_blackout_active(canonical, now)
 
     plan = TradePlan.objects.filter(symbol=canonical).order_by("-created_at").first()
-    bias, confidence, ai_sl, ai_tp = None, None, None, None
+    bias, confidence, ai_sl, ai_tp, provider = None, None, None, None, ""
     if plan is not None:
         staleness_minutes = get_setting("ai_briefing_interval_minutes") * 2
         if (now - plan.created_at).total_seconds() <= staleness_minutes * 60:
@@ -54,7 +59,8 @@ def _news_ai_inputs(symbol: str, now):
             confidence = plan.confidence_pct
             ai_sl = plan.suggested_sl_price
             ai_tp = plan.suggested_tp_price
-    return blackout, bias, confidence, ai_sl, ai_tp
+            provider = plan.provider
+    return blackout, bias, confidence, ai_sl, ai_tp, provider
 
 
 def _log_signal(
@@ -134,14 +140,18 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
     """Runs strategy -> sizing -> risk -> order for one symbol.
 
     Returns the Trade opened, or None if nothing was opened (every case
-    still logs a Signal with the reason).
+    still logs a Signal with the reason). SIG-01: for the bot's own
+    automated decisions (never for a manual trade, which always places
+    directly), `trading_mode` picks whether this places a real order
+    ("auto"/"both"), only publishes a signals.Signal ("signals_only"/
+    "both"), or both.
     """
     if get_setting("bot_paused") and not is_manual:
         _log_signal(symbol, "Bot is paused — not considering new trades.")
         return None
 
     now = now or timezone.now()
-    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs(symbol, now)
+    blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
         news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
@@ -151,7 +161,16 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
         _log_signal(symbol, signal.reason, direction=signal.direction, pa_context=signal.pa_context)
         return None
 
-    return _execute_signal(mt5_client, signal, is_manual=is_manual, now=now, news_blackout_active=blackout)
+    mode = "auto" if is_manual else get_setting("trading_mode")
+    trade = None
+    if mode in ("auto", "both"):
+        trade = _execute_signal(mt5_client, signal, is_manual=is_manual, now=now, news_blackout_active=blackout)
+    if not is_manual and mode in ("signals_only", "both"):
+        publish_signal_from_pipeline(
+            mt5_client, signal, confidence, provider, mode=mode, trade=trade, now=now,
+            news_blackout_active=blackout,
+        )
+    return trade
 
 
 def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
@@ -162,7 +181,7 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
     blackout, which applies to manual trades too.
     """
     now = now or timezone.now()
-    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs(symbol, now)
+    blackout, bias, confidence, ai_sl, ai_tp, _provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
         news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,

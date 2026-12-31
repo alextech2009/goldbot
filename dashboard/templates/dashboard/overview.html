@@ -13,6 +13,13 @@
   </div>
   <div id="reconnect-banner" class="card stale-banner" style="display:none;"></div>
 
+  <div class="card" style="margin-bottom:16px;display:flex;align-items:center;gap:10px;">
+    <span class="text-muted">Trading mode:</span>
+    <span class="badge badge-{{ trading_mode }}">{{ trading_mode_label }}</span>
+    <a href="{% url 'dashboard:signals' %}" style="font-size:0.8rem;">Signals &rarr;</a>
+    <a href="{% url 'dashboard:settings' %}" style="font-size:0.8rem;">Change in Settings &rarr;</a>
+  </div>
+
   <div class="ticker-bar card" id="ticker-bar">
     {% for symbol in active_symbols %}
       <div class="ticker-item" data-symbol="{{ symbol }}">

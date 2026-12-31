@@ -15,6 +15,7 @@
       <div class="sidebar-brand">GoldBot</div>
       <a href="{% url 'dashboard:overview' %}" class="{% if request.resolver_match.url_name == 'overview' %}active{% endif %}">Overview</a>
       <a href="{% url 'dashboard:trade' %}">Trade</a>
+      <a href="{% url 'dashboard:signals' %}">Signals</a>
       <a href="{% url 'dashboard:news' %}">News</a>
       <a href="{% url 'dashboard:briefing' %}">Briefing</a>
       <a href="{% url 'dashboard:history' %}">History &amp; Analytics</a>

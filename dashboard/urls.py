@@ -11,6 +11,7 @@ PLACEHOLDER_PAGES = [
 urlpatterns = [
     path("", views.OverviewView.as_view(), name="overview"),
     path("trade/", views.TradeView.as_view(), name="trade"),
+    path("signals/", views.SignalsView.as_view(), name="signals"),
     path("news/", views.NewsView.as_view(), name="news"),
     path("briefing/", views.BriefingView.as_view(), name="briefing"),
     path("history/", views.HistoryView.as_view(), name="history"),

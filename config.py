@@ -91,6 +91,14 @@ DEFAULTS = {
     "exec_trail_start_r": 1.5,  # FR-EXEC-03
     "exec_trail_atr_mult": 1.0,  # FR-EXEC-03
     "bot_paused": False,  # FR-EXEC-05
+    # --- Signals (SIG). "signals_only" is the fresh-install default
+    # (SIG-02); an upgrade migration (signals/migrations) explicitly
+    # overrides this to "auto" for any install that already had a
+    # dashboard user, so existing auto-trading behaviour never silently
+    # changes.
+    "trading_mode": "signals_only",  # SIG-01/02
+    "sig_min_confidence_pct": 60.0,  # SIG section 11
+    "sig_expiry_minutes": 60,  # SIG-05/section 11
     # --- News & calendar (FR-NEWS). API keys are stored encrypted — see
     # core/secrets_store.py — and default to "" (feature skips quietly,
     # per "External services" in the README, until a key is set).

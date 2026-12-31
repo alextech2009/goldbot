@@ -8,14 +8,15 @@ import pytest
 from django.utils import timezone
 
 from ai.models import TradePlan
-from core.models import NotificationEvent
+from core.models import AccountSnapshot, NotificationEvent, Tick
 from core.settings_store import set_setting
 from execution.pipeline import _news_ai_inputs, consider_new_trade, execute_manual_trade
 from journal.models import Trade
-from marketdata.models import CandleBar
+from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import RETCODE_NO_MONEY
 from mt5.mock_client import MockMT5Client
 from news.models import CalendarEvent
+from signals.models import Signal as SignalsSignal
 from strategy.engine import SignalResult
 from strategy.models import Signal
 
@@ -54,6 +55,27 @@ def seed_small_atr_candles(symbol="EURUSDm", timeframe="M15", count=20):
         for i in range(count)
     ]
     CandleBar.objects.bulk_create(rows)
+
+
+def seed_analysis_cache(symbol="EURUSDm"):
+    """SIG-10/11/12's risk-status preview (analysis.trade_impact.analyze_trade,
+    called from signals.pipeline) needs this cached data to be available at
+    all — without it, publish_signal_from_pipeline skips cleanly rather
+    than publishing a Signal, which these trading_mode tests don't want.
+    """
+    AccountSnapshot.objects.update_or_create(
+        pk=1, defaults={
+            "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
+            "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
+        },
+    )
+    SymbolSpec.objects.update_or_create(
+        symbol=symbol, defaults={
+            "point": 0.00001, "contract_size": 100000.0, "tick_value": 1.0, "trade_stops_level": 50,
+            "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01,
+        },
+    )
+    Tick.objects.create(symbol=symbol, bid=1.0500, ask=1.0501)
 
 
 def buy_signal(**overrides):
@@ -105,6 +127,7 @@ def test_account_too_small_for_the_stop_skips_without_a_trade():
 def test_risk_engine_rejection_skips_without_a_trade():
     client = connected_client()
     seed_small_atr_candles()
+    set_setting("trading_mode", "auto")
     set_setting("risk_kill_switch_locked", True)
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
         trade = consider_new_trade(client, "EURUSDm")
@@ -116,6 +139,7 @@ def test_risk_engine_rejection_skips_without_a_trade():
 def test_order_rejected_by_mt5_skips_without_a_trade():
     client = connected_client()
     seed_small_atr_candles()
+    set_setting("trading_mode", "auto")
     client.force_next_order_result(RETCODE_NO_MONEY)
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
         trade = consider_new_trade(client, "EURUSDm")
@@ -127,6 +151,7 @@ def test_order_rejected_by_mt5_skips_without_a_trade():
 def test_successful_trade_is_opened_and_logged():
     client = connected_client()
     seed_small_atr_candles()
+    set_setting("trading_mode", "auto")
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
         trade = consider_new_trade(client, "EURUSDm")
 
@@ -146,6 +171,62 @@ def test_successful_trade_is_opened_and_logged():
     assert positions[0].sl == 1.0490
 
     assert NotificationEvent.objects.filter(kind="trade_opened", symbol="EURUSDm").exists()
+
+
+# --- trading_mode (SIG-01) — critical: signals_only must never place an order ---
+
+def test_auto_mode_places_a_trade_and_publishes_no_signal():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("trading_mode", "auto")
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is not None
+    assert Trade.objects.count() == 1
+    assert SignalsSignal.objects.count() == 0
+
+
+def test_signals_only_mode_publishes_a_signal_and_places_no_trade():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("trading_mode", "signals_only")
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is None
+    assert Trade.objects.count() == 0
+    assert SignalsSignal.objects.count() == 1
+    sig = SignalsSignal.objects.first()
+    assert sig.symbol == "EURUSDm"
+    assert sig.mode == "signals_only"
+    assert sig.trade is None
+
+
+def test_both_mode_places_a_trade_and_publishes_a_signal():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("trading_mode", "both")
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is not None
+    assert Trade.objects.count() == 1
+    assert SignalsSignal.objects.count() == 1
+    sig = SignalsSignal.objects.first()
+    assert sig.mode == "both"
+    assert sig.trade == trade
+
+
+def test_manual_trade_ignores_trading_mode_and_always_places_directly():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("trading_mode", "signals_only")
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm", is_manual=True)
+    assert trade is not None
+    assert SignalsSignal.objects.count() == 0
 
 
 # --- execute_manual_trade() — FR-EXEC-04 ------------------------------------
@@ -180,14 +261,14 @@ def test_manual_trade_with_no_atr_history_logs_and_skips():
 # --- _news_ai_inputs() — feeds FR-STRAT-02/05/10 and FR-RISK-15 -------------
 
 def test_news_ai_inputs_for_unrecognized_symbol():
-    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("GBPJPYm", timezone.now())
-    assert (blackout, bias, confidence, ai_sl, ai_tp) == (False, None, None, None, None)
+    blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs("GBPJPYm", timezone.now())
+    assert (blackout, bias, confidence, ai_sl, ai_tp, provider) == (False, None, None, None, None, "")
 
 
 def test_news_ai_inputs_with_no_calendar_or_trade_plan():
-    blackout, bias, confidence, ai_sl, ai_tp = _news_ai_inputs("EURUSDm", timezone.now())
+    blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs("EURUSDm", timezone.now())
     assert blackout is False
-    assert (bias, confidence, ai_sl, ai_tp) == (None, None, None, None)
+    assert (bias, confidence, ai_sl, ai_tp, provider) == (None, None, None, None, "")
 
 
 def test_news_ai_inputs_detects_blackout_from_calendar():
@@ -201,17 +282,18 @@ def test_news_ai_inputs_detects_blackout_from_calendar():
 
 
 def test_news_ai_inputs_maps_fresh_trade_plan():
-    TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
-    _blackout, bias, confidence, _ai_sl, _ai_tp = _news_ai_inputs("EURUSDm", timezone.now())
+    TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s", provider="gemini")
+    _blackout, bias, confidence, _ai_sl, _ai_tp, provider = _news_ai_inputs("EURUSDm", timezone.now())
     assert bias == "buy"
     assert confidence == 75.0
+    assert provider == "gemini"
 
 
 def test_news_ai_inputs_ignores_a_stale_trade_plan():
     TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=75.0, reason="r", scenario="s")
     stale_future = timezone.now() + timezone.timedelta(hours=10)  # well past the staleness window
-    _blackout, bias, confidence, _ai_sl, _ai_tp = _news_ai_inputs("EURUSDm", stale_future)
-    assert (bias, confidence) == (None, None)
+    _blackout, bias, confidence, _ai_sl, _ai_tp, provider = _news_ai_inputs("EURUSDm", stale_future)
+    assert (bias, confidence, provider) == (None, None, "")
 
 
 def test_news_blackout_rejects_a_manual_trade_via_fr_risk_15():

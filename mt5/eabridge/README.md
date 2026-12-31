@@ -148,9 +148,9 @@ user's Exness demo account before the next one starts.
 | `order_calc_margin()` | `order_calc_margin` | Written — margin/profit/check group (step 5). |
 | `order_calc_profit()` | `order_calc_profit` | Written — margin/profit/check group (step 5). |
 | `order_check()` | `order_check` | Written — margin/profit/check group (step 5). |
-| `order_send()` (open) | `order_send` | Written — order_send group (step 6). |
-| `order_send()` (SL/TP modify) | `order_modify` | Written — order_send group (step 6). |
-| `order_send()` (close/partial close) | `position_close` | Written — order_send group (step 6). |
+| `order_send()` (open) | `order_send` | Live-verified (step 6): 0.01 lot XAUUSDm buy with SL/TP on the Exness demo, retcode 10009. The EA's own refusals were checked too: no SL → -3, 5 lots over the 1.0 cap → -4. |
+| `order_send()` (SL/TP modify) | `order_modify` | Live-verified (step 6): SL moved on the open position, retcode 10009, new SL read back from `positions_get`. |
+| `order_send()` (close/partial close) | `position_close` | Live-verified (step 6) for a full close, retcode 10009. Partial close written, not yet live-tested. |
 
 Update the "Status" column to "Live-verified" as each build-order step
 passes its manual check against the real terminal.

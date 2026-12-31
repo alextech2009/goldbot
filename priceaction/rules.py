@@ -7,7 +7,7 @@ trade results (PA-13).
 DAY_SECONDS = 86400
 ADR_PERIOD = 20  # days averaged for the average daily range
 MIN_DAYS_FOR_LABEL = ADR_PERIOD + 1  # a day plus the 20 before it
-LAST_DAYS_SHOWN = 5
+LAST_DAYS_SHOWN = 10
 
 # Day types (PA-01)
 STRONG_RANGE_ADR = 1.2
@@ -53,3 +53,8 @@ DEFAULT_ROUND_STEP_ATR = 10  # unknown symbols: a round step of ~10 H1 ATRs, rou
 ENERGY_MIN_DAY_FRACTION = 0.10  # earlier than this, today's pace says nothing
 ENERGY_BELOW_NORMAL = 35
 ENERGY_ABOVE_NORMAL = 65
+
+# PA-09 / PA-10 (strategy use)
+TARGET_MAX_R = 3.0  # a key level farther than this many R is not "the next target"; use the reward multiple
+CHOPPY_EXTRA_ADX = 5.0  # "regime filter clearly passes" = ADX at least adx_min + this
+SNAPSHOT_MAX_AGE_SECONDS = 1800  # a stored summary older than this is not used for decisions

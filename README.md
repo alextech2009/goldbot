@@ -257,14 +257,24 @@ immediately but only loosen starting the next trading day.
 
 Python measures the candles; the AI only reads the short summary, never raw candles. Every 15 minutes `run_bot` rebuilds one summary per symbol (stored as `PriceActionSnapshot`) from the cached candles. Everything is fixed rules with named thresholds in `priceaction/rules.py`, and a layer without enough data says "unavailable" instead of guessing.
 
-- **Day layer (D1):** the last 5 completed days labelled strong bull/bear, reversal bull/bear, choppy, sluggish or normal, against the 20-day average daily range (ADR).
+- **Day layer (D1):** the last 10 completed days labelled strong bull/bear, reversal bull/bear, choppy, sluggish or normal, against the 20-day average daily range (ADR).
 - **Hour layer (H1):** structure over the last 8 hours (HH/HL, LH/LL, mixed), whether bodies are growing or shrinking, overlap, and distance from yesterday's levels.
 - **Entry layer (M15/M5):** pullback to the EMA20 in the trend direction and rejection wicks.
 - **Key levels:** yesterday and day-before high/low/close, week high/low, Asian range, round numbers.
 - **Patterns:** engulfing, pin bar, inside bar, doji, three strong candles, reported only within 0.3 x ATR of a key level.
 - **Energy meter (0-100):** today's range so far against the ADR for this time of day.
 
-D1 is now a supported timeframe (`mt5.client.TIMEFRAMES`). Using the summary in the strategy and on the dashboard comes in the next phase.
+D1 is a supported timeframe (`mt5.client.TIMEFRAMES`).
+
+### Using it: stops/targets, day-type filters, Python-only mode
+
+- **Structure-based SL/TP:** the stop stays swing + 0.2x ATR (1-3x ATR band); the target is the nearest key level ahead of price if it clears 1.5R, else 2R.
+- **Day-type filters** (Settings, each switchable, on by default): after a strong trend day, a counter-trend trade needs high AI confidence; after a reversal day, H1 and M15 must both have flipped; on a sluggish day the target is capped at the nearer level (or skipped if that's too close); on a choppy day it skips unless the trend-strength filter clearly passes.
+- **Python-only mode** (Settings): trade on candles + trend + the calendar blackout only, with the AI's news vote treated as neutral — lets you compare with-AI vs without.
+- Every signal and trade stores the price-action context it was decided with (previous day type, hour structure, energy, patterns, python-only, which filter blocked it, if any) in a `pa_context` field.
+- **History** and the **AI Report Card** pages show win rate and expectancy by previous-day type, with vs without a pattern, and AI mode vs Python-only — each says "not enough trades yet" below 10 trades rather than a misleading number.
+- The **Backtest** page runs with the day-type filters on and off and shows both, so you can see what they changed.
+- **Yesterday & Today** page (and a small Overview card): the last 10 days as mini daily candles with day-type badges, yesterday's recap, the hour layer, the energy meter, key levels, recent patterns, and a plain-English paragraph on how yesterday traded (written by Python for now; the AI-written version arrives in a later phase).
 
 ## Security
 

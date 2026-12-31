@@ -53,6 +53,8 @@ from marketdata.models import CandleBar, SymbolSpec
 from news.calendar_meaning import meaning_for_event
 from news.models import CalendarEvent, Headline, NewsScoreSnapshot
 from news.symbols import CANONICAL_SYMBOLS
+from priceaction.models import PriceActionSnapshot
+from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
@@ -65,7 +67,65 @@ class OverviewView(LoginRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["active_symbols"] = get_setting("active_symbols")
+        active_symbols = get_setting("active_symbols")
+        context["active_symbols"] = active_symbols
+        # PA-12 mini-card: yesterday's day type and today's energy per
+        # symbol, straight from the stored summary (never computed here).
+        context["pa_cards"] = [
+            {"symbol": symbol, "summary": snap.summary}
+            for symbol in active_symbols
+            for snap in [PriceActionSnapshot.objects.filter(symbol=symbol).first()]
+            if snap is not None
+        ]
+        return context
+
+
+def _day_mini_candles(days: list) -> list:
+    """Turns the last N day_features dicts (priceaction.days.day_features)
+    into percentage positions a fixed-height CSS strip can draw directly —
+    a tiny daily candle chart (PA-12), scaled to the shown days' own range.
+    """
+    if not days:
+        return []
+    top = max(d["high"] for d in days)
+    bottom = min(d["low"] for d in days)
+    span = (top - bottom) or 1.0
+    out = []
+    for d in days:
+        body_top = max(d["open"], d["close"])
+        body_bottom = min(d["open"], d["close"])
+        out.append({
+            "label": d["label"],
+            "wick_top_pct": round((top - d["high"]) / span * 100, 1),
+            "wick_height_pct": round((d["high"] - d["low"]) / span * 100, 1),
+            "body_top_pct": round((top - body_top) / span * 100, 1),
+            "body_height_pct": max(round((body_top - body_bottom) / span * 100, 1), 2),
+            "bullish": d["close"] >= d["open"],
+        })
+    return out
+
+
+class YesterdayTodayView(LoginRequiredMixin, TemplateView):
+    """PA-12: the stored Phase-12/13 price-action summary for one symbol —
+    yesterday's recap, the last 10 days as day-type badges, the hour
+    layer, the energy meter, key levels and recent patterns. Read-only:
+    the summary itself is always computed by run_bot (priceaction.jobs).
+    """
+
+    template_name = "dashboard/yesterday_today.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        active_symbols = get_setting("active_symbols")
+        symbol = self.request.GET.get("symbol") or (active_symbols[0] if active_symbols else "")
+        context["active_symbols"] = active_symbols
+        context["selected_symbol"] = symbol
+        snapshot = PriceActionSnapshot.objects.filter(symbol=symbol).first()
+        context["snapshot"] = snapshot
+        summary = snapshot.summary if snapshot else None
+        context["summary"] = summary
+        day = (summary or {}).get("day") or {}
+        context["day_candles"] = _day_mini_candles(day.get("days", [])) if day.get("available") else []
         return context
 
 
@@ -287,6 +347,12 @@ class HistoryView(LoginRequiredMixin, View):
             "r_multiple_bars": _bar_chart_data(
                 {f"{r}R": count for r, count in summary["r_multiple_histogram"].items()}
             ),
+            # PA-13: win rate/expectancy by previous-day type, pattern
+            # presence and AI-mode vs Python-only — proof the price-action
+            # layer (or going without AI) is actually helping, not a guess.
+            "pa_stats_by_day_type": stats_by_day_type(trades),
+            "pa_stats_by_pattern": stats_by_pattern_presence(trades),
+            "pa_stats_by_mode": stats_by_mode(trades),
         }
         return render(request, self.template_name, context)
 
@@ -307,6 +373,9 @@ class AiReportCardView(LoginRequiredMixin, TemplateView):
         context["calibration_buckets"] = calibration_buckets()
         context["scenario_accuracy"] = scenario_accuracy()
         context["call_budget"] = call_budget_status()
+        # PA-11/PA-13: AI mode vs Python-only, so "is the AI actually
+        # helping" has a real answer next to the AI-specific figures above.
+        context["pa_stats_by_mode"] = stats_by_mode(Trade.objects.all())
         return context
 
 

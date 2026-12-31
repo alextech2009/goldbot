@@ -14,6 +14,7 @@ urlpatterns = [
     path("news/", views.NewsView.as_view(), name="news"),
     path("briefing/", views.BriefingView.as_view(), name="briefing"),
     path("history/", views.HistoryView.as_view(), name="history"),
+    path("yesterday-today/", views.YesterdayTodayView.as_view(), name="yesterday_today"),
     path("ai-report-card/", views.AiReportCardView.as_view(), name="ai_report_card"),
     path("backtest/", views.BacktestView.as_view(), name="backtest"),
     path("accounts/", views.AccountsView.as_view(), name="accounts"),

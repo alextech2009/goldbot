@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 from execution.sizing import calculate_volume
 from marketdata.indicators import atr
+from priceaction.history import SummaryCache
 from strategy.context import StrategyContext
 from strategy.engine import evaluate_signal
 
@@ -86,20 +87,30 @@ def _manage_and_maybe_close(position: dict, m5_bar, m15_slice: list, settings: d
 
 
 def run_backtest(symbol: str, h1_bars: list, m15_bars: list, m5_bars: list, settings: dict, *,
-                  starting_balance: float = 1000.0) -> dict:
+                  starting_balance: float = 1000.0, d1_bars: list | None = None,
+                  pa_filters: bool = True, canonical: str | None = None) -> dict:
     """`settings` carries both strategy settings (session_start, adx_min,
     etc. — same keys as StrategyContext.settings) and symbol/execution
     settings: point, contract_size, tick_value, volume_min, volume_max,
     volume_step, spread_points, commission_per_lot, max_risk_pct,
     exec_breakeven_r, exec_trail_start_r, exec_trail_atr_mult.
+
+    PA-13: pass `d1_bars` to recompute the price-action summary bar by bar
+    (priceaction.history.SummaryCache, no look-ahead) and feed it to the
+    strategy layer exactly like live trading does. `pa_filters=False` runs
+    with the identical summary available but every PA-10 filter/TP rule
+    switched off (see strategy.pa_filters._enabled) — the two runs let the
+    backtest page show filters-on vs filters-off (PA-13). With no
+    `d1_bars`, behaviour is exactly the pre-Phase-13 backtest.
     """
-    settings = {**settings, "symbol": symbol}
+    settings = {**settings, "symbol": symbol, "pa_filters_on": pa_filters}
     balance = starting_balance
     equity_curve = []
     closed_trades = []
     open_position = None
+    pa_cache = SummaryCache(symbol, canonical) if d1_bars else None
 
-    h1_idx, m15_idx = 0, 0
+    h1_idx, m15_idx, d1_idx = 0, 0, 0
     point = settings["point"]
     spread_price = settings["spread_points"] * point
 
@@ -109,6 +120,9 @@ def run_backtest(symbol: str, h1_bars: list, m15_bars: list, m5_bars: list, sett
             h1_idx += 1
         while m15_idx + 1 < len(m15_bars) and m15_bars[m15_idx + 1].time <= t:
             m15_idx += 1
+        if d1_bars:
+            while d1_idx + 1 < len(d1_bars) and d1_bars[d1_idx + 1].time <= t:
+                d1_idx += 1
 
         h1_slice = h1_bars[:h1_idx + 1]
         m15_slice = m15_bars[:m15_idx + 1]
@@ -125,10 +139,15 @@ def run_backtest(symbol: str, h1_bars: list, m15_bars: list, m5_bars: list, sett
         if open_position is None and len(m15_slice) >= MIN_M15_BARS and len(h1_slice) >= MIN_H1_BARS:
             bid = m5_bar.close
             ask = bid + spread_price
+            pa = None
+            if pa_cache is not None:
+                pa = pa_cache.at(
+                    d1=d1_bars[:d1_idx + 1], h1=h1_slice, m15=m15_slice, m5=m5_slice, now_ts=t, price=bid,
+                )
             ctx = StrategyContext(
                 symbol=symbol, now=now, bid=bid, ask=ask, spread_points=settings["spread_points"],
                 point=point, h1_candles=h1_slice, m15_candles=m15_slice, m5_candles=m5_slice,
-                settings=settings,
+                pa=pa, settings=settings,
             )
             result = evaluate_signal(ctx)
             if result.took_trade:

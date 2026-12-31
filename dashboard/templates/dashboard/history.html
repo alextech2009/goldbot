@@ -62,6 +62,71 @@
     {% endif %}
   </div>
 
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Price action: does it help? (PA-13)</h2>
+    <p class="text-muted">Win rate and average R by what the price-action summary showed when each trade opened. A row needs at least 10 trades before it shows a number.</p>
+    <h3>By previous day's type</h3>
+    {% if pa_stats_by_day_type %}
+      <table class="data-table">
+        <thead><tr><th>Previous day</th><th>Trades</th><th>Win rate</th><th>Avg R</th></tr></thead>
+        <tbody>
+          {% for label, s in pa_stats_by_day_type.items %}
+            <tr>
+              <td>{{ label }}</td>
+              <td>{{ s.count }}</td>
+              {% if s.available %}
+                <td>{{ s.win_rate_pct|floatformat:1 }}%</td>
+                <td>{{ s.expectancy_r|floatformat:2 }}R</td>
+              {% else %}
+                <td colspan="2" class="text-muted">{{ s.reason }}</td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No trades with a stored price-action context yet.</p>
+    {% endif %}
+
+    <h3>Pattern at a key level vs none</h3>
+    <table class="data-table">
+      <thead><tr><th></th><th>Trades</th><th>Win rate</th><th>Avg R</th></tr></thead>
+      <tbody>
+        {% for label, s in pa_stats_by_pattern.items %}
+          <tr>
+            <td>{{ label }}</td>
+            <td>{{ s.count }}</td>
+            {% if s.available %}
+              <td>{{ s.win_rate_pct|floatformat:1 }}%</td>
+              <td>{{ s.expectancy_r|floatformat:2 }}R</td>
+            {% else %}
+              <td colspan="2" class="text-muted">{{ s.reason }}</td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <h3>AI mode vs Python-only (PA-11)</h3>
+    <table class="data-table">
+      <thead><tr><th></th><th>Trades</th><th>Win rate</th><th>Avg R</th></tr></thead>
+      <tbody>
+        {% for label, s in pa_stats_by_mode.items %}
+          <tr>
+            <td>{{ label }}</td>
+            <td>{{ s.count }}</td>
+            {% if s.available %}
+              <td>{{ s.win_rate_pct|floatformat:1 }}%</td>
+              <td>{{ s.expectancy_r|floatformat:2 }}R</td>
+            {% else %}
+              <td colspan="2" class="text-muted">{{ s.reason }}</td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
   <div class="card">
     <h2 style="margin-top:0;">Trades</h2>
     {% if trades %}

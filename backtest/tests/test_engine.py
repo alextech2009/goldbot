@@ -80,6 +80,25 @@ def test_a_clear_uptrend_with_a_pullback_opens_and_can_close_a_trade():
         assert trade.direction in ("buy", "sell")
 
 
+def test_runs_with_a_d1_feed_and_pa_filters_on_and_off():
+    # D1 feed is optional and must not change behaviour on its own: with
+    # PA-10 filters off the trade count must match the no-D1 baseline.
+    h1_bars = _uptrend_bars(400, 3600, step=1.0, wiggle=2.0)
+    m15_bars = _uptrend_bars(400, 900, step=0.5, wiggle=1.0)
+    m5_bars = _uptrend_bars(2000, 300, step=0.2, wiggle=0.6)
+    d1_bars = _uptrend_bars(40, 86400, start=1800.0, step=20.0, wiggle=15.0)
+
+    baseline = run_backtest("XAUUSDm", h1_bars, m15_bars, m5_bars, SETTINGS)
+    with_pa_off = run_backtest(
+        "XAUUSDm", h1_bars, m15_bars, m5_bars, SETTINGS, d1_bars=d1_bars, pa_filters=False, canonical="XAUUSD",
+    )
+    with_pa_on = run_backtest(
+        "XAUUSDm", h1_bars, m15_bars, m5_bars, SETTINGS, d1_bars=d1_bars, pa_filters=True, canonical="XAUUSD",
+    )
+    assert len(with_pa_off["trades"]) == len(baseline["trades"])
+    assert len(with_pa_on["equity_curve"]) == len(baseline["equity_curve"])
+
+
 def _position(direction="buy", entry=2650.0, sl=2640.0, tp=2670.0):
     return {
         "direction": direction, "entry_price": entry, "sl": sl, "tp": tp, "volume": 0.1,

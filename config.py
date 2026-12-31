@@ -76,6 +76,12 @@ DEFAULTS = {
     "strategy_sl_fallback_atr_mult": 1.5,  # FR-STRAT-09
     "strategy_tp_reward_mult": 2.0,  # FR-STRAT-09
     "strategy_tp_min_r": 1.5,  # FR-STRAT-09
+    "strategy_python_only": False,  # PA-11: trade on candles + trend + calendar, no AI
+    "strategy_pa_filter_strong_day": True,  # PA-10
+    "strategy_pa_filter_reversal_day": True,
+    "strategy_pa_filter_sluggish_day": True,
+    "strategy_pa_filter_choppy_day": True,
+    "strategy_pa_strong_day_min_conf": 75.0,
     # --- Execution (FR-EXEC)
     "exec_magic_number": 20260001,  # FR-EXEC-02
     "exec_breakeven_r": 1.0,  # FR-EXEC-03

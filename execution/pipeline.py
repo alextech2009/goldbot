@@ -27,6 +27,7 @@ from risk.engine import TradeRequest, evaluate_trade, risk_budget_usd
 from strategy.context_builder import build_context as build_strategy_context
 from strategy.engine import SignalResult, evaluate_signal
 from strategy.models import Signal
+from strategy.pa_filters import build_pa_context
 from strategy.sltp import resolve_sl_tp
 
 _BIAS_TO_DIRECTION = {"bullish": "buy", "bearish": "sell", "neutral": None}
@@ -56,10 +57,14 @@ def _news_ai_inputs(symbol: str, now):
     return blackout, bias, confidence, ai_sl, ai_tp
 
 
-def _log_signal(symbol, reason, direction=None, entry_price=None, sl_price=None, tp_price=None, took_trade=False):
+def _log_signal(
+    symbol, reason, direction=None, entry_price=None, sl_price=None, tp_price=None, took_trade=False,
+    pa_context=None,
+):
     return Signal.objects.create(
         symbol=symbol, reason=reason, direction=direction or "",
         entry_price=entry_price, sl_price=sl_price, tp_price=tp_price, took_trade=took_trade,
+        pa_context=pa_context,
     )
 
 
@@ -81,7 +86,7 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
         symbol_info.volume_min, symbol_info.volume_max, symbol_info.volume_step, symbol_info.point,
     )
     if volume is None:
-        _log_signal(symbol, size_message, direction=signal.direction)
+        _log_signal(symbol, size_message, direction=signal.direction, pa_context=signal.pa_context)
         return None
 
     risk_ctx = build_risk_context(
@@ -97,7 +102,7 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
     record_risk_check_result(symbol, risk_result)
     if not risk_result.passed:
         reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.rejections)
-        _log_signal(symbol, f"REJECTED by risk engine — {reasons}", direction=signal.direction)
+        _log_signal(symbol, f"REJECTED by risk engine — {reasons}", direction=signal.direction, pa_context=signal.pa_context)
         return None
 
     order_result = mt5_client.order_send(
@@ -105,17 +110,19 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
         magic=get_setting("exec_magic_number"), comment="goldbot" if not is_manual else "goldbot-manual",
     )
     if not order_result.success:
-        _log_signal(symbol, f"Order failed: {order_result.message}", direction=signal.direction)
+        _log_signal(symbol, f"Order failed: {order_result.message}", direction=signal.direction, pa_context=signal.pa_context)
         return None
 
     trade = Trade.objects.create(
         ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
         open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
         initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
+        pa_context=signal.pa_context,
     )
     _log_signal(
         symbol, "Trade opened." if not is_manual else "Manual trade opened.", direction=signal.direction,
         took_trade=True, entry_price=signal.entry_price, sl_price=signal.sl_price, tp_price=signal.tp_price,
+        pa_context=signal.pa_context,
     )
     notify(
         "trade_opened", f"{signal.direction.upper()} {symbol} opened at {signal.entry_price:.5g}.", symbol=symbol,
@@ -141,7 +148,7 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
     )
     signal = evaluate_signal(strategy_ctx)
     if not signal.took_trade:
-        _log_signal(symbol, signal.reason, direction=signal.direction)
+        _log_signal(symbol, signal.reason, direction=signal.direction, pa_context=signal.pa_context)
         return None
 
     return _execute_signal(mt5_client, signal, is_manual=is_manual, now=now, news_blackout_active=blackout)
@@ -162,12 +169,13 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
     )
     entry_price = strategy_ctx.ask if direction == "buy" else strategy_ctx.bid
     sl, tp, note = resolve_sl_tp(strategy_ctx, direction, entry_price)
+    pa_context = build_pa_context(strategy_ctx, None)
     if sl is None:
-        _log_signal(symbol, "Not enough ATR history to size a stop loss.", direction=direction)
+        _log_signal(symbol, "Not enough ATR history to size a stop loss.", direction=direction, pa_context=pa_context)
         return None
 
     signal = SignalResult(
         symbol=symbol, direction=direction, reason="Manual trade." + (f" {note}" if note else ""),
-        entry_price=entry_price, sl_price=sl, tp_price=tp,
+        entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
     )
     return _execute_signal(mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout)

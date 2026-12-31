@@ -74,3 +74,15 @@ class TestJob:
 
     def test_symbol_without_candles_is_skipped(self):
         assert refresh_price_action(["XAUUSDm"]) == 0
+
+
+def test_narrative_is_a_plain_sentence_and_json_safe():
+    d1, h1, m15, m5 = _inputs()
+    s = build_summary("XAUUSDm", "XAUUSD", d1=d1, h1=h1, m15=m15, m5=m5, now_ts=NOW, price=2305.0)
+    assert isinstance(s["narrative"], str) and len(s["narrative"]) > 10
+    json.dumps(s)
+
+
+def test_narrative_says_unavailable_on_short_data():
+    s = build_summary("XAUUSDm", "XAUUSD", d1=[], h1=[], m15=[], m5=[], now_ts=NOW, price=2305.0)
+    assert "not enough" in s["narrative"].lower()

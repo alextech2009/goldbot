@@ -364,3 +364,65 @@ def test_evaluate_signal_no_trade_when_sl_tp_cannot_be_sized():
 
     assert result.direction is None
     assert not result.took_trade
+
+
+# --- PA-10/PA-13: price-action filters wired into evaluate_signal ----------
+
+def test_evaluate_signal_blocked_by_a_pa_direction_filter():
+    with (
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "sell"})),
+    ):
+        ctx = make_ctx(pa={"day": {"available": True, "yesterday": {"label": "strong_bull"}}, "levels": {}})
+        result = engine.evaluate_signal(ctx)
+
+    assert result.direction is None
+    assert result.pa_context["filter_blocked"] == "strong_day"
+    assert result.pa_context["prev_day_type"] == "strong_bull"
+
+
+def test_evaluate_signal_records_pa_context_on_a_full_trade():
+    with (
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_07_spread_filter", return_value=(True, "ok", {})),
+    ):
+        ctx = make_ctx(
+            m15_candles=_pullback_m15_candles(),
+            pa={"day": {"available": True, "yesterday": {"label": "normal"}}, "levels": {}},
+        )
+        result = engine.evaluate_signal(ctx)
+
+    assert result.took_trade
+    assert result.pa_context["prev_day_type"] == "normal"
+    assert result.pa_context["filter_blocked"] is None
+
+
+def test_evaluate_signal_skips_when_sluggish_target_is_too_close():
+    with (
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_07_spread_filter", return_value=(True, "ok", {})),
+    ):
+        m15 = _pullback_m15_candles()
+        ctx = make_ctx(
+            m15_candles=m15,
+            pa={
+                "day": {"available": True, "yesterday": {"label": "sluggish"}},
+                "levels": {"y_high": 2650.31},  # just barely ahead of the 2650.3 ask, far below 1.5R
+            },
+        )
+        result = engine.evaluate_signal(ctx)
+
+    assert result.direction is None
+    assert result.pa_context["filter_blocked"] == "sluggish_day"

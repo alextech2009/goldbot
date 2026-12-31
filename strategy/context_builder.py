@@ -7,6 +7,9 @@ from django.utils import timezone
 
 from core.settings_store import get_setting
 from marketdata.models import CandleBar
+from news.symbols import canonical_symbol
+from priceaction import rules as pa_rules
+from priceaction.models import PriceActionSnapshot
 from strategy.context import StrategyContext
 
 _SETTING_KEYS = [
@@ -15,6 +18,8 @@ _SETTING_KEYS = [
     "pullback_atr_mult", "rsi_overbought", "rsi_oversold",
     "sl_swing_buffer_atr_mult", "sl_min_atr_mult", "sl_max_atr_mult", "sl_fallback_atr_mult",
     "tp_reward_mult", "tp_min_r", "news_confidence_min_pct", "sltp_mode",
+    "python_only", "pa_filter_strong_day", "pa_filter_reversal_day",
+    "pa_filter_sluggish_day", "pa_filter_choppy_day", "pa_strong_day_min_conf",
 ]
 
 
@@ -29,6 +34,23 @@ def _recent_candles(symbol: str, timeframe: str, count: int):
     rows = list(CandleBar.objects.filter(symbol=symbol, timeframe=timeframe).order_by("-time")[:count])
     rows.reverse()
     return rows
+
+
+def load_pa_summary(symbol: str, now) -> dict | None:
+    """The stored Phase-12 summary (PA-09..11), or None if there is none
+    yet or it's gone stale — every PA rule then simply doesn't apply, and
+    behaviour is exactly as before Phase 13.
+    """
+    canonical = canonical_symbol(symbol)
+    if canonical is None:
+        return None
+    snap = PriceActionSnapshot.objects.filter(symbol=symbol).first()
+    if snap is None:
+        return None
+    age = (now - snap.computed_at).total_seconds()
+    if age > pa_rules.SNAPSHOT_MAX_AGE_SECONDS:
+        return None
+    return snap.summary
 
 
 def build_context(
@@ -47,6 +69,8 @@ def build_context(
         raise ValueError(f"Unknown symbol {symbol!r}")
     tick = mt5_client.symbol_info_tick(symbol)
     spread_points = (tick.ask - tick.bid) / symbol_info.point if symbol_info.point else 0.0
+    settings = load_strategy_settings()
+    python_only = bool(settings.get("python_only"))
 
     return StrategyContext(
         symbol=symbol,
@@ -59,9 +83,11 @@ def build_context(
         m15_candles=_recent_candles(symbol, "M15", 150),
         m5_candles=_recent_candles(symbol, "M5", 10),
         news_blackout_active=news_blackout_active,
-        news_bias=news_bias,
-        news_confidence_pct=news_confidence_pct,
-        ai_suggested_sl=ai_suggested_sl,
-        ai_suggested_tp=ai_suggested_tp,
-        settings=load_strategy_settings(),
+        news_bias=None if python_only else news_bias,
+        news_confidence_pct=None if python_only else news_confidence_pct,
+        ai_suggested_sl=None if python_only else ai_suggested_sl,
+        ai_suggested_tp=None if python_only else ai_suggested_tp,
+        pa=load_pa_summary(symbol, now),
+        python_only=python_only,
+        settings=settings,
     )

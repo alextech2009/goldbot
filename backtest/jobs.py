@@ -15,6 +15,7 @@ from backtest.models import BacktestRun
 from core.settings_store import get_setting
 from journal.analytics import trade_summary
 from marketdata.models import SymbolSpec
+from news.symbols import canonical_symbol
 from strategy.context_builder import load_strategy_settings
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 BARS_PER_MONTH_H1 = 30 * 24
 BARS_PER_MONTH_M15 = 30 * 24 * 4
 BARS_PER_MONTH_M5 = 30 * 24 * 12
+BARS_PER_MONTH_D1 = 30
 WALK_FORWARD_SPLIT = 0.7  # first 70% in-sample, last 30% out-of-sample
 
 
@@ -66,22 +68,35 @@ def _run_one(run: BacktestRun, mt5_client, *, now=None) -> dict:
     h1_bars = list(mt5_client.copy_rates(run.symbol, "H1", months * BARS_PER_MONTH_H1))
     m15_bars = list(mt5_client.copy_rates(run.symbol, "M15", months * BARS_PER_MONTH_M15))
     m5_bars = list(mt5_client.copy_rates(run.symbol, "M5", months * BARS_PER_MONTH_M5))
+    # +40 days so the ADR(20) lookback (PA-01) is already warmed up at the
+    # start of the requested window, not just from the window's own bars.
+    d1_bars = list(mt5_client.copy_rates(run.symbol, "D1", months * BARS_PER_MONTH_D1 + 40))
+    canonical = canonical_symbol(run.symbol)
 
-    raw = run_backtest(run.symbol, h1_bars, m15_bars, m5_bars, settings)
-    trades = raw["trades"]
+    def _one(pa_filters: bool) -> dict:
+        raw = run_backtest(
+            run.symbol, h1_bars, m15_bars, m5_bars, settings,
+            d1_bars=d1_bars, pa_filters=pa_filters, canonical=canonical,
+        )
+        trades = raw["trades"]
+        split_index = int(len(trades) * WALK_FORWARD_SPLIT)
+        return raw, {
+            "starting_balance": raw["starting_balance"],
+            "ending_balance": raw["ending_balance"],
+            "equity_curve": raw["equity_curve"],
+            "overall": _json_safe_summary(trade_summary(trades)),
+            "in_sample": _json_safe_summary(trade_summary(trades[:split_index])),
+            "out_of_sample": _json_safe_summary(trade_summary(trades[split_index:])),
+        }
 
-    split_index = int(len(trades) * WALK_FORWARD_SPLIT)
-    in_sample = trades[:split_index]
-    out_of_sample = trades[split_index:]
+    _, filters_on = _one(pa_filters=True)
+    _, filters_off = _one(pa_filters=False)
 
-    return {
-        "starting_balance": raw["starting_balance"],
-        "ending_balance": raw["ending_balance"],
-        "equity_curve": raw["equity_curve"],
-        "overall": _json_safe_summary(trade_summary(trades)),
-        "in_sample": _json_safe_summary(trade_summary(in_sample)),
-        "out_of_sample": _json_safe_summary(trade_summary(out_of_sample)),
-    }
+    # PA-13: the backtester runs with the PA-10 filters on and off so the
+    # Backtest page can show both side by side. "filters_on" is also kept
+    # at the top level (starting_balance/overall/...) so the pre-Phase-13
+    # dashboard template keeps working unchanged.
+    return {**filters_on, "pa_available": bool(d1_bars), "filters_on": filters_on, "filters_off": filters_off}
 
 
 def process_pending_backtests(mt5_client, *, now=None) -> bool:

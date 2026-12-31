@@ -14,6 +14,10 @@ class Signal(models.Model):
     sl_price = models.FloatField(null=True, blank=True)
     tp_price = models.FloatField(null=True, blank=True)
     took_trade = models.BooleanField(default=False)
+    # PA-13: prev_day_type, hour_structure, energy, patterns, python_only,
+    # filter_blocked — see strategy.pa_filters.build_pa_context. None when
+    # there was no fresh price-action summary at decision time.
+    pa_context = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

@@ -82,6 +82,25 @@ def test_tp_uses_closer_key_level_when_it_still_clears_min_r():
     assert tp < entry + 5.0 * (entry - sl)
 
 
+def test_tp_uses_a_real_pa_level_when_fresh_summary_available():
+    closes = [100 + i for i in range(15)]  # one-directional run, no swing point
+    ctx = _ctx(closes, tp_reward_mult=5.0, tp_min_r=1.0)
+    ctx.pa = {"levels": {"y_high": closes[-1] + 3.0}}  # closer than the 5R default, still >= 1R
+    entry = closes[-1]
+    _sl, tp = compute_sl_tp(ctx, "buy", entry)
+    assert tp == closes[-1] + 3.0
+
+
+def test_pa_level_too_close_for_min_r_is_ignored():
+    closes = [100 + i for i in range(15)]
+    ctx = _ctx(closes, tp_reward_mult=5.0, tp_min_r=4.0)
+    sl, _ = compute_sl_tp(ctx, "buy", closes[-1])
+    sl_distance = closes[-1] - sl
+    ctx.pa = {"levels": {"y_high": closes[-1] + 0.1 * sl_distance}}  # far below 4R
+    _sl2, tp = compute_sl_tp(ctx, "buy", closes[-1])
+    assert tp == closes[-1] + 5.0 * sl_distance  # unchanged default
+
+
 # --- FR-STRAT-10: AI level clamping -----------------------------------------
 
 _RUN_CLOSES = [100 + i for i in range(15)]  # one-directional run, used only for its ATR

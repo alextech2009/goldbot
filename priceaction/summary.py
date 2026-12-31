@@ -71,6 +71,41 @@ def _energy_line(energy: dict) -> str:
     return f"energy: {energy['energy']}/100 ({energy['label']}; today's range {energy['today_range_adr']}x ADR)"
 
 
+def _narrative(days: dict, hours: dict, energy: dict, patterns: list) -> str:
+    """PA-12: one Python-written paragraph, "how yesterday traded and what
+    it suggests for today" — a plain-English stand-in for the AI's version
+    (Phase 14/15 plugs into this same slot; this phase needs no AI key).
+    """
+    if not days.get("available"):
+        return "Not enough daily history yet to say how yesterday traded."
+
+    y = days["yesterday"]
+    label = y["label"].replace("_", " ")
+    parts = [f"Yesterday was a {label} day, closing in the {y['close_zone']} of its range."]
+
+    if label in ("strong bull", "strong bear"):
+        direction = "up" if "bull" in label else "down"
+        parts.append(f"That kind of day often keeps pulling {direction} the next day too, so a trade against it wants a strong reason.")
+    elif label.startswith("reversal"):
+        parts.append("A late reversal like that can mark a turning point, but it needs today's hours to confirm the new direction before trusting it.")
+    elif label == "choppy":
+        parts.append("A choppy day like that tends to repeat — today may be one to trade smaller or skip.")
+    elif label == "sluggish":
+        parts.append("A quiet day like that usually means nearer targets, not a big move.")
+
+    if hours.get("available"):
+        parts.append(f"So far today the hourly candles show {hours['structure']} structure with bodies {hours['body_trend']}.")
+
+    if energy.get("available") and energy.get("energy") is not None:
+        parts.append(f"Today's range is already {energy['today_range_adr']}x the average day, which reads as {energy['label']}.")
+
+    if patterns:
+        kinds = sorted({p['type'].replace('_', ' ') for p in patterns})
+        parts.append(f"Recent patterns at a key level: {', '.join(kinds)}.")
+
+    return " ".join(parts)
+
+
 def build_summary(symbol: str, canonical: str, *, d1, h1, m15, m5, now_ts: float, price: float) -> dict:
     h1_done = completed(h1, TIMEFRAME_SECONDS["H1"], now_ts)
     m15_done = completed(m15, TIMEFRAME_SECONDS["M15"], now_ts)
@@ -106,4 +141,5 @@ def build_summary(symbol: str, canonical: str, *, d1, h1, m15, m5, now_ts: float
             "levels": _levels_line(levels),
             "energy": _energy_line(energy),
         },
+        "narrative": _narrative(days, hours, energy, patterns),
     }

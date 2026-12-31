@@ -81,3 +81,53 @@ def test_build_context_settings_has_every_expected_key():
     ctx = build_context(client, "XAUUSDm")
     for key in ("session_start", "adx_min", "pullback_atr_mult", "sl_min_atr_mult", "tp_reward_mult"):
         assert key in ctx.settings
+
+
+# --- PA-09..11: the price-action summary and Python-only mode -------------
+
+def test_build_context_has_no_pa_without_a_stored_snapshot():
+    client = connected_client()
+    ctx = build_context(client, "XAUUSDm")
+    assert ctx.pa is None
+    assert ctx.python_only is False
+
+
+def test_build_context_loads_a_fresh_snapshot():
+    from django.utils import timezone
+
+    from priceaction.models import PriceActionSnapshot
+
+    PriceActionSnapshot.objects.create(symbol="XAUUSDm", computed_at=timezone.now(), summary={"day": {"available": False}})
+    client = connected_client()
+    ctx = build_context(client, "XAUUSDm")
+    assert ctx.pa == {"day": {"available": False}}
+
+
+def test_build_context_ignores_a_stale_snapshot():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from priceaction.models import PriceActionSnapshot
+
+    stale = timezone.now() - timedelta(hours=1)
+    PriceActionSnapshot.objects.create(symbol="XAUUSDm", computed_at=stale, summary={"day": {"available": True}})
+    client = connected_client()
+    ctx = build_context(client, "XAUUSDm")
+    assert ctx.pa is None
+
+
+def test_build_context_python_only_blanks_the_news_and_ai_inputs():
+    from core.settings_store import set_setting
+
+    set_setting("strategy_python_only", True)
+    client = connected_client()
+    ctx = build_context(
+        client, "XAUUSDm", news_bias="buy", news_confidence_pct=90.0,
+        ai_suggested_sl=2600.0, ai_suggested_tp=2700.0,
+    )
+    assert ctx.python_only is True
+    assert ctx.news_bias is None
+    assert ctx.news_confidence_pct is None
+    assert ctx.ai_suggested_sl is None
+    assert ctx.ai_suggested_tp is None

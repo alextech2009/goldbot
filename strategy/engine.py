@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from marketdata.indicators import adx, atr, atr_series, ema, percentile_rank, rsi
+from strategy.pa_filters import apply_sluggish_cap, build_pa_context, check_direction_filters
 from strategy.sltp import resolve_sl_tp
 
 
@@ -38,6 +39,7 @@ class SignalResult:
     entry_price: float | None = None
     sl_price: float | None = None
     tp_price: float | None = None
+    pa_context: dict | None = None  # PA-13: day type/hour/energy/patterns/python-only at decision time
 
     @property
     def took_trade(self) -> bool:
@@ -196,6 +198,12 @@ def evaluate_signal(ctx) -> SignalResult:
         return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
     direction = data["direction"]
 
+    passed, reason, blocked_by = check_direction_filters(ctx, direction)
+    if not passed:
+        return SignalResult(
+            symbol=ctx.symbol, direction=None, reason=reason, pa_context=build_pa_context(ctx, blocked_by),
+        )
+
     passed, reason, _ = check_strat_05_news_agreement(ctx, direction)
     if not passed:
         return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
@@ -211,10 +219,19 @@ def evaluate_signal(ctx) -> SignalResult:
     entry_price = ctx.ask if direction == "buy" else ctx.bid
     sl, tp, note = resolve_sl_tp(ctx, direction, entry_price)
     if sl is None:
-        return SignalResult(symbol=ctx.symbol, direction=None, reason="Not enough ATR history to size a stop loss.")
+        return SignalResult(
+            symbol=ctx.symbol, direction=None, reason="Not enough ATR history to size a stop loss.",
+            pa_context=build_pa_context(ctx, None),
+        )
+
+    tp, skip_reason = apply_sluggish_cap(ctx, direction, entry_price, sl, tp)
+    if skip_reason:
+        return SignalResult(
+            symbol=ctx.symbol, direction=None, reason=skip_reason, pa_context=build_pa_context(ctx, "sluggish_day"),
+        )
 
     reason = "All strategy layers agree." + (f" {note}" if note else "")
     return SignalResult(
         symbol=ctx.symbol, direction=direction, reason=reason,
-        entry_price=entry_price, sl_price=sl, tp_price=tp,
+        entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=build_pa_context(ctx, None),
     )

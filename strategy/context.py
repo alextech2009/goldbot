@@ -32,4 +32,10 @@ class StrategyContext:
     ai_suggested_sl: float | None = None  # FR-STRAT-10, only used in "ai_levels" SL/TP mode
     ai_suggested_tp: float | None = None
 
+    # PA-09..11: the price-action summary (priceaction.summary.build_summary)
+    # or None when there isn't a fresh one — every PA rule then simply does
+    # not apply and the strategy behaves exactly as before.
+    pa: dict | None = None
+    python_only: bool = False  # PA-11, recorded with every signal/trade
+
     settings: dict = field(default_factory=dict)

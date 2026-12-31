@@ -39,6 +39,33 @@
     </div>
   </div>
 
+  {% if pa_cards %}
+    <div class="card" style="margin-bottom:16px;">
+      <h3 style="margin-top:0;">Yesterday &amp; today <a href="{% url 'dashboard:yesterday_today' %}" style="font-size:0.75rem;">(full page &rarr;)</a></h3>
+      <div class="stat-grid">
+        {% for pa in pa_cards %}
+          <div class="stat-tile">
+            <div class="stat-tile-label">{{ pa.symbol }}</div>
+            <div class="stat-tile-value" style="font-size:0.95rem;">
+              {% if pa.summary.day.available %}
+                <span class="badge badge-day-{{ pa.summary.day.yesterday.label }}">{{ pa.summary.day.yesterday.label }}</span>
+              {% else %}
+                <span class="text-muted" style="font-size:0.75rem;">no day data</span>
+              {% endif %}
+            </div>
+            <div class="text-muted" style="font-size:0.78rem;">
+              {% if pa.summary.energy.available and pa.summary.energy.energy != None %}
+                Energy {{ pa.summary.energy.energy }}/100
+              {% else %}
+                Energy —
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
   <div class="card chart-card">
     <div class="chart-toolbar">
       <select id="chart-symbol">

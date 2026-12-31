@@ -70,6 +70,30 @@
             </tr>
           </tbody>
         </table>
+
+        {% if run.results.pa_available %}
+          <h3>Price-action day-type filters (PA-10) — on vs off</h3>
+          <p class="text-muted" style="font-size:0.8rem;">"On" (the figures above) is what actually traded. This shows the same history with the PA-10 filters switched off, so you can see what they changed.</p>
+          <table class="data-table">
+            <thead><tr><th>PA-10 filters</th><th>Trades</th><th>Win rate</th><th>Profit factor</th><th>Expectancy</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>On</td>
+                <td>{{ run.results.filters_on.overall.count }}</td>
+                <td>{{ run.results.filters_on.overall.win_rate_pct|floatformat:1 }}%</td>
+                <td>{{ run.results.filters_on.overall.profit_factor|floatformat:2 }}</td>
+                <td>${{ run.results.filters_on.overall.expectancy_usd|floatformat:2 }}</td>
+              </tr>
+              <tr>
+                <td>Off</td>
+                <td>{{ run.results.filters_off.overall.count }}</td>
+                <td>{{ run.results.filters_off.overall.win_rate_pct|floatformat:1 }}%</td>
+                <td>{{ run.results.filters_off.overall.profit_factor|floatformat:2 }}</td>
+                <td>${{ run.results.filters_off.overall.expectancy_usd|floatformat:2 }}</td>
+              </tr>
+            </tbody>
+          </table>
+        {% endif %}
       {% else %}
         <p class="text-muted">Still {{ run.get_status_display|lower }} — refresh in a moment.</p>
       {% endif %}

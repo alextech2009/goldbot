@@ -81,4 +81,26 @@
       <div class="stat-tile"><div class="stat-tile-label">Last minute</div><div class="stat-tile-value">{{ call_budget.calls_last_minute }} / {{ call_budget.rate_limit_per_minute }}</div></div>
     </div>
   </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">AI mode vs Python-only (PA-11)</h2>
+    <p class="text-muted">Is the AI's news/confidence vote actually worth it? Win rate and average R with it on vs with Settings' Python-only switch on (candles + trend + the calendar blackout, no AI).</p>
+    <table class="data-table">
+      <thead><tr><th></th><th>Trades</th><th>Win rate</th><th>Avg R</th></tr></thead>
+      <tbody>
+        {% for label, s in pa_stats_by_mode.items %}
+          <tr>
+            <td>{{ label }}</td>
+            <td>{{ s.count }}</td>
+            {% if s.available %}
+              <td>{{ s.win_rate_pct|floatformat:1 }}%</td>
+              <td>{{ s.expectancy_r|floatformat:2 }}R</td>
+            {% else %}
+              <td colspan="2" class="text-muted">{{ s.reason }}</td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 {% endblock %}

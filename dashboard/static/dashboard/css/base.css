@@ -368,6 +368,18 @@ table.data-table td {
 .badge-fair { background: rgba(217, 180, 74, 0.15); color: var(--accent-text); }
 .badge-risky { background: rgba(214, 69, 69, 0.15); color: var(--red); }
 
+/* PA-01/PA-12 day-type badges */
+.badge-day-strong_bull, .badge-day-strong_bear { background: rgba(31, 157, 85, 0.15); color: var(--green); }
+.badge-day-reversal_bull, .badge-day-reversal_bear { background: rgba(217, 180, 74, 0.15); color: var(--accent-text); }
+.badge-day-choppy, .badge-day-sluggish { background: rgba(214, 69, 69, 0.12); color: var(--text-muted); }
+.badge-day-normal { background: rgba(255, 255, 255, 0.08); color: var(--text-muted); }
+.badge-day-unknown { background: transparent; color: var(--text-muted); border: 1px dashed var(--border); }
+
+.energy-meter { background: var(--border); border-radius: 6px; height: 10px; overflow: hidden; }
+.energy-meter-fill { background: var(--accent-text); height: 100%; }
+.daycandle-strip { display: flex; gap: 6px; align-items: flex-end; height: 70px; margin: 10px 0; }
+.daycandle { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 0.68rem; color: var(--text-muted); }
+
 .risk-detail {
   margin-top: 6px;
   padding: 10px 12px;

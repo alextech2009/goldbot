@@ -32,6 +32,10 @@ class Trade(models.Model):
     pnl = models.FloatField(null=True, blank=True)
     r_multiple = models.FloatField(null=True, blank=True)
     is_demo = models.BooleanField(default=True)
+    # PA-13: the price-action context at the moment the trade was opened
+    # (strategy.pa_filters.build_pa_context) — None for trades opened
+    # before Phase 13 or with no fresh summary available.
+    pa_context = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-opened_at"]

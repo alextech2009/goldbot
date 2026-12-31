@@ -8,6 +8,7 @@ dashboard-driven input, not something the bot computes, and still waits.
 """
 
 from marketdata.indicators import atr, recent_swing_high, recent_swing_low
+from strategy.pa_filters import nearest_level_ahead
 
 
 def compute_sl_tp(ctx, direction: str, entry_price: float):
@@ -43,13 +44,16 @@ def compute_sl_tp(ctx, direction: str, entry_price: float):
     tp_distance = ctx.settings.get("tp_reward_mult", 2.0) * sl_distance
     tp = entry_price + tp_distance if direction == "buy" else entry_price - tp_distance
 
-    # "...or the next key level if it's closer but still >= 1.5R." The next
-    # key level ahead of price is approximated as the opposite-direction
-    # swing point (the last swing high ahead of a buy, the last swing low
-    # ahead of a sell) — if it's on the right side of price, closer than
-    # the reward-multiple TP, and still clears the minimum R, use it.
+    # "...or the next key level if it's closer but still >= 1.5R." (PA-09)
+    # With a fresh price-action summary the next key level is a real PA-04
+    # level (yesterday/day-before/week/Asia/round); with none yet — or no
+    # PA data at all — it falls back to the pre-Phase-13 approximation (the
+    # opposite-direction swing point), so behaviour is unchanged.
     min_r = ctx.settings.get("tp_min_r", 1.5)
-    key_level = recent_swing_high(ctx.m15_candles) if direction == "buy" else recent_swing_low(ctx.m15_candles)
+    if ctx.pa and ctx.pa.get("levels"):
+        key_level = nearest_level_ahead(ctx.pa["levels"], direction, entry_price)
+    else:
+        key_level = recent_swing_high(ctx.m15_candles) if direction == "buy" else recent_swing_low(ctx.m15_candles)
     if key_level is not None:
         on_correct_side = key_level > entry_price if direction == "buy" else key_level < entry_price
         key_distance = abs(key_level - entry_price)

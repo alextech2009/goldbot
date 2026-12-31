@@ -64,6 +64,12 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
     SettingGroup("Strategy", "How the bot decides whether to trade (FR-STRAT).", [
         SettingField("strategy_sltp_mode", "Stop loss / take profit mode", "How SL/TP are priced.", "choice",
                      choices=[("atr_structure", "ATR + structure"), ("ai_levels", "AI-suggested levels")]),
+        SettingField("strategy_python_only", "Python-only mode (no AI)", "Trade on candles, trend and the calendar blackout only. The AI's news vote is ignored and not required.", "bool"),
+        SettingField("strategy_pa_filter_strong_day", "Filter: after a strong trend day", "Counter-trend trades after a strong day need high AI confidence (skipped in Python-only mode).", "bool"),
+        SettingField("strategy_pa_strong_day_min_conf", "Counter-trend confidence after a strong day (%)", "AI confidence needed to trade against yesterday's strong trend.", "float", min=50.0, max=100.0),
+        SettingField("strategy_pa_filter_reversal_day", "Filter: after a reversal day", "After a reversal day, both H1 and M15 trend must have flipped the reversal way.", "bool"),
+        SettingField("strategy_pa_filter_sluggish_day", "Filter: after a sluggish day", "Use the nearer target, or skip if it can't reach the minimum reward.", "bool"),
+        SettingField("strategy_pa_filter_choppy_day", "Filter: after a choppy day", "Skip unless the trend-strength filter clearly passes.", "bool"),
         SettingField("strategy_adx_min", "Minimum ADX (trend strength)", "Only trade when ADX(14) is at least this.", "float", min=0.0, max=100.0),
         SettingField("strategy_atr_percentile_min", "Min ATR percentile", "Skip unusually quiet markets below this ATR percentile.", "float", min=0.0, max=100.0),
         SettingField("strategy_atr_percentile_max", "Max ATR percentile", "Skip unusually wild markets above this ATR percentile.", "float", min=0.0, max=100.0),

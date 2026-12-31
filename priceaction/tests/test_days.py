@@ -79,18 +79,18 @@ class TestAnalyseDays:
     NOW = utc(2026, 12, 30, 9, 0)
     TODAY = utc(2026, 12, 30)
 
-    def test_labels_the_last_five_completed_days_and_drops_the_forming_one(self):
+    def test_labels_the_last_ten_completed_days_and_drops_the_forming_one(self):
         d1 = daily_bars(30, end_day_start=self.TODAY)  # last bar is today's, still forming
         result = analyse_days(d1, [], self.NOW)
         assert result["available"]
-        assert len(result["last_days"]) == 5
+        assert len(result["last_days"]) == 10
         assert result["yesterday"]["date_ts"] == self.TODAY - 86400
         assert result["adr20"] == pytest.approx(10.0)
 
     def test_early_days_without_20_prior_days_are_unknown(self):
         d1 = daily_bars(10, end_day_start=self.TODAY)
         result = analyse_days(d1, [], self.NOW)
-        assert result["last_days"] == ["unknown"] * 5
+        assert result["last_days"] == ["unknown"] * 9
 
     def test_unavailable_with_under_two_completed_days(self):
         d1 = daily_bars(2, end_day_start=self.TODAY)  # one completed + today forming

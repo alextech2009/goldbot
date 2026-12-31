@@ -49,6 +49,8 @@ def build_news_snapshot() -> dict:
                 "affects_xauusd": h.affects_xauusd,
                 "affects_eurusd": h.affects_eurusd,
                 "published_at": h.published_at.timestamp() if h.published_at else None,
+                "web_search_summary": h.web_search_summary,
+                "web_search_sources": h.web_search_sources,
             }
             for h in headlines
         ],

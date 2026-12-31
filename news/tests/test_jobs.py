@@ -53,7 +53,7 @@ def test_refresh_handles_a_finnhub_failure_gracefully(mock_fetch):
     assert Headline.objects.count() == 0
 
 
-@patch("news.jobs.get_configured_client")
+@patch("ai.router.get_configured_client")
 def test_refresh_analyzes_pending_headlines_when_an_ai_key_is_set(mock_get_client):
     Headline.objects.create(
         source="CNBC", headline="Gold rallies", url="https://a", content_hash="a",
@@ -79,7 +79,7 @@ def test_refresh_analyzes_pending_headlines_when_an_ai_key_is_set(mock_get_clien
     assert NewsScoreSnapshot.objects.filter(symbol="XAUUSD", score__gt=0).exists()
 
 
-@patch("news.jobs.get_configured_client", return_value=None)
+@patch("ai.router.get_configured_client", return_value=None)
 def test_refresh_without_an_ai_key_leaves_headlines_unanalyzed(mock_get_client):
     Headline.objects.create(
         source="CNBC", headline="Gold rallies", url="https://a", content_hash="a",

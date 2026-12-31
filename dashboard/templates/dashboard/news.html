@@ -70,6 +70,19 @@
           <div class="impact-bar-track">
             <div class="impact-bar-fill" style="width:{{ headline.impact_score|default:0 }}%;"></div>
           </div>
+          {% if headline.web_search_summary %}
+            <div class="text-muted" style="font-size:0.78rem;margin-top:6px;border-top:1px solid rgba(255,255,255,0.08);padding-top:6px;">
+              <strong>Web-search cross-check:</strong> {{ headline.web_search_summary }}
+              {% if headline.web_search_sources %}
+                <div style="margin-top:4px;">
+                  Sources:
+                  {% for source in headline.web_search_sources %}
+                    <a href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title|default:source.url }}</a>{% if not forloop.last %}, {% endif %}
+                  {% endfor %}
+                </div>
+              {% endif %}
+            </div>
+          {% endif %}
         </div>
       {% empty %}
         <p class="text-muted">No analyzed headlines yet: waiting for news and the AI to catch up.</p>

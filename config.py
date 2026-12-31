@@ -113,6 +113,26 @@ DEFAULTS = {
     "ai_claude_code_model": "sonnet",  # CC-02
     "ai_claude_code_timeout_seconds": 120,  # CC-02
     "ai_claude_skill_text": "",  # CC-06/08: "" = use the default template
+    # --- CC-09..13: task routing, the Claude API (key-based) provider,
+    # its monthly budget, and the optional web-search news cross-check.
+    # ai_claude_api_key is handled via core/secrets_store.py (encrypted at
+    # rest), like the Finnhub/Gemini keys — the default here is just "",
+    # the same convention those two already use.
+    "ai_claude_api_key": "",
+    "ai_route_news_tagging": "gemini",  # CC-09: gemini / claude_api
+    "ai_route_trade_decision": "claude_code",  # CC-09: claude_code / claude_api / gemini
+    "ai_route_briefing": "claude_code",  # CC-09: claude_code / claude_api
+    "ai_claude_api_model_sonnet": "claude-sonnet-4-5",
+    "ai_claude_api_model_haiku": "claude-haiku-4-5",
+    "ai_claude_api_rate_limit_per_minute": 10,
+    "ai_claude_api_monthly_budget_usd": 4.0,  # CC-11, not a daily cap
+    # $/million-token estimate rates, so the cost figure stays honest as
+    # Anthropic's published pricing changes — check your invoice, not this.
+    "ai_claude_api_input_price_per_mtok": 3.0,
+    "ai_claude_api_output_price_per_mtok": 15.0,
+    "ai_news_web_search_enabled": False,  # CC-12, off by default
+    "ai_news_web_search_min_impact": 70,  # CC-12
+    "ai_news_web_search_daily_cap": 8,  # CC-12, shared across headlines + briefings
     # --- Trade impact analysis (FR-ANL)
     "fx_usd_ngn_rate": 1500.0,  # manual rate — no live FX feed in this app
     "analysis_history_months": 3,  # FR-ANL-03: months of M15 history to simulate

@@ -25,10 +25,12 @@ from ai.claude_code_client import (
 from ai.models import Briefing
 from ai.report_card import (
     accuracy_by_direction,
+    accuracy_by_provider,
     accuracy_by_symbol,
     calibration_buckets,
     call_budget_status,
     scenario_accuracy,
+    usage_by_provider_and_task,
 )
 from ai.skill_manager import (
     is_default,
@@ -386,6 +388,10 @@ class AiReportCardView(LoginRequiredMixin, TemplateView):
         context["calibration_buckets"] = calibration_buckets()
         context["scenario_accuracy"] = scenario_accuracy()
         context["call_budget"] = call_budget_status()
+        # CC-09/CC-10: is a second AI brain actually worth it, and what
+        # does it cost per task?
+        context["accuracy_by_provider"] = accuracy_by_provider()
+        context["usage_by_provider_and_task"] = usage_by_provider_and_task()
         # PA-11/PA-13: AI mode vs Python-only, so "is the AI actually
         # helping" has a real answer next to the AI-specific figures above.
         context["pa_stats_by_mode"] = stats_by_mode(Trade.objects.all())
@@ -517,6 +523,7 @@ class SettingsView(LoginRequiredMixin, View):
             "kill_switch_locked": get_setting("risk_kill_switch_locked"),
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
             "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
+            "has_claude_api_key": bool(get_secret("ai_claude_api_key")),
             "update_check_result": request.session.pop("update_check_result", None),
             "lan_access_allowed": is_lan_access_allowed(),
         }
@@ -583,6 +590,7 @@ class SettingsView(LoginRequiredMixin, View):
                 return redirect(reverse("dashboard:settings"))
             finnhub_key = request.POST.get("news_finnhub_api_key", "").strip()
             gemini_key = request.POST.get("ai_gemini_api_key", "").strip()
+            claude_api_key = request.POST.get("ai_claude_api_key", "").strip()
             if finnhub_key:
                 set_secret("news_finnhub_api_key", finnhub_key, user=request.user)
                 AuditLog.objects.create(user=request.user, action="api_key_changed", detail="news_finnhub_api_key")
@@ -591,6 +599,10 @@ class SettingsView(LoginRequiredMixin, View):
                 set_secret("ai_gemini_api_key", gemini_key, user=request.user)
                 AuditLog.objects.create(user=request.user, action="api_key_changed", detail="ai_gemini_api_key")
                 messages.success(request, "Gemini API key saved.")
+            if claude_api_key:
+                set_secret("ai_claude_api_key", claude_api_key, user=request.user)
+                AuditLog.objects.create(user=request.user, action="api_key_changed", detail="ai_claude_api_key")
+                messages.success(request, "Claude API key saved.")
             return redirect(reverse("dashboard:settings"))
 
         if action == "toggle_live":

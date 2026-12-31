@@ -55,10 +55,14 @@ def _candle_summary(ctx) -> str:
     h1_trend = "unclear"
     if h1_ema50 and h1_ema200:
         h1_trend = "up" if h1_ema50 > h1_ema200 else "down"
-    return (
+    summary = (
         f"H1 trend {h1_trend} (EMA50={h1_ema50}, EMA200={h1_ema200}), "
         f"M15 EMA20={m15_ema20}, last M15 close={ctx.m15_candles[-1].close}"
     )
+    pa = getattr(ctx, "pa", None)
+    if pa:
+        summary += " " + " ".join(pa.get("lines", {}).values())
+    return summary
 
 
 def build_prompt(canonical_symbol: str, ctx, *, now=None) -> str:
@@ -76,11 +80,14 @@ def build_prompt(canonical_symbol: str, ctx, *, now=None) -> str:
     )
 
 
-def generate_trade_plan(client: GeminiClient, canonical_symbol: str, ctx, *, now=None) -> TradePlan | None:
-    """Calls Gemini for a trade plan and stores it, or returns None (and
-    stores nothing) if the AI didn't produce usable JSON (FR-AI-02) — the
-    caller should treat a None as "no AI opinion", which is exactly what
-    FR-STRAT-05 already does for a symbol with no TradePlan row.
+def generate_trade_plan(client: GeminiClient, canonical_symbol: str, ctx, *, now=None, provider="gemini") -> TradePlan | None:
+    """Calls a prompt-based provider (Gemini or Claude API — both share
+    GeminiClient's generate_json(prompt, *, purpose, validate) contract)
+    for a trade plan and stores it, or returns None (and stores nothing)
+    if the AI didn't produce usable JSON (FR-AI-02) — the caller should
+    treat a None as "no AI opinion", which is exactly what FR-STRAT-05
+    already does for a symbol with no TradePlan row. `provider` (CC-09)
+    is recorded on the row so the Report Card can compare providers.
     """
     prompt = build_prompt(canonical_symbol, ctx, now=now)
     data = client.generate_json(prompt, purpose="trade_plan", validate=validate_trade_plan)
@@ -96,4 +103,40 @@ def generate_trade_plan(client: GeminiClient, canonical_symbol: str, ctx, *, now
         suggested_sl_price=data.get("suggested_sl_price"),
         suggested_tp_price=data.get("suggested_tp_price"),
         price_at_call=ctx.bid if ctx.bid else ctx.ask,
+        provider=provider,
     )
+
+
+# --- CC-09/CC-10: the token-lean data package + JSON schema Claude Code
+# uses instead of the prose prompt above — same real numbers, no changes
+# to the function above, which Gemini/Claude API keep using unchanged.
+
+TRADE_DECISION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "bias": {"type": "string", "enum": ["bullish", "bearish", "neutral"]},
+        "confidence_pct": {"type": "number"},
+        "reason": {"type": "string"},
+        "scenario": {"type": "string"},
+        "suggested_sl_price": {"type": ["number", "null"]},
+        "suggested_tp_price": {"type": ["number", "null"]},
+    },
+    "required": ["bias", "confidence_pct", "reason", "scenario"],
+}
+
+
+def build_data_package(canonical_symbol: str, ctx, *, now=None) -> dict:
+    now = now or timezone.now()
+    price = ctx.bid if ctx.bid else ctx.ask
+    pa = getattr(ctx, "pa", None)
+    return {
+        "symbol": canonical_symbol,
+        "price": price,
+        "trend": {"h1_m15": _candle_summary(ctx)},
+        "news": recent_scored_news(canonical_symbol),
+        "calendar": upcoming_events(canonical_symbol, now),
+        "atr_m15": atr(ctx.m15_candles, period=14) if ctx.m15_candles else None,
+        "swing_high": recent_swing_high(ctx.m15_candles) if ctx.m15_candles else None,
+        "swing_low": recent_swing_low(ctx.m15_candles) if ctx.m15_candles else None,
+        "candle_history_narrative": pa.get("narrative", "") if pa else "(not enough candle history)",
+    }

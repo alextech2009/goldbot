@@ -8,8 +8,7 @@ import logging
 
 from django.utils import timezone
 
-from ai.gemini_client import AiClientError, get_configured_client
-from ai.headline_analysis import analyze_headlines
+from ai.router import analyze_headlines_routed
 from core.secrets_store import get_secret
 from core.settings_store import get_setting
 from news.calendar_client import CalendarFetchError, fetch_calendar_rows
@@ -37,14 +36,9 @@ def refresh_headlines_and_scores(*, now=None):
         except NewsFetchError as exc:
             logger.warning("Finnhub fetch failed: %s", exc)
 
-    client = get_configured_client()
-    if client is not None:
-        pending = list(Headline.objects.filter(analyzed=False)[:HEADLINES_PER_BATCH])
-        if pending:
-            try:
-                analyze_headlines(client, pending)
-            except AiClientError as exc:
-                logger.warning("Headline analysis failed: %s", exc)
+    pending = list(Headline.objects.filter(analyzed=False)[:HEADLINES_PER_BATCH])
+    if pending:
+        analyze_headlines_routed(pending)
 
     half_life = get_setting("news_score_half_life_hours")
     for symbol in CANONICAL_SYMBOLS:

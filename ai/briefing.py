@@ -58,7 +58,8 @@ Respond with ONLY a JSON object of this exact shape:
 def build_prompt(canonical_symbol: str, ctx, *, now=None) -> str:
     now = now or timezone.now()
     price = ctx.bid if ctx.bid else ctx.ask
-    return PROMPT_TEMPLATE.format(
+    pa = getattr(ctx, "pa", None)
+    prompt = PROMPT_TEMPLATE.format(
         symbol=canonical_symbol,
         news_block=recent_scored_news(canonical_symbol),
         events_block=upcoming_events(canonical_symbol, now),
@@ -67,11 +68,24 @@ def build_prompt(canonical_symbol: str, ctx, *, now=None) -> str:
         swing_high=recent_swing_high(ctx.m15_candles) if ctx.m15_candles else "none",
         swing_low=recent_swing_low(ctx.m15_candles) if ctx.m15_candles else "none",
     )
+    if pa and pa.get("narrative"):
+        prompt += f"\nRecent candle history: {pa['narrative']}\n"
+    return prompt
 
 
-def generate_briefing(client: GeminiClient, canonical_symbol: str, ctx, *, now=None) -> Briefing | None:
+def generate_briefing(
+    client: GeminiClient, canonical_symbol: str, ctx, *, now=None, provider="gemini", use_search=False,
+) -> Briefing | None:
+    """`use_search` (CC-12): only ever True for a ClaudeApiClient, whose
+    generate_json_with_search adds a "sources" key on success — safe to
+    read unconditionally below since a plain generate_json response never
+    has one.
+    """
     prompt = build_prompt(canonical_symbol, ctx, now=now)
-    data = client.generate_json(prompt, purpose="briefing", validate=validate_briefing)
+    if use_search:
+        data = client.generate_json_with_search(prompt, purpose="briefing_web_search", validate=validate_briefing)
+    else:
+        data = client.generate_json(prompt, purpose="briefing", validate=validate_briefing)
     if data is None:
         return None
 
@@ -83,4 +97,59 @@ def generate_briefing(client: GeminiClient, canonical_symbol: str, ctx, *, now=N
         key_levels=data.get("key_levels", []),
         stay_out_reason=data.get("stay_out_reason", ""),
         price_at_call=ctx.bid if ctx.bid else ctx.ask,
+        provider=provider,
+        web_search_sources=data.get("sources", []),
     )
+
+
+# --- CC-09/CC-10/CC-12: Claude Code's data package + schema, and the
+# web-search variant's extra schema-equivalent field (the "sources" key
+# ClaudeApiClient.generate_json_with_search adds isn't part of the
+# model's own JSON answer, so it isn't in BRIEFING_SCHEMA below).
+
+BRIEFING_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "drivers": {"type": "string"},
+        "big_players": {"type": "string"},
+        "scenarios": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "probability_pct": {"type": "number"},
+                    "trigger": {"type": "string"},
+                    "target_zone": {"type": "string"},
+                },
+                "required": ["label", "probability_pct", "trigger", "target_zone"],
+            },
+        },
+        "key_levels": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"label": {"type": "string"}, "price": {"type": "number"}},
+                "required": ["label", "price"],
+            },
+        },
+        "stay_out_reason": {"type": "string"},
+    },
+    "required": ["drivers", "big_players", "scenarios", "key_levels", "stay_out_reason"],
+}
+
+
+def build_data_package(canonical_symbol: str, ctx, *, now=None) -> dict:
+    now = now or timezone.now()
+    price = ctx.bid if ctx.bid else ctx.ask
+    pa = getattr(ctx, "pa", None)
+    return {
+        "symbol": canonical_symbol,
+        "price": price,
+        "news": recent_scored_news(canonical_symbol),
+        "calendar": upcoming_events(canonical_symbol, now),
+        "atr_m15": atr(ctx.m15_candles, period=14) if ctx.m15_candles else None,
+        "swing_high": recent_swing_high(ctx.m15_candles) if ctx.m15_candles else None,
+        "swing_low": recent_swing_low(ctx.m15_candles) if ctx.m15_candles else None,
+        "candle_history_narrative": pa.get("narrative", "") if pa else "(not enough candle history)",
+    }

@@ -99,9 +99,9 @@ def _is_usage_limited(text: str) -> bool:
     return any(phrase in lowered for phrase in _USAGE_LIMIT_PHRASES)
 
 
-def _log_call(*, success: bool, error: str = "", cost_usd=None, tokens_input=None, tokens_output=None):
+def _log_call(*, purpose: str, success: bool, error: str = "", cost_usd=None, tokens_input=None, tokens_output=None):
     AiCallLog.objects.create(
-        purpose="claude_code_test", provider=PROVIDER_NAME, success=success, error=error[:300],
+        purpose=purpose, provider=PROVIDER_NAME, success=success, error=error[:300],
         cost_usd=cost_usd, tokens_input=tokens_input, tokens_output=tokens_output,
     )
 
@@ -141,7 +141,7 @@ class ClaudeCodeClient:
                 capture_output=True, text=True, timeout=self.timeout_seconds, check=False,
             )
         except subprocess.TimeoutExpired:
-            _log_call(success=False, error=f"Timed out after {self.timeout_seconds}s")
+            _log_call(purpose=purpose, success=False, error=f"Timed out after {self.timeout_seconds}s")
             logger.warning("Claude Code call for %s timed out after %ss", purpose, self.timeout_seconds)
             return None
         latency_ms = round((time.monotonic() - started) * 1000)
@@ -149,14 +149,14 @@ class ClaudeCodeClient:
         try:
             payload = json.loads(result.stdout)
         except (ValueError, TypeError):
-            _log_call(success=False, error=f"Non-JSON output (exit {result.returncode}): {result.stdout[:200]}")
+            _log_call(purpose=purpose, success=False, error=f"Non-JSON output (exit {result.returncode}): {result.stdout[:200]}")
             logger.warning("Claude Code call for %s gave non-JSON output", purpose)
             return None
 
         error_text = payload.get("result") or ""
         if result.returncode != 0 or payload.get("is_error") or "structured_output" not in payload:
             _log_call(
-                success=False, error=error_text or f"exit code {result.returncode}",
+                purpose=purpose, success=False, error=error_text or f"exit code {result.returncode}",
                 cost_usd=payload.get("total_cost_usd"),
             )
             if _is_usage_limited(error_text):
@@ -170,12 +170,12 @@ class ClaudeCodeClient:
         tokens_input = usage.get("input_tokens")
         tokens_output = usage.get("output_tokens")
         if not validate(data):
-            _log_call(success=False, error="Response failed schema validation", cost_usd=cost_usd,
+            _log_call(purpose=purpose, success=False, error="Response failed schema validation", cost_usd=cost_usd,
                        tokens_input=tokens_input, tokens_output=tokens_output)
             logger.warning("Claude Code call for %s failed validation", purpose)
             return None
 
-        _log_call(success=True, cost_usd=cost_usd, tokens_input=tokens_input, tokens_output=tokens_output)
+        _log_call(purpose=purpose, success=True, cost_usd=cost_usd, tokens_input=tokens_input, tokens_output=tokens_output)
         return {**data, "latency_ms": latency_ms, "cost_usd": cost_usd}
 
 
@@ -222,7 +222,7 @@ class ClaudeCodeSdkClient:
         try:
             messages = anyio.run(_run)
         except Exception as exc:
-            _log_call(success=False, error=str(exc)[:300])
+            _log_call(purpose=purpose, success=False, error=str(exc)[:300])
             if _is_usage_limited(str(exc)):
                 raise ClaudeCodeUsageLimitedError(str(exc)) from exc
             logger.warning("Claude Code SDK call for %s failed: %s", purpose, exc)
@@ -233,12 +233,12 @@ class ClaudeCodeSdkClient:
         try:
             data = json.loads(text)
         except (ValueError, TypeError):
-            _log_call(success=False, error=f"Non-JSON SDK output: {text[:200]}")
+            _log_call(purpose=purpose, success=False, error=f"Non-JSON SDK output: {text[:200]}")
             return None
         if not validate(data):
-            _log_call(success=False, error="Response failed schema validation")
+            _log_call(purpose=purpose, success=False, error="Response failed schema validation")
             return None
-        _log_call(success=True)
+        _log_call(purpose=purpose, success=True)
         return {**data, "latency_ms": latency_ms, "cost_usd": None}
 
 

@@ -52,14 +52,17 @@ class GeminiClient:
         self._client = genai.Client(api_key=api_key, http_options={"timeout": REQUEST_TIMEOUT_MS})
 
     def _check_budget(self, purpose: str):
+        # CC-09: scoped to provider="gemini" so another provider's calls
+        # (Claude Code/Claude API, same AiCallLog table since Phase 14/15)
+        # never eat into Gemini's own rate limit or daily cap, or vice versa.
         now = timezone.now()
         one_minute_ago = now - timezone.timedelta(minutes=1)
-        recent = AiCallLog.objects.filter(created_at__gte=one_minute_ago).count()
+        recent = AiCallLog.objects.filter(provider="gemini", created_at__gte=one_minute_ago).count()
         if recent >= self.rate_limit_per_minute:
             raise RateLimitedError(f"Rate limit of {self.rate_limit_per_minute} calls/minute reached.")
 
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        today_count = AiCallLog.objects.filter(created_at__gte=today_start).count()
+        today_count = AiCallLog.objects.filter(provider="gemini", created_at__gte=today_start).count()
         if today_count >= self.daily_call_cap:
             raise DailyCapReachedError(f"Daily call cap of {self.daily_call_cap} reached.")
 
@@ -69,10 +72,15 @@ class GeminiClient:
         try:
             response = self._client.models.generate_content(model=self.model, contents=prompt, config=config)
             text = response.text or ""
-            AiCallLog.objects.create(purpose=purpose, success=True)
+            usage = getattr(response, "usage_metadata", None)
+            AiCallLog.objects.create(
+                purpose=purpose, provider="gemini", success=True,
+                tokens_input=getattr(usage, "prompt_token_count", None),
+                tokens_output=getattr(usage, "candidates_token_count", None),
+            )
             return text
         except Exception as exc:
-            AiCallLog.objects.create(purpose=purpose, success=False, error=str(exc)[:300])
+            AiCallLog.objects.create(purpose=purpose, provider="gemini", success=False, error=str(exc)[:300])
             raise AiClientError(f"Gemini call failed: {exc}") from exc
 
     def generate_json(self, prompt: str, *, purpose: str, validate) -> dict | None:

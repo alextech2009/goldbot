@@ -10,10 +10,8 @@ import logging
 from django.utils import timezone
 
 from ai.accuracy import evaluate_briefings, evaluate_predictions
-from ai.briefing import generate_briefing
-from ai.gemini_client import AiClientError, get_configured_client
 from ai.models import Briefing, TradePlan
-from ai.trade_plan import generate_trade_plan
+from ai.router import get_briefing, get_trade_plan
 from core.settings_store import get_setting
 from news.symbols import CANONICAL_SYMBOLS, canonical_symbol
 from strategy.context_builder import build_context
@@ -30,11 +28,13 @@ def _broker_symbol_for(canonical: str, active_symbols: list[str]) -> str | None:
 
 
 def refresh_trade_plans_and_briefings(mt5_client, *, now=None):
+    """CC-09: each task is routed independently (ai/router.py) — a symbol
+    with no AI provider configured at all behaves exactly as before
+    (no TradePlan/Briefing row), it's just discovered per-task now instead
+    of via one early "no Gemini key" exit, since Claude Code/Claude API
+    might be configured even without Gemini.
+    """
     now = now or timezone.now()
-    client = get_configured_client()
-    if client is None:
-        return
-
     interval_minutes = get_setting("ai_briefing_interval_minutes")
     active_symbols = get_setting("active_symbols")
 
@@ -50,38 +50,29 @@ def refresh_trade_plans_and_briefings(mt5_client, *, now=None):
 
         latest_plan = TradePlan.objects.filter(symbol=canonical).order_by("-created_at").first()
         if _is_stale(latest_plan, now, interval_minutes):
-            try:
-                generate_trade_plan(client, canonical, ctx, now=now)
-            except AiClientError as exc:
-                logger.warning("Trade plan generation failed for %s: %s", canonical, exc)
+            get_trade_plan(ctx, canonical, now=now)
 
         latest_briefing = Briefing.objects.filter(symbol=canonical).order_by("-created_at").first()
         if _is_stale(latest_briefing, now, interval_minutes):
-            try:
-                generate_briefing(client, canonical, ctx, now=now)
-            except AiClientError as exc:
-                logger.warning("Briefing generation failed for %s: %s", canonical, exc)
+            get_briefing(ctx, canonical, now=now)
 
 
 def generate_briefing_now(mt5_client, broker_symbol: str, *, now=None) -> bool:
     """FR-AI-04's "on demand": forces a fresh briefing for one symbol right
-    away, regardless of the interval. Returns False if there's no AI key
-    configured, the symbol isn't recognized, or the call didn't produce a
-    usable briefing.
+    away, regardless of the interval. Returns False if no provider is
+    configured at all, the symbol isn't recognized, or every provider in
+    the chain failed to produce a usable briefing.
     """
     now = now or timezone.now()
     canonical = canonical_symbol(broker_symbol)
     if canonical is None:
-        return False
-    client = get_configured_client()
-    if client is None:
         return False
     try:
         ctx = build_context(mt5_client, broker_symbol, now=now)
     except Exception as exc:
         logger.warning("Could not build AI context for %s: %s", broker_symbol, exc)
         return False
-    return generate_briefing(client, canonical, ctx, now=now) is not None
+    return get_briefing(ctx, canonical, now=now) is not None
 
 
 def evaluate_ai_accuracy(*, now=None):

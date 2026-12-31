@@ -37,6 +37,11 @@ class Headline(models.Model):
     trade_effect = models.CharField(max_length=20, choices=TRADE_EFFECT_CHOICES, blank=True)
     trade_effect_why = models.CharField(max_length=300, blank=True)
 
+    # CC-12/13: an optional web-search cross-check (Claude API only, off by
+    # default), made only for high-impact headlines — empty for every other one.
+    web_search_summary = models.TextField(blank=True)
+    web_search_sources = models.JSONField(default=list)  # [{"title", "url"}]
+
     class Meta:
         ordering = ["-published_at", "-fetched_at"]
 

@@ -44,6 +44,7 @@ real broker needed to try it out.*
 - [Dashboard, backtester & analytics](#dashboard-backtester--analytics)
 - [Candle reading (price action)](#candle-reading-price-action)
 - [Claude Code as an AI provider (personal)](#claude-code-as-an-ai-provider-personal)
+- [AI task routing, fallback, budget & web-search cross-check](#ai-task-routing-fallback-budget--web-search-cross-check)
 - [Security](#security)
 - [FAQ](#faq)
 - [Testing](#testing)
@@ -186,6 +187,7 @@ than trading blind.
 | [Finnhub](https://finnhub.io/) | Live market news | Free tier is personal use only — a paid/commercial plan is required before running this for anyone else. |
 | [Forexuro economic calendar](https://github.com/forexuro/economic-calendar) | Economic calendar events | Public dataset. |
 | [Google Gemini](https://ai.google.dev/) | News scoring, AI trade plans, market briefings | Check current Gemini API pricing/terms before commercial use. |
+| [Anthropic (Claude API)](https://console.anthropic.com/) | Alternate/fallback provider for trade plans, briefings, news scoring, and the optional web-search cross-check | Key-based account, billed per call — separate from a Claude Code/claude.ai subscription. Monthly budget capped in Settings. |
 
 AI output never places a trade directly — it only feeds the strategy
 layer, which is itself gated by the risk engine below.
@@ -282,11 +284,9 @@ D1 is a supported timeframe (`mt5.client.TIMEFRAMES`).
 
 A developer/personal-use feature (hidden entirely in customer builds): lets
 GoldBot call **your own signed-in Claude Code login** (a claude.ai
-subscription) instead of — for now, alongside, not yet replacing — Gemini.
-This phase builds the connection, the sandbox and the skill it reads; it
-doesn't yet decide live trades (that's a later phase, which also adds
-task routing, a fallback chain, a monthly budget, and a web-search
-cross-check).
+subscription) instead of, or as a fallback alongside, Gemini and the
+Claude API. Routing, the fallback chain, the monthly budget and the
+web-search cross-check are covered in the next section.
 
 - **Settings → "Claude Code (personal)"**: detects whether the `claude`
   CLI is installed and likely signed in, and lets you choose the CLI or
@@ -307,6 +307,38 @@ cross-check).
   parsed bias/confidence/reasoning, latency, and an estimated cost against
   your Claude plan usage — so you can confirm it's wired up correctly
   before it's ever used for anything real.
+
+## AI task routing, fallback, budget & web-search cross-check
+
+Three tasks — trade decisions, market briefings, and news tagging — can
+each be routed to a different AI provider, with a fixed fallback chain so
+one disabled or failing provider never stops the others: if the chosen
+provider fails or isn't configured, GoldBot automatically tries the next
+one in the chain, down to Gemini as the last resort for trade decisions
+and briefings (so a Gemini-only setup keeps working exactly as before,
+untouched by any of this).
+
+- **Claude API** is the third provider (alongside Gemini and Claude Code):
+  a key-based Anthropic account, billed per call, not a subscription —
+  add your key in Settings → API keys to enable it.
+- **Settings → "AI routing, budget & web search"**: pick which provider
+  each task tries first, which Claude model (Sonnet/Haiku) to use, a
+  per-minute rate limit, and a monthly USD budget — once this month's
+  Claude API spend reaches it, GoldBot falls back to the next provider in
+  the chain instead of spending more. Cost is computed from real token
+  counts x a Settings-configurable $/MTok rate (an estimate — check your
+  Anthropic invoice for the exact number), the same honesty standard
+  applied to Claude Code's own cost estimate.
+- **Web-search cross-check** (off by default): for a headline above a
+  configurable impact threshold, and under a daily cap, Claude API makes
+  one extra call with Anthropic's server-side web search to compare how a
+  couple of reputable sources are reading the story — shown on the News
+  and Briefing pages as a short summary with source links. Claude Code's
+  sandbox stays tool-free always; this only ever runs through Claude API.
+- **AI report card additions**: accuracy broken down by which provider
+  actually answered (not just which was configured), and average tokens
+  in/out and cost per provider and task — so you can see for yourself
+  whether a given provider is actually worth it for a given task.
 
 ## Security
 

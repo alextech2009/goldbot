@@ -3,10 +3,12 @@ import pytest
 from ai.models import AiCallLog, Briefing, BriefingOutcome, PredictionOutcome, TradePlan
 from ai.report_card import (
     accuracy_by_direction,
+    accuracy_by_provider,
     accuracy_by_symbol,
     calibration_buckets,
     call_budget_status,
     scenario_accuracy,
+    usage_by_provider_and_task,
 )
 from core.settings_store import set_setting
 
@@ -70,3 +72,74 @@ def test_call_budget_status_counts_todays_calls():
     assert result["calls_today"] == 2
     assert result["calls_failed_today"] == 1
     assert result["daily_cap"] == 200
+
+
+@pytest.mark.django_db
+def test_call_budget_status_claude_api_tracks_monthly_spend_and_warns_at_80_pct():
+    set_setting("ai_claude_api_monthly_budget_usd", 4.0)
+    AiCallLog.objects.create(purpose="trade_plan", provider="claude_api", success=True, cost_usd=3.3)
+    result = call_budget_status()
+    assert result["claude_api"]["spent_this_month_usd"] == 3.3
+    assert result["claude_api"]["monthly_budget_usd"] == 4.0
+    assert result["claude_api"]["warning"] is True
+
+
+@pytest.mark.django_db
+def test_call_budget_status_claude_api_no_warning_under_80_pct():
+    set_setting("ai_claude_api_monthly_budget_usd", 4.0)
+    AiCallLog.objects.create(purpose="trade_plan", provider="claude_api", success=True, cost_usd=1.0)
+    result = call_budget_status()
+    assert result["claude_api"]["warning"] is False
+
+
+@pytest.mark.django_db
+def test_call_budget_status_claude_api_ignores_gemini_rows():
+    set_setting("ai_claude_api_monthly_budget_usd", 4.0)
+    AiCallLog.objects.create(purpose="trade_plan", provider="gemini", success=True, cost_usd=100.0)
+    result = call_budget_status()
+    assert result["claude_api"]["spent_this_month_usd"] == 0.0
+
+
+@pytest.mark.django_db
+def test_accuracy_by_provider_groups_by_base_provider_name():
+    plan_a = TradePlan.objects.create(symbol="XAUUSD", bias="bullish", confidence_pct=70, reason="r", provider="gemini")
+    PredictionOutcome.objects.create(trade_plan=plan_a, evaluated_4h=True, correct_4h=True)
+    plan_b = TradePlan.objects.create(symbol="XAUUSD", bias="bullish", confidence_pct=70, reason="r", provider="claude_code:sonnet")
+    PredictionOutcome.objects.create(trade_plan=plan_b, evaluated_4h=True, correct_4h=False)
+    plan_c = TradePlan.objects.create(symbol="XAUUSD", bias="bullish", confidence_pct=70, reason="r", provider="claude_code:haiku")
+    PredictionOutcome.objects.create(trade_plan=plan_c, evaluated_4h=True, correct_4h=True)
+
+    result = accuracy_by_provider()
+
+    assert result["gemini"]["sample_size"] == 1
+    assert result["gemini"]["hit_rate_pct"] == 100.0
+    # both claude_code:sonnet and claude_code:haiku roll up under "claude_code"
+    assert result["claude_code"]["sample_size"] == 2
+    assert result["claude_code"]["hit_rate_pct"] == 50.0
+
+
+@pytest.mark.django_db
+def test_accuracy_by_provider_handles_no_data():
+    assert accuracy_by_provider() == {}
+
+
+@pytest.mark.django_db
+def test_usage_by_provider_and_task_groups_and_averages():
+    AiCallLog.objects.create(
+        purpose="trade_plan", provider="claude_api", success=True, cost_usd=0.01, tokens_input=100, tokens_output=50,
+    )
+    AiCallLog.objects.create(
+        purpose="trade_plan", provider="claude_api", success=True, cost_usd=0.03, tokens_input=300, tokens_output=150,
+    )
+    AiCallLog.objects.create(purpose="briefing", provider="gemini", success=True, tokens_input=None, tokens_output=None)
+    # a failed call never counts toward the averages
+    AiCallLog.objects.create(purpose="trade_plan", provider="claude_api", success=False, error="boom")
+
+    rows = usage_by_provider_and_task()
+    claude_row = next(r for r in rows if r["provider"] == "claude_api" and r["purpose"] == "trade_plan")
+    assert claude_row["sample_size"] == 2
+    assert claude_row["avg_tokens_input"] == 200
+    assert claude_row["avg_cost_usd"] == pytest.approx(0.02)
+
+    gemini_row = next(r for r in rows if r["provider"] == "gemini" and r["purpose"] == "briefing")
+    assert gemini_row["avg_tokens_input"] is None

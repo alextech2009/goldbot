@@ -73,13 +73,61 @@
     {% endif %}
   </div>
 
-  <div class="card">
-    <h2 style="margin-top:0;">Today's AI call budget (FR-AI-06)</h2>
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">AI call budget</h2>
+    <p class="text-muted" style="font-size:0.78rem;">Gemini (FR-AI-06, daily) and the Claude API (CC-11, monthly — not a daily cap).</p>
     <div class="stat-grid">
-      <div class="stat-tile"><div class="stat-tile-label">Calls today</div><div class="stat-tile-value">{{ call_budget.calls_today }} / {{ call_budget.daily_cap }}</div></div>
-      <div class="stat-tile"><div class="stat-tile-label">Failed today</div><div class="stat-tile-value">{{ call_budget.calls_failed_today }}</div></div>
-      <div class="stat-tile"><div class="stat-tile-label">Last minute</div><div class="stat-tile-value">{{ call_budget.calls_last_minute }} / {{ call_budget.rate_limit_per_minute }}</div></div>
+      <div class="stat-tile"><div class="stat-tile-label">Gemini calls today</div><div class="stat-tile-value">{{ call_budget.calls_today }} / {{ call_budget.daily_cap }}</div></div>
+      <div class="stat-tile"><div class="stat-tile-label">Gemini failed today</div><div class="stat-tile-value">{{ call_budget.calls_failed_today }}</div></div>
+      <div class="stat-tile"><div class="stat-tile-label">Gemini last minute</div><div class="stat-tile-value">{{ call_budget.calls_last_minute }} / {{ call_budget.rate_limit_per_minute }}</div></div>
+      <div class="stat-tile">
+        <div class="stat-tile-label">Claude API this month</div>
+        <div class="stat-tile-value {% if call_budget.claude_api.warning %}text-red{% endif %}">
+          ${{ call_budget.claude_api.spent_this_month_usd|floatformat:2 }} / ${{ call_budget.claude_api.monthly_budget_usd|floatformat:2 }}
+        </div>
+      </div>
     </div>
+    {% if call_budget.claude_api.warning %}
+      <p class="text-red" style="font-size:0.82rem;">80% of this month's Claude API budget is used — it'll route to the next provider in the chain once the budget is reached.</p>
+    {% endif %}
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Accuracy by AI provider <span class="text-muted" style="font-size:0.75rem;">(estimate)</span></h2>
+    <p class="text-muted" style="font-size:0.82rem;">Is a second AI brain actually more accurate at trade decisions than the first? 4h hit rate, same methodology as "Accuracy by symbol" above.</p>
+    <table class="data-table">
+      <thead><tr><th>Provider</th><th>4h hit rate</th><th>Sample size</th></tr></thead>
+      <tbody>
+        {% for provider, stats in accuracy_by_provider.items %}
+          <tr>
+            <td>{{ provider }}</td>
+            <td>{% if stats.hit_rate_pct is not None %}{{ stats.hit_rate_pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+            <td>{{ stats.sample_size }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Token & cost usage by provider/task <span class="text-muted" style="font-size:0.75rem;">(CC-10, estimate)</span></h2>
+    <table class="data-table">
+      <thead><tr><th>Provider</th><th>Task</th><th>Calls</th><th>Avg tokens in</th><th>Avg tokens out</th><th>Avg cost</th></tr></thead>
+      <tbody>
+        {% for row in usage_by_provider_and_task %}
+          <tr>
+            <td>{{ row.provider }}</td>
+            <td>{{ row.purpose }}</td>
+            <td>{{ row.sample_size }}</td>
+            <td>{% if row.avg_tokens_input is not None %}{{ row.avg_tokens_input|floatformat:0 }}{% else %}—{% endif %}</td>
+            <td>{% if row.avg_tokens_output is not None %}{{ row.avg_tokens_output|floatformat:0 }}{% else %}—{% endif %}</td>
+            <td>{% if row.avg_cost_usd is not None %}${{ row.avg_cost_usd|floatformat:4 }}{% else %}—{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="text-muted">No successful AI calls logged yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 
   <div class="card">

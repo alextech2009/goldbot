@@ -5,10 +5,10 @@ just computes them from PredictionOutcome/BriefingOutcome/AiCallLog rows.
 
 from datetime import timedelta
 
-from django.db.models import F
+from django.db.models import Avg, Count, F, Sum
 from django.utils import timezone
 
-from ai.models import AiCallLog, BriefingOutcome, PredictionOutcome
+from ai.models import AiCallLog, BriefingOutcome, PredictionOutcome, TradePlan
 from core.settings_store import get_setting
 from news.symbols import CANONICAL_SYMBOLS
 
@@ -77,20 +77,78 @@ def scenario_accuracy() -> dict:
 
 
 def call_budget_status() -> dict:
-    """FR-AI-06: today's call count and rate-limit status."""
+    """FR-AI-06 (Gemini's own rate/daily limit) + CC-11 (Claude API's
+    monthly budget, not a daily cap). AiCallLog now covers three providers
+    (Phase 14/15), so each provider's own limit is checked against its own
+    calls only — see ai/gemini_client.py's _check_budget for the matching
+    per-provider scoping on the enforcement side.
+    """
     now = timezone.now()
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     last_minute = now - timedelta(minutes=1)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-    today_calls = AiCallLog.objects.filter(created_at__gte=today_start)
+    gemini_today = AiCallLog.objects.filter(provider="gemini", created_at__gte=today_start)
+    monthly_budget = get_setting("ai_claude_api_monthly_budget_usd")
+    spent_this_month = AiCallLog.objects.filter(
+        provider="claude_api", created_at__gte=month_start,
+    ).aggregate(total=Sum("cost_usd"))["total"] or 0.0
+
     return {
-        "calls_today": today_calls.count(),
-        "calls_failed_today": today_calls.filter(success=False).count(),
+        "calls_today": gemini_today.count(),
+        "calls_failed_today": gemini_today.filter(success=False).count(),
         "daily_cap": get_setting("ai_daily_call_cap"),
-        "calls_last_minute": AiCallLog.objects.filter(created_at__gte=last_minute).count(),
+        "calls_last_minute": AiCallLog.objects.filter(provider="gemini", created_at__gte=last_minute).count(),
         "rate_limit_per_minute": get_setting("ai_rate_limit_per_minute"),
+        "claude_api": {
+            "spent_this_month_usd": spent_this_month,
+            "monthly_budget_usd": monthly_budget,
+            "pct_used": _pct(spent_this_month, monthly_budget) if monthly_budget else None,
+            "warning": bool(monthly_budget) and spent_this_month / monthly_budget >= 0.8,
+        },
     }
 
 
-def _pct(count: int, total: int):
+def _base_provider(value: str) -> str:
+    """"claude_code:sonnet" -> "claude_code"; "gemini" -> "gemini"."""
+    return value.split(":", 1)[0]
+
+
+def accuracy_by_provider() -> dict:
+    """CC-09's whole point: is Claude Code (or Claude API) actually more
+    accurate at trade decisions than Gemini? Same hit-rate logic as
+    accuracy_by_symbol, grouped by TradePlan.provider's base name instead.
+    """
+    providers = sorted({_base_provider(p) for p in TradePlan.objects.values_list("provider", flat=True)})
+    result = {}
+    for provider in providers:
+        plan_ids = TradePlan.objects.filter(provider__startswith=provider).values_list("id", flat=True)
+        outcomes = PredictionOutcome.objects.filter(trade_plan_id__in=plan_ids, evaluated_4h=True)
+        result[provider] = {
+            "sample_size": outcomes.count(),
+            "hit_rate_pct": _pct(outcomes.filter(correct_4h=True).count(), outcomes.count()),
+        }
+    return result
+
+
+def usage_by_provider_and_task() -> list[dict]:
+    """CC-10's visibility: average input/output tokens and cost per
+    provider+task from AiCallLog. Averages skip null fields automatically
+    (Django's Avg ignores NULLs), so a provider that doesn't report tokens
+    yet just shows as None rather than skewing anyone else's figures.
+    """
+    return list(
+        AiCallLog.objects.filter(success=True)
+        .values("provider", "purpose")
+        .annotate(
+            sample_size=Count("id"),
+            avg_tokens_input=Avg("tokens_input"),
+            avg_tokens_output=Avg("tokens_output"),
+            avg_cost_usd=Avg("cost_usd"),
+        )
+        .order_by("provider", "purpose")
+    )
+
+
+def _pct(count, total):
     return (count / total * 100) if total else None

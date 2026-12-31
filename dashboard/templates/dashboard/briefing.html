@@ -49,6 +49,15 @@
 
             <h3>Stay out if…</h3>
             <p>{{ b.stay_out_reason|default:"—" }}</p>
+
+            {% if b.web_search_sources %}
+              <h3>Web-search cross-check sources <span class="text-muted" style="font-size:0.75rem;">(CC-12)</span></h3>
+              <div class="key-level-list">
+                {% for source in b.web_search_sources %}
+                  <a class="key-level-chip" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title|default:source.url }}</a>
+                {% endfor %}
+              </div>
+            {% endif %}
           {% else %}
             <p class="text-muted">No briefing yet for {{ symbol }}. Click "Generate now" to create one.</p>
           {% endif %}

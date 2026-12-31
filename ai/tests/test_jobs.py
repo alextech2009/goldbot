@@ -39,7 +39,7 @@ def test_refresh_does_nothing_without_an_api_key():
     assert Briefing.objects.count() == 0
 
 
-@patch("ai.jobs.get_configured_client")
+@patch("ai.router.get_configured_client")
 def test_refresh_generates_plans_and_briefings_for_each_active_symbol(mock_get_client):
     mock_client = Mock()
     mock_client.generate_json.side_effect = [
@@ -83,7 +83,7 @@ def test_refresh_generates_plans_and_briefings_for_each_active_symbol(mock_get_c
     assert Briefing.objects.filter(symbol="EURUSD").exists()
 
 
-@patch("ai.jobs.get_configured_client")
+@patch("ai.router.get_configured_client")
 def test_refresh_skips_a_symbol_that_is_still_fresh(mock_get_client):
     mock_client = Mock()
     mock_get_client.return_value = mock_client
@@ -112,7 +112,7 @@ def test_generate_briefing_now_returns_false_for_unrecognized_symbol():
     assert generate_briefing_now(client, "GBPJPYm") is False
 
 
-@patch("ai.jobs.get_configured_client")
+@patch("ai.router.get_configured_client")
 def test_generate_briefing_now_forces_a_fresh_one(mock_get_client):
     mock_client = Mock()
     mock_client.generate_json.return_value = {

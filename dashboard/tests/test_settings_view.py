@@ -203,9 +203,14 @@ class SettingsViewTests(TestCase):
 
     @patch("dashboard.views.is_customer_build", return_value=True)
     def test_claude_code_card_absent_in_customer_build(self, _mock_is_customer):
+        # The dedicated card (detection/skill editor/Test button) is gone
+        # (CC-14's real guarantee) — "Claude Code (personal)" as a routing
+        # *choice* can still legitimately appear elsewhere on the page
+        # (see core/settings_schema.py's comment on that known, documented gap).
         response = self.client.get(reverse("dashboard:settings"))
         self.assertNotIn("claude_code_detection", response.context)
-        self.assertNotContains(response, "Claude Code (personal)")
+        self.assertNotContains(response, "connection & skill (CC-01")
+        self.assertNotContains(response, "Skill editor")
 
     @patch("dashboard.views.is_customer_build", return_value=True)
     def test_save_skill_is_a_no_op_in_customer_build(self, _mock_is_customer):

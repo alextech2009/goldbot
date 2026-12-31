@@ -13,11 +13,14 @@ class AiCallLog(models.Model):
         ("trade_plan", "Trade plan"),
         ("briefing", "Market briefing"),
         ("claude_code_test", "Claude Code skill test"),
+        ("headline_web_search", "Headline web-search cross-check"),
+        ("briefing_web_search", "Briefing web-search cross-check"),
     ]
 
     PROVIDER_CHOICES = [
         ("gemini", "Gemini"),
         ("claude_code", "Claude Code (personal)"),
+        ("claude_api", "Claude API"),
     ]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -52,6 +55,10 @@ class TradePlan(models.Model):
     suggested_sl_price = models.FloatField(null=True, blank=True)
     suggested_tp_price = models.FloatField(null=True, blank=True)
     price_at_call = models.FloatField(null=True, blank=True)  # for later accuracy tracking (FR-AI-07, Phase 6)
+    # CC-09: which provider+model actually answered (e.g. "claude_code:sonnet"),
+    # for the Report Card's provider comparison. Defaults to "gemini" since
+    # every row before Phase 15 came from Gemini, the only provider that existed.
+    provider = models.CharField(max_length=30, default="gemini")
 
     class Meta:
         ordering = ["-created_at"]
@@ -84,6 +91,8 @@ class Briefing(models.Model):
     key_levels = models.JSONField(default=list)  # [{"label", "price"}], from real swing data only
     stay_out_reason = models.TextField(blank=True)
     price_at_call = models.FloatField(null=True, blank=True)  # for scenario-outcome tracking (FR-AI-07)
+    provider = models.CharField(max_length=30, default="gemini")  # CC-09, see TradePlan.provider
+    web_search_sources = models.JSONField(default=list)  # CC-12/13: [{"title", "url"}], empty unless searched
 
     class Meta:
         ordering = ["-created_at"]

@@ -109,6 +109,33 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         ],
         hide_in_customer_build=True,
     ),
+    # Not hide_in_customer_build: Claude API and Gemini are both
+    # customer-appropriate providers. The "Claude Code (personal)" choice
+    # inside the three routing dropdowns below would still show in a
+    # customer build, though — a known gap (SettingField has no per-build
+    # choice filtering yet) worth closing before a real customer build
+    # ships, not before, since none exists in this repo today (CC-14).
+    SettingGroup(
+        "AI routing, budget & web search",
+        "Which provider answers each task, the Claude API (key-based) provider's rate/budget, and the optional web-search news cross-check (CC-09..13).",
+        [
+            SettingField("ai_route_news_tagging", "News tagging provider", "Primary provider for batched headline analysis; falls back automatically if it's unavailable.", "choice",
+                         choices=[("gemini", "Gemini"), ("claude_api", "Claude API")]),
+            SettingField("ai_route_trade_decision", "Trade decision provider", "Primary provider for the buy/sell/wait + SL/TP call; falls back through the others automatically.", "choice",
+                         choices=[("claude_code", "Claude Code (personal)"), ("claude_api", "Claude API"), ("gemini", "Gemini")]),
+            SettingField("ai_route_briefing", "Briefing provider", "Primary provider for the market briefing; falls back automatically.", "choice",
+                         choices=[("claude_code", "Claude Code (personal)"), ("claude_api", "Claude API"), ("gemini", "Gemini")]),
+            SettingField("ai_claude_api_model_sonnet", "Claude API model (Sonnet tier)", "Anthropic model alias used for trade decisions/briefings.", "str"),
+            SettingField("ai_claude_api_model_haiku", "Claude API model (Haiku tier)", "Anthropic model alias used for news tagging and as a cheaper fallback.", "str"),
+            SettingField("ai_claude_api_rate_limit_per_minute", "Claude API calls per minute", "Rate limit for the key-based Claude API provider.", "int", min=1, max=60),
+            SettingField("ai_claude_api_monthly_budget_usd", "Claude API monthly budget ($)", "Not a daily cap — this calendar month's total. Routes to the next provider once reached.", "float", min=0.0),
+            SettingField("ai_claude_api_input_price_per_mtok", "Claude API input price ($/million tokens)", "An estimate for the cost figures shown here — check your Anthropic invoice for the real rate.", "float", min=0.0),
+            SettingField("ai_claude_api_output_price_per_mtok", "Claude API output price ($/million tokens)", "Same estimate caveat as the input price above.", "float", min=0.0),
+            SettingField("ai_news_web_search_enabled", "Web-search news cross-check", "For high-impact headlines and the briefing, let Claude API search the web for a second opinion (off by default; uses your Claude API budget).", "bool"),
+            SettingField("ai_news_web_search_min_impact", "Minimum impact score to search (0-100)", "Only headlines at or above this score get the extra web-search call.", "int", min=0, max=100),
+            SettingField("ai_news_web_search_daily_cap", "Web searches per day", "Shared cap across headline and briefing cross-checks.", "int", min=0, max=200),
+        ],
+    ),
     SettingGroup("Analysis & backtesting", "Trade impact analysis and the backtester (FR-ANL, FR-EXEC-07).", [
         SettingField("analysis_history_months", "Historical probability window (months)", "Months of M15 history simulated for the historical-probability view.", "int", min=1, max=12),
         SettingField("analysis_stats_refresh_hours", "Historical stats refresh (hours)", "How often the historical-probability table is recomputed.", "int", min=1, max=168),

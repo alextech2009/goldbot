@@ -92,6 +92,26 @@
       <div class="impact-bar-track"><div class="impact-bar-fill" style="width:${impact}%;"></div></div>
     `;
     el.querySelector(".news-card-headline").textContent = headline.headline;
+    if (headline.web_search_summary) {
+      const crossCheck = document.createElement("div");
+      crossCheck.className = "text-muted";
+      crossCheck.style.cssText = "font-size:0.78rem;margin-top:6px;border-top:1px solid rgba(255,255,255,0.08);padding-top:6px;";
+      const strong = document.createElement("strong");
+      strong.textContent = "Web-search cross-check: ";
+      crossCheck.appendChild(strong);
+      crossCheck.appendChild(document.createTextNode(headline.web_search_summary));
+      (headline.web_search_sources || []).forEach((source, i) => {
+        if (i === 0) crossCheck.appendChild(document.createElement("br"));
+        const link = document.createElement("a");
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = source.title || source.url;
+        crossCheck.appendChild(link);
+        if (i < headline.web_search_sources.length - 1) crossCheck.appendChild(document.createTextNode(", "));
+      });
+      el.appendChild(crossCheck);
+    }
     return el;
   }
 

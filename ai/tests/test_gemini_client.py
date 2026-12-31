@@ -31,7 +31,7 @@ def test_strip_code_fences_leaves_plain_json_alone():
 @pytest.mark.django_db
 def test_generate_json_returns_validated_data():
     mock_genai_client = Mock()
-    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}')
+    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}', usage_metadata=None)
     client = _make_client(mock_genai_client)
 
     data = client.generate_json("prompt", purpose="trade_plan", validate=lambda d: d.get("a") == 1)
@@ -42,7 +42,7 @@ def test_generate_json_returns_validated_data():
 @pytest.mark.django_db
 def test_generate_json_retries_once_then_gives_up():
     mock_genai_client = Mock()
-    mock_genai_client.models.generate_content.return_value = Mock(text="not json")
+    mock_genai_client.models.generate_content.return_value = Mock(text="not json", usage_metadata=None)
     client = _make_client(mock_genai_client)
 
     data = client.generate_json("prompt", purpose="trade_plan", validate=lambda d: True)
@@ -53,7 +53,7 @@ def test_generate_json_retries_once_then_gives_up():
 @pytest.mark.django_db
 def test_generate_json_returns_none_when_validation_fails():
     mock_genai_client = Mock()
-    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}')
+    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}', usage_metadata=None)
     client = _make_client(mock_genai_client)
 
     data = client.generate_json("prompt", purpose="trade_plan", validate=lambda d: False)
@@ -63,7 +63,7 @@ def test_generate_json_returns_none_when_validation_fails():
 @pytest.mark.django_db
 def test_generate_json_strips_markdown_fences():
     mock_genai_client = Mock()
-    mock_genai_client.models.generate_content.return_value = Mock(text='```json\n{"a": 1}\n```')
+    mock_genai_client.models.generate_content.return_value = Mock(text='```json\n{"a": 1}\n```', usage_metadata=None)
     client = _make_client(mock_genai_client)
 
     data = client.generate_json("prompt", purpose="trade_plan", validate=lambda d: d.get("a") == 1)
@@ -84,7 +84,7 @@ def test_call_failure_logs_and_raises():
 @pytest.mark.django_db
 def test_rate_limit_is_enforced():
     mock_genai_client = Mock()
-    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}')
+    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}', usage_metadata=None)
     client = _make_client(mock_genai_client, rate_limit_per_minute=1)
 
     client.generate_json("prompt", purpose="trade_plan", validate=lambda d: True)
@@ -95,7 +95,7 @@ def test_rate_limit_is_enforced():
 @pytest.mark.django_db
 def test_daily_cap_is_enforced():
     mock_genai_client = Mock()
-    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}')
+    mock_genai_client.models.generate_content.return_value = Mock(text='{"a": 1}', usage_metadata=None)
     client = _make_client(mock_genai_client, rate_limit_per_minute=1000, daily_call_cap=1)
 
     client.generate_json("prompt", purpose="trade_plan", validate=lambda d: True)

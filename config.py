@@ -99,6 +99,41 @@ DEFAULTS = {
     "trading_mode": "signals_only",  # SIG-01/02
     "sig_min_confidence_pct": 60.0,  # SIG section 11
     "sig_expiry_minutes": 60,  # SIG-05/section 11
+    "sig_max_targets": 3,  # SIG-06/07, 1-3
+    "sig_target2_min_r": 1.5,  # SIG-06
+    "sig_target3_min_r": 2.5,  # SIG-06
+    "sig_min_net_r_after_spread": 0.5,  # SIG-06
+    "sig_split_pct_1": 50.0,  # SIG-07 (re-normalized when fewer targets qualify)
+    "sig_split_pct_2": 30.0,  # SIG-07
+    "sig_split_pct_3": 20.0,  # SIG-07
+    "sig_trail_last_part": False,  # SIG-08
+    "sig_max_active": 2,  # SIG-13, max 5
+    "sig_max_per_day": 6,  # SIG-13
+    "sig_combined_risk_mult": 2.0,  # SIG-15: combined limit = this x the per-trade limit
+    "sig_min_reward_risk_tp1": 1.0,  # SIG-06 restated for section 11's settings list
+    "sig_min_reward_risk_blended": 1.5,  # section 11
+    "sig_watchlist_for_low_confidence": False,  # section 11
+    "sig_price_moved_atr_mult": 0.3,  # SIG-25: re-check "Take this trade" if price moved this many ATR
+    # --- News exit (NX). Protects open profit from adverse news; every
+    # close/SL change still goes through the normal order path (NX-06).
+    "nx_enabled": True,  # NX section 9
+    "nx_action": "partial_protect",  # NX-02: partial_protect / close_all / tighten / alert_only
+    "nx_calendar_lead_minutes": 10,  # NX-01/04
+    "nx_breaking_impact_min": 70.0,  # NX-01
+    "nx_breaking_confidence_min": 65.0,  # NX-01
+    "nx_sentiment_flip_points": 40.0,  # NX-01
+    "nx_sentiment_flip_window_minutes": 30,  # NX-01
+    "nx_min_profit_r": 0.5,  # NX-03
+    # --- Alerts (SIG-28/29). Each toggle is on by default; Telegram is off
+    # (needs a bot token + chat id, SIG-29).
+    "sig_alert_new_signal": True,
+    "sig_alert_entry_triggered": True,
+    "sig_alert_tp_hit": True,
+    "sig_alert_sl_moved": True,
+    "sig_alert_sl_hit": True,
+    "sig_alert_expired": True,
+    "sig_alert_news_exit": True,
+    "telegram_enabled": False,  # SIG-29
     # --- News & calendar (FR-NEWS). API keys are stored encrypted — see
     # core/secrets_store.py — and default to "" (feature skips quietly,
     # per "External services" in the README, until a key is set).

@@ -14,14 +14,33 @@ from datetime import timedelta
 from django.utils import timezone
 
 from analysis.trade_impact import analyze_trade
+from core.models import Tick
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
 from news.scoring import compute_news_score
 from news.symbols import canonical_symbol
+from priceaction.models import PriceActionSnapshot
 from risk.context_builder import load_settings as load_risk_settings
 from risk.engine import risk_budget_usd
 from signals.models import Signal, SignalEvent, SignalTarget
+from signals.targets import pick_target_prices, split_volume
 from strategy.models import Signal as StrategyDecisionLog
+
+_TARGET_SETTINGS_KEYS = (
+    "sig_max_targets", "sig_target2_min_r", "sig_target3_min_r", "sig_min_net_r_after_spread",
+    "sig_split_pct_1", "sig_split_pct_2", "sig_split_pct_3",
+)
+
+
+def _target_settings() -> dict:
+    return {key: get_setting(key) for key in _TARGET_SETTINGS_KEYS}
+
+
+def _cached_levels(symbol: str) -> dict:
+    snapshot = PriceActionSnapshot.objects.filter(symbol=symbol).first()
+    if snapshot is None:
+        return {}
+    return (snapshot.summary or {}).get("levels") or {}
 
 
 def _log_skip(symbol, reason, *, direction, pa_context):
@@ -97,18 +116,38 @@ def publish_signal_from_pipeline(
     )
     status = "active" if result.verdict != "RED" else "rejected"
 
+    # SIG-06/07: TP1 stays signal.tp_price (the already-resolved,
+    # risk-clamped level) unchanged; TP2/TP3 are additional real key
+    # levels from the cached price-action summary, never invented.
+    tick = Tick.objects.filter(symbol=signal.symbol).order_by("-created_at").first()
+    spread_price = (tick.ask - tick.bid) if tick else 0.0
+    target_prices = pick_target_prices(
+        direction=signal.direction, entry_price=signal.entry_price, sl_price=signal.sl_price,
+        tp1_price=signal.tp_price, levels=_cached_levels(signal.symbol), spread_price=spread_price,
+        settings=_target_settings(),
+    )
+    lots, collapse_note = split_volume(
+        target_prices, volume, volume_min=symbol_info.volume_min, volume_step=symbol_info.volume_step,
+        settings=_target_settings(),
+    )
+    if collapse_note:
+        target_prices = target_prices[:1]
+    reason = signal.reason + (f" {collapse_note}" if collapse_note else "")
+
     created = Signal.objects.create(
         symbol=signal.symbol, direction=signal.direction, entry_price=signal.entry_price, sl_price=signal.sl_price,
-        confidence_pct=confidence, provider=provider, reason=signal.reason, news_score=news_score,
+        confidence_pct=confidence, provider=provider, reason=reason, news_score=news_score,
         pa_context=signal.pa_context, risk_status=result.verdict, risk_reason=result.verdict_reason,
         risk_checks=[{"rule_id": c.rule_id, "passed": c.passed, "message": c.message} for c in result.risk_checks],
         money=result.money, suggested_volume=volume, status=status,
         expires_at=now + timedelta(minutes=window_minutes), mode=mode, trade=trade,
     )
-    SignalTarget.objects.create(
-        signal=created, target_index=1, price=signal.tp_price, close_pct=100.0,
-        r_multiple=result.money.get("reward_risk"), lot=volume,
-    )
+    for index, (price, lot) in enumerate(zip(target_prices, lots, strict=True), start=1):
+        close_pct = (lot / volume * 100.0) if volume else 0.0
+        r_multiple = abs(price - signal.entry_price) / sl_distance if sl_distance else None
+        SignalTarget.objects.create(
+            signal=created, target_index=index, price=price, close_pct=close_pct, r_multiple=r_multiple, lot=lot,
+        )
     SignalEvent.objects.create(
         signal=created, event_type="created", detail=f"Published with risk status {result.verdict}.",
     )

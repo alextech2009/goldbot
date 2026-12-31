@@ -1,9 +1,11 @@
 import pytest
+from django.utils import timezone
 
 from core.models import AccountSnapshot, Tick
 from core.settings_store import set_setting
 from marketdata.models import SymbolSpec
 from mt5.mock_client import MockMT5Client
+from priceaction.models import PriceActionSnapshot
 from signals.models import Signal, SignalEvent, SignalTarget
 from signals.pipeline import publish_signal_from_pipeline
 from strategy.engine import SignalResult
@@ -131,3 +133,37 @@ def test_red_verdict_is_stored_as_rejected_status():
     assert created is not None
     assert created.risk_status == "RED"
     assert created.status == "rejected"
+
+
+# --- multi-target (SIG-06/07) -----------------------------------------------
+
+def test_real_key_levels_beyond_tp1_become_tp2_and_tp3():
+    client = connected_client()
+    seed_analysis_cache()
+    PriceActionSnapshot.objects.create(
+        symbol="EURUSDm", computed_at=timezone.now(),
+        summary={"levels": {"week_high": 1.0520, "round_above": 1.0530}},
+    )
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created is not None
+    targets = list(SignalTarget.objects.filter(signal=created).order_by("target_index"))
+    prices = [t.price for t in targets]
+    assert prices == [1.0515, 1.0520, 1.0530]
+    assert round(sum(t.lot for t in targets), 8) == created.suggested_volume
+    assert all(t.r_multiple is not None for t in targets)
+
+
+def test_too_small_to_split_collapses_to_single_target_and_says_so():
+    client = connected_client()
+    seed_analysis_cache()
+    PriceActionSnapshot.objects.create(
+        symbol="EURUSDm", computed_at=timezone.now(),
+        summary={"levels": {"week_high": 1.0520, "round_above": 1.0530}},
+    )
+    # A balance tiny enough that sizing still succeeds at volume_min, but
+    # splitting it three ways would round below volume_min.
+    set_setting("risk_max_risk_pct", 0.15)
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created is not None
+    assert SignalTarget.objects.filter(signal=created).count() == 1
+    assert "single target" in created.reason

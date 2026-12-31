@@ -47,7 +47,7 @@ _MOCK_SYMBOLS = {
     },
 }
 
-_TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400}
+_TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
 
 
 class MockMT5Client(MT5Client):

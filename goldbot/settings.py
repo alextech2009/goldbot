@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "news",
     "ai",
     "analysis",
+    "priceaction",
     "backtest",
     "dashboard",
 ]

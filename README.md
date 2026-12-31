@@ -253,6 +253,19 @@ immediately but only loosen starting the next trading day.
   place, multiple broker accounts, one-click database backups, and a full
   decision log explaining every trade *and every skipped signal*.
 
+## Candle reading (price action)
+
+Python measures the candles; the AI only reads the short summary, never raw candles. Every 15 minutes `run_bot` rebuilds one summary per symbol (stored as `PriceActionSnapshot`) from the cached candles. Everything is fixed rules with named thresholds in `priceaction/rules.py`, and a layer without enough data says "unavailable" instead of guessing.
+
+- **Day layer (D1):** the last 5 completed days labelled strong bull/bear, reversal bull/bear, choppy, sluggish or normal, against the 20-day average daily range (ADR).
+- **Hour layer (H1):** structure over the last 8 hours (HH/HL, LH/LL, mixed), whether bodies are growing or shrinking, overlap, and distance from yesterday's levels.
+- **Entry layer (M15/M5):** pullback to the EMA20 in the trend direction and rejection wicks.
+- **Key levels:** yesterday and day-before high/low/close, week high/low, Asian range, round numbers.
+- **Patterns:** engulfing, pin bar, inside bar, doji, three strong candles, reported only within 0.3 x ATR of a key level.
+- **Energy meter (0-100):** today's range so far against the ADR for this time of day.
+
+D1 is now a supported timeframe (`mt5.client.TIMEFRAMES`). Using the summary in the strategy and on the dashboard comes in the next phase.
+
 ## Security
 
 - Broker passwords and API keys are encrypted at rest and never logged,

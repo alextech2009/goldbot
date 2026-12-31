@@ -17,7 +17,7 @@ has approved the trade (architecture section 2, FR-RISK intro).
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4")
+TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4", "D1")  # D1 feeds the PA day layer (PA-01)
 
 # A subset of MT5's own TRADE_RETCODE_* values (FR-EXEC-02), kept numeric so
 # the mock and real clients return the exact same codes the rest of the app

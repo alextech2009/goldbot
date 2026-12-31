@@ -14,7 +14,7 @@ from pathlib import Path
 from core.paths import get_data_dir
 from mt5.client import Candle
 
-_TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400}
+_TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}
 
 
 class CandleCache:

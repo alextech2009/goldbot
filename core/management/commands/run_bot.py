@@ -31,6 +31,7 @@ from marketdata.engine import (
 )
 from mt5.factory import get_client
 from news.jobs import refresh_calendar, refresh_headlines_and_scores
+from priceaction.jobs import refresh_price_action
 from risk.limit_monitor import check_and_engage_limits
 
 ACCOUNT_REFRESH_SECONDS = 2
@@ -42,6 +43,7 @@ SYMBOL_SPEC_REFRESH_SECONDS = 300  # broker metadata barely changes
 AI_ACCURACY_REFRESH_SECONDS = 900  # FR-AI-07
 LIMIT_CHECK_SECONDS = 30  # FR-RISK-09's kill switch + FR-RISK-07/08's one-time notification
 CLOCK_CHECK_SECONDS = 300  # NFR-REL-05
+PRICE_ACTION_REFRESH_SECONDS = 900  # PA-06: the energy meter updates every 15 minutes
 RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
 
 logger = logging.getLogger(__name__)
@@ -98,6 +100,7 @@ class Command(BaseCommand):
         last_analysis_stats_refresh = 0.0
         last_limit_check = 0.0
         last_clock_check = 0.0
+        last_price_action_refresh = 0.0
         clock_drift_notified = False
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
@@ -162,6 +165,10 @@ class Command(BaseCommand):
                 if loop_start - last_candle_refresh >= CANDLE_REFRESH_SECONDS:
                     refresh_candles(client, symbols)
                     last_candle_refresh = loop_start
+
+                if loop_start - last_price_action_refresh >= PRICE_ACTION_REFRESH_SECONDS:  # PA-06/PA-07
+                    refresh_price_action(symbols)
+                    last_price_action_refresh = loop_start
 
                 if loop_start - last_prune >= PRUNE_EVERY_SECONDS:
                     prune_old_ticks()

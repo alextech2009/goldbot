@@ -6,6 +6,7 @@ from django.utils import timezone
 from core.models import AccountSnapshot, Command, Tick
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
+from strategy.models import Signal as StrategyDecisionLog
 
 
 class TradeViewTests(TestCase):
@@ -25,6 +26,30 @@ class TradeViewTests(TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Manual trade")
+
+    def test_recent_signal_with_explanation_renders_a_breakdown_disclosure(self):
+        self.client.force_login(self.user)
+        StrategyDecisionLog.objects.create(
+            symbol="XAUUSDm", reason="REJECTED by risk engine — FR-RISK-01", direction="buy",
+            explanation={
+                "mine": {
+                    "direction": "buy",
+                    "near_miss": None,
+                    "checks": [
+                        {"rule_id": "STRAT-03", "label": "Market regime (ADX/ATR)", "passed": False,
+                         "reason": "ADX 16.5 is below the 20.0 minimum.", "fix": "Wait for ADX above 20.0."},
+                        {"rule_id": "STRAT-07", "label": "Spread", "passed": True, "reason": "Spread is normal.",
+                         "fix": None},
+                    ],
+                },
+                "opposite": {"direction": "sell", "one_line": None, "reason": "WAIT: no trend."},
+            },
+        )
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Why, and what would fix it")
+        self.assertContains(response, "ADX 16.5 is below the 20.0 minimum.")
+        self.assertContains(response, "WAIT: no trend.")
 
     def test_buy_queues_a_command(self):
         self.client.force_login(self.user)

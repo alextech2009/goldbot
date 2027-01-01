@@ -436,6 +436,20 @@ def test_manual_trade_with_no_atr_history_logs_and_skips():
     assert Signal.objects.filter(reason__icontains="ATR history").exists()
 
 
+def test_manual_trade_rejection_logs_a_strategy_breakdown_for_both_sides():
+    client = connected_client()
+    seed_small_atr_candles()
+    set_setting("risk_kill_switch_locked", True)
+    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    assert trade is None
+    logged = Signal.objects.get(reason__icontains="REJECTED")
+    assert logged.explanation is not None
+    assert logged.explanation["mine"]["direction"] == "buy"
+    assert logged.explanation["mine"]["checks"]  # every check ran, not just the first failure
+    assert logged.explanation["opposite"]["direction"] == "sell"
+    assert "reason" in logged.explanation["opposite"] or "one_line" in logged.explanation["opposite"]
+
+
 # --- _broker_now() — always the broker's clock, never this PC's -----------
 
 def test_broker_now_uses_the_symbols_tick_not_this_pcs_clock():
@@ -492,6 +506,27 @@ def test_generate_manual_signal_still_goes_through_the_risk_status():
     assert created is not None
     assert created.risk_status == "RED"
     assert created.status == "rejected"
+
+
+def test_generate_manual_signal_blocked_by_the_duplicate_guard_logs_a_strategy_breakdown():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    # publish_signal_from_pipeline's own spam/duplicate guard
+    # (_already_published_recently) blocks a second signal on the same
+    # symbol+direction within the expiry window — a real, reachable "no
+    # signal published" path that isn't a risk-engine rejection, to
+    # exercise the explanation branch.
+    created_first = generate_manual_signal(client, "EURUSDm", "buy")
+    assert created_first is not None
+
+    created_second = generate_manual_signal(client, "EURUSDm", "buy")
+
+    assert created_second is None
+    logged = Signal.objects.filter(reason__icontains="strategy breakdown").first()
+    assert logged is not None
+    assert logged.explanation["mine"]["direction"] == "buy"
+    assert logged.explanation["opposite"]["direction"] == "sell"
 
 
 # --- _news_ai_inputs() — feeds FR-STRAT-02/05/10 and FR-RISK-15 -------------

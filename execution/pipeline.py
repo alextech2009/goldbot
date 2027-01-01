@@ -84,16 +84,78 @@ def _news_ai_inputs(symbol: str, now):
 
 def _log_signal(
     symbol, reason, direction=None, entry_price=None, sl_price=None, tp_price=None, took_trade=False,
-    pa_context=None,
+    pa_context=None, explanation=None,
 ):
     return Signal.objects.create(
         symbol=symbol, reason=reason, direction=direction or "",
         entry_price=entry_price, sl_price=sl_price, tp_price=tp_price, took_trade=took_trade,
-        pa_context=pa_context,
+        pa_context=pa_context, explanation=explanation,
     )
 
 
-def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=None, news_blackout_active=False):
+def _opposite_side_outcome(mt5_client, ctx, direction, *, confidence, provider, now, news_blackout_active):
+    """The opposite side's own outcome (message-1 item 1's "both sides"):
+    a priced suggestion — published as a real `signals.Signal` with
+    source="block_suggestion" so it's tracked like any other — when it
+    passes every strategy check on its own, or a short WAIT reason
+    otherwise. Never suggests the opposite side just because the
+    original one failed: it has to pass its own checks, independently.
+    """
+    from strategy.explain import explain_direction, opposite_direction
+
+    other_direction = opposite_direction(direction)
+    other = explain_direction(ctx, other_direction)
+    outcome = {"direction": other_direction, "all_passed": other["all_passed"]}
+    if not other["all_passed"]:
+        failing = next(c for c in other["checks"] if not c["passed"])
+        outcome["one_line"] = None
+        outcome["reason"] = f"WAIT: {failing['reason']}"
+        return outcome
+
+    entry_price = ctx.ask if other_direction == "buy" else ctx.bid
+    sl, tp, note = resolve_sl_tp(ctx, other_direction, entry_price)
+    if sl is None:
+        outcome["one_line"] = None
+        outcome["reason"] = "Passes every strategy check, but there's not enough ATR history to size a stop yet."
+        return outcome
+
+    suggestion = SignalResult(
+        symbol=ctx.symbol, direction=other_direction,
+        reason="Opposite side passes every strategy check on its own." + (f" {note}" if note else ""),
+        entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=build_pa_context(ctx, None),
+    )
+    created = publish_signal_from_pipeline(
+        mt5_client, suggestion, confidence, provider, mode="signals_only", ctx=ctx, now=now,
+        news_blackout_active=news_blackout_active, source="block_suggestion",
+    )
+    if created is None:
+        outcome["one_line"] = None
+        outcome["reason"] = "Passes every strategy check, but couldn't be published as a suggestion right now."
+        return outcome
+
+    outcome["signal_id"] = created.id
+    outcome["reason"] = suggestion.reason
+    outcome["one_line"] = (
+        f"{other_direction.upper()} {ctx.symbol} @ {entry_price:.5g} | SL {sl:.5g} | TP {tp:.5g} | {created.risk_status}"
+    )
+    return outcome
+
+
+def _build_block_explanation(mt5_client, ctx, direction, *, confidence, provider, now, news_blackout_active):
+    from strategy.explain import explain_direction
+
+    return {
+        "mine": explain_direction(ctx, direction),
+        "opposite": _opposite_side_outcome(
+            mt5_client, ctx, direction, confidence=confidence, provider=provider, now=now,
+            news_blackout_active=news_blackout_active,
+        ),
+    }
+
+
+def _execute_signal(
+    mt5_client, signal: SignalResult, *, is_manual: bool, now=None, news_blackout_active=False, explain=None,
+):
     """Takes a signal that already has a direction and SL/TP and runs it
     through sizing, the risk engine, and (if approved) order_send. Shared
     by the automated pipeline and manual Buy/Sell (FR-EXEC-04) — a manual
@@ -111,7 +173,10 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
         symbol_info.volume_min, symbol_info.volume_max, symbol_info.volume_step, symbol_info.point,
     )
     if volume is None:
-        _log_signal(symbol, size_message, direction=signal.direction, pa_context=signal.pa_context)
+        _log_signal(
+            symbol, size_message, direction=signal.direction, pa_context=signal.pa_context,
+            explanation=explain() if explain else None,
+        )
         return None
 
     risk_ctx = build_risk_context(
@@ -127,7 +192,10 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
     record_risk_check_result(symbol, risk_result)
     if not risk_result.passed:
         reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.rejections)
-        _log_signal(symbol, f"REJECTED by risk engine — {reasons}", direction=signal.direction, pa_context=signal.pa_context)
+        _log_signal(
+            symbol, f"REJECTED by risk engine — {reasons}", direction=signal.direction, pa_context=signal.pa_context,
+            explanation=explain() if explain else None,
+        )
         return None
 
     order_result = mt5_client.order_send(
@@ -218,7 +286,7 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
     blackout, which applies to manual trades too.
     """
     now = now or _broker_now(mt5_client, symbol)
-    blackout, bias, confidence, ai_sl, ai_tp, _provider = _news_ai_inputs(symbol, now)
+    blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
         news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
@@ -234,7 +302,13 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
         symbol=symbol, direction=direction, reason="Manual trade." + (f" {note}" if note else ""),
         entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
     )
-    return _execute_signal(mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout)
+    def explain():
+        return _build_block_explanation(
+            mt5_client, strategy_ctx, direction, confidence=confidence, provider=provider, now=now,
+            news_blackout_active=blackout,
+        )
+
+    return _execute_signal(mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout, explain=explain)
 
 
 def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None):
@@ -264,7 +338,17 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
         symbol=symbol, direction=direction, reason="Manually generated signal." + (f" {note}" if note else ""),
         entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
     )
-    return publish_signal_from_pipeline(
+    created = publish_signal_from_pipeline(
         mt5_client, signal, confidence, provider, mode="signals_only", ctx=strategy_ctx, trade=None, now=now,
         news_blackout_active=blackout, source="manual_generate",
     )
+    if created is None:
+        explanation = _build_block_explanation(
+            mt5_client, strategy_ctx, direction, confidence=confidence, provider=provider, now=now,
+            news_blackout_active=blackout,
+        )
+        _log_signal(
+            symbol, "No signal published — see the strategy breakdown below for what each side looks like.",
+            direction=direction, pa_context=pa_context, explanation=explanation,
+        )
+    return created

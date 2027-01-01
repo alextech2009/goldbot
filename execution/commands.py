@@ -59,7 +59,10 @@ def process_pending_commands(mt5_client) -> None:
         try:
             if command.action in ("buy", "sell"):
                 trade = execute_manual_trade(mt5_client, command.symbol, command.action)
-                command.result_detail = f"Trade opened (#{trade.id})." if trade else "No trade opened — see the signal log."
+                command.result_detail = (
+                    f"Trade opened (#{trade.id})." if trade
+                    else "No trade opened — see the breakdown in Recent signals below."
+                )
             elif command.action == "close_all":
                 results = close_all(mt5_client, user=command.created_by)
                 command.result_detail = f"Closed {len(results)} position(s)."
@@ -88,7 +91,7 @@ def process_pending_commands(mt5_client) -> None:
                 created = generate_manual_signal(mt5_client, command.symbol, command.direction)
                 command.result_detail = (
                     f"Signal #{created.id} published ({created.risk_status})." if created
-                    else "No signal published — see the signal log for why."
+                    else "No signal published — see the breakdown in Recent signals below."
                 )
             else:
                 command.status = "failed"

@@ -13,6 +13,7 @@
   --accent-text: #7d611f;
   --green: #157038;
   --red: #c42b2b;
+  --amber: #946200;
   --sidebar-width: 220px;
 }
 
@@ -26,6 +27,7 @@
   --accent-text: #d9b44a; /* already ~9.3:1 as text on the dark bg */
   --green: #35c56a;
   --red: #e8605f;
+  --amber: #e0a63e;
 }
 
 * { box-sizing: border-box; }
@@ -115,6 +117,7 @@ html, body {
 .text-muted { color: var(--text-muted); }
 .text-green { color: var(--green); }
 .text-red { color: var(--red); }
+.text-amber { color: var(--amber); }
 
 .login-wrap {
   min-height: 100vh;

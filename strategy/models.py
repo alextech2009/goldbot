@@ -18,6 +18,12 @@ class Signal(models.Model):
     # filter_blocked — see strategy.pa_filters.build_pa_context. None when
     # there was no fresh price-action summary at decision time.
     pa_context = models.JSONField(null=True, blank=True)
+    # "Why wasn't this published" (message-1 item 1): every check's
+    # pass/fail/reason/fix for the side that was tried, a near-miss flag,
+    # and the opposite side's outcome — see strategy.explain.explain_direction.
+    # None when this log row wasn't produced by a path that builds one yet
+    # (e.g. a bare "bot is paused" skip, which has no direction to explain).
+    explanation = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

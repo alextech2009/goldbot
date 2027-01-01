@@ -21,8 +21,9 @@ from datetime import UTC, datetime
 from django.utils import timezone
 
 from core.models import Tick
-from marketdata.models import CandleBar, SymbolSpec
+from marketdata.models import CandleBar
 from signals.models import Signal, SignalEvent
+from signals.resolution import compute_result_r_and_usd
 
 LIVE_STATUSES = ["active", "entry_triggered", "tp1_hit", "tp2_hit"]
 _M15_SECONDS = 900
@@ -74,21 +75,9 @@ def _close_signal(sig: Signal, *, status: str, exit_candle, exit_price: float, r
     already-closed target lots with the remaining lot closed at
     `exit_price`.
     """
-    sign = 1 if sig.direction == "buy" else -1
-    spec = SymbolSpec.objects.filter(symbol=sig.symbol).first()
-    original_risk = abs(sig.entry_price - sig.sl_price)
-
-    closed_lot = sum(t.lot for t in reached_targets)
-    remaining_lot = max(sig.suggested_volume - closed_lot, 0.0)
-    pnl_price_units = sum((t.price - sig.entry_price) * sign * t.lot for t in reached_targets)
-    pnl_price_units += (exit_price - sig.entry_price) * sign * remaining_lot
-
     sig.status = status
     sig.resolved_at = _candle_dt(exit_candle) if exit_candle is not None else now
-    if sig.suggested_volume and original_risk:
-        sig.result_r = (pnl_price_units / sig.suggested_volume) / original_risk
-    if spec is not None:
-        sig.result_usd = pnl_price_units * spec.contract_size
+    sig.result_r, sig.result_usd = compute_result_r_and_usd(sig, reached_targets, exit_price)
     sig.save(update_fields=["status", "resolved_at", "result_usd", "result_r"])
     SignalEvent.objects.create(
         signal=sig, event_type=status, detail=f"Resolved at {exit_price:.5g}.", price=exit_price,

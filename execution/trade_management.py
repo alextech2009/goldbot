@@ -17,6 +17,7 @@ from core.settings_store import get_setting
 from journal.models import Trade
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
+from signals.models import Signal as SignalsSignal
 
 
 def _management_settings() -> dict:
@@ -87,10 +88,16 @@ def _manage_one_trade(mt5_client, trade: Trade, position, current_price: float, 
 
 
 def manage_open_trades(mt5_client) -> None:
+    """Never touches a trade linked to a `signals.Signal` (SIG-08) — those
+    are managed by their own target prices in
+    `signals.trade_management.manage_taken_signals` instead, so the two
+    loops never fight over the same position's SL.
+    """
     settings = _management_settings()
     open_positions = {p.ticket: p for p in mt5_client.positions_get()}
+    signal_trade_ids = set(SignalsSignal.objects.filter(trade__isnull=False).values_list("trade_id", flat=True))
 
-    for trade in Trade.objects.filter(closed_at__isnull=True, ticket__isnull=False):
+    for trade in Trade.objects.filter(closed_at__isnull=True, ticket__isnull=False).exclude(id__in=signal_trade_ids):
         position = open_positions.get(trade.ticket)
         if position is None:
             continue  # closed externally — reconcile_closed_trades() handles this

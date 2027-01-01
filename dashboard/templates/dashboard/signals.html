@@ -37,10 +37,23 @@
                 <td>{% if sig.confidence_pct != None %}{{ sig.confidence_pct|floatformat:0 }}%{% else %}<span class="text-muted">—</span>{% endif %}</td>
                 <td><span class="verdict-badge verdict-{{ sig.risk_status|lower }}">{{ sig.risk_status }}</span></td>
                 <td>{{ sig.expires_at|date:"M j, H:i" }}</td>
-                <td>
+                <td style="white-space:nowrap;">
+                  <form method="post" style="display:inline;"
+                    {% if sig.risk_status == "AMBER" %}
+                      onsubmit="return confirm('This signal is AMBER — passes every risk rule, but confidence is low, expected value is negative or uncertain, or news is against it. Take it anyway?');"
+                    {% endif %}>
+                    {% csrf_token %}
+                    <input type="hidden" name="signal_id" value="{{ sig.id }}">
+                    <input type="hidden" name="action" value="take">
+                    {% if sig.risk_status == "AMBER" %}<input type="hidden" name="confirm_amber" value="1">{% endif %}
+                    <button type="submit" class="btn btn-primary" style="padding:2px 10px;font-size:0.78rem;">Take this trade</button>
+                  </form>
+                  <button type="button" class="btn btn-secondary" style="padding:2px 10px;font-size:0.78rem;"
+                    onclick="navigator.clipboard.writeText('{{ sig.copy_text|escapejs }}')">Copy</button>
                   <form method="post" style="display:inline;">
                     {% csrf_token %}
                     <input type="hidden" name="signal_id" value="{{ sig.id }}">
+                    <input type="hidden" name="action" value="cancel">
                     <button type="submit" class="btn btn-secondary" style="padding:2px 10px;font-size:0.78rem;">Cancel</button>
                   </form>
                 </td>

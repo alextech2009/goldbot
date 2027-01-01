@@ -195,6 +195,7 @@ class Command(models.Model):
         ("buy", "Buy"), ("sell", "Sell"), ("close_all", "Close all"),
         ("pause", "Pause"), ("resume", "Resume"), ("generate_briefing", "Generate briefing"),
         ("test_account", "Test account connection"), ("switch_account", "Switch active account"),
+        ("take_signal", "Take signal"),
     ]
     STATUS_CHOICES = [("pending", "Pending"), ("done", "Done"), ("failed", "Failed")]
 
@@ -203,6 +204,10 @@ class Command(models.Model):
     action = models.CharField(max_length=20, choices=ACTION_CHOICES)
     symbol = models.CharField(max_length=20, blank=True)
     account = models.ForeignKey(BrokerAccount, null=True, blank=True, on_delete=models.CASCADE)
+    # SIG-25: "Take this trade" — which signal, and whether the user already
+    # clicked through the AMBER extra-confirmation step.
+    signal = models.ForeignKey("signals.Signal", null=True, blank=True, on_delete=models.CASCADE)
+    confirm_amber = models.BooleanField(default=False)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending", db_index=True)
     result_detail = models.CharField(max_length=300, blank=True)
     processed_at = models.DateTimeField(null=True, blank=True)

@@ -35,6 +35,7 @@ from priceaction.jobs import refresh_price_action
 from risk.limit_monitor import check_and_engage_limits
 from signals.jobs import expire_stale_signals
 from signals.outcome import resolve_signal_outcomes
+from signals.trade_management import manage_taken_signals, reconcile_taken_signals
 
 ACCOUNT_REFRESH_SECONDS = 2
 CANDLE_REFRESH_SECONDS = 20
@@ -183,6 +184,8 @@ class Command(BaseCommand):
                 if loop_start - last_trade_management >= MANAGE_TRADES_SECONDS:
                     manage_open_trades(client)
                     reconcile_closed_trades(client)
+                    manage_taken_signals(client)  # SIG-08: a taken signal's own real position
+                    reconcile_taken_signals(client)
                     last_trade_management = loop_start
 
                 if loop_start - last_signal_check >= SIGNAL_REFRESH_SECONDS:

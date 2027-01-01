@@ -75,6 +75,7 @@ from risk.settings_gate import set_risk_setting
 from signals.models import STATUS_CHOICES, SignalEvent
 from signals.models import Signal as SignalsSignal
 from signals.stats import signal_csv_rows, signal_stats
+from signals.trading import copy_signal_text
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
 from strategy.models import Signal
@@ -343,14 +344,30 @@ class SignalsView(LoginRequiredMixin, View):
         else:
             tab = "active"
             context["tab"] = "active"
-            context["active_signals"] = (
-                SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets")
+            active_signals = list(
+                SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets"),
             )
+            for sig in active_signals:
+                sig.copy_text = copy_signal_text(sig)  # SIG-26
+            context["active_signals"] = active_signals
         return render(request, self.template_name, context)
 
     def post(self, request):
+        action = request.POST.get("action", "cancel")
         signal_id = request.POST.get("signal_id")
         sig = get_object_or_404(SignalsSignal, id=signal_id, status="active")
+
+        if action == "take":
+            # SIG-25: the dashboard process has no MT5 connection (only
+            # run_bot does) — queue a Command the same way manual Buy/Sell
+            # already does, and let run_bot's loop act on it.
+            Command.objects.create(
+                created_by=request.user, action="take_signal", signal=sig,
+                confirm_amber=request.POST.get("confirm_amber") == "1",
+            )
+            messages.success(request, f"Queued taking the {sig.get_direction_display()} {sig.symbol} signal.")
+            return redirect(reverse("dashboard:signals"))
+
         sig.status = "cancelled"
         sig.save(update_fields=["status"])
         SignalEvent.objects.create(signal=sig, event_type="cancelled", detail="Cancelled from the Signals page.")

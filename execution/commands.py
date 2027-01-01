@@ -13,6 +13,7 @@ from core.models import Command
 from execution.accounts import check_account_connection, switch_active_account
 from execution.controls import close_all, set_bot_paused
 from execution.pipeline import execute_manual_trade
+from signals.trading import TakeSignalError, take_signal_trade
 
 # NFR-SEC-07: a command is tied to the user who queued it and timestamped
 # already (Command.created_by/created_at); the two remaining pieces are
@@ -32,7 +33,7 @@ def _is_duplicate(command) -> bool:
     window_start = command.created_at - timedelta(seconds=DUPLICATE_WINDOW_SECONDS)
     earlier = Command.objects.filter(
         created_by=command.created_by, action=command.action,
-        symbol=command.symbol, account=command.account,
+        symbol=command.symbol, account=command.account, signal=command.signal,
         created_at__gte=window_start, created_at__lt=command.created_at,
     ).exclude(pk=command.pk)
     return earlier.exists()
@@ -77,6 +78,12 @@ def process_pending_commands(mt5_client) -> None:
             elif command.action == "switch_account":
                 ok = switch_active_account(mt5_client, command.account, user=command.created_by)
                 command.result_detail = f"Now active: {command.account.nickname}" if ok else f"Could not switch: {command.account.last_test_detail}"
+            elif command.action == "take_signal":
+                try:
+                    trade = take_signal_trade(mt5_client, command.signal, confirmed_amber=command.confirm_amber)
+                    command.result_detail = f"Trade opened (#{trade.id}) from signal #{command.signal_id}."
+                except TakeSignalError as exc:
+                    command.result_detail = str(exc)
             else:
                 command.status = "failed"
                 command.result_detail = f"Unknown action {command.action!r}."

@@ -4,11 +4,13 @@ import pytest
 from django.utils import timezone
 
 from core.models import Command
-from core.settings_store import get_setting
+from core.settings_store import get_setting, set_setting
 from execution.commands import process_pending_commands
 from execution.tests.test_pipeline import BiggerBalanceClient
+from journal.models import Trade
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
+from signals.tests.test_trading import published_signal
 
 pytestmark = pytest.mark.django_db
 
@@ -153,6 +155,36 @@ def test_a_double_submitted_command_is_suppressed_as_a_duplicate(django_user_mod
     assert duplicate.status == "failed"
     assert "Duplicate" in duplicate.result_detail
     assert len(client.positions_get()) == 1  # only the first one actually opened a trade
+
+
+def test_take_signal_command_opens_a_trade_and_links_it():
+    client = connected_client_with_a_real_balance()
+    sig = published_signal(client)
+    command = Command.objects.create(action="take_signal", signal=sig, confirm_amber=True)
+
+    process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "done"
+    assert "Trade opened" in command.result_detail
+    sig.refresh_from_db()
+    assert sig.trade_id is not None
+    assert Trade.objects.filter(pk=sig.trade_id).exists()
+
+
+def test_take_signal_command_with_a_red_signal_marks_done_with_a_reason():
+    client = connected_client_with_a_real_balance()
+    set_setting("risk_kill_switch_locked", True)
+    sig = published_signal(client)
+    assert sig.risk_status == "RED"
+    command = Command.objects.create(action="take_signal", signal=sig)
+
+    process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "done"  # processed cleanly, just didn't open a trade
+    assert "not active" in command.result_detail
+    assert Trade.objects.count() == 0
 
 
 def test_the_same_action_from_a_different_user_is_not_a_duplicate(django_user_model):

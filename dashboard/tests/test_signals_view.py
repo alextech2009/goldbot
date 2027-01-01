@@ -3,6 +3,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from core.models import Command
 from signals.models import Signal, SignalEvent
 
 
@@ -64,6 +65,31 @@ class SignalsViewTests(TestCase):
         self.assertEqual(response.status_code, 404)
         sig.refresh_from_db()
         self.assertEqual(sig.status, "expired")
+
+    def test_take_action_queues_a_command_instead_of_acting_directly(self):
+        # The dashboard process has no MT5 connection — only run_bot does
+        # — so "Take this trade" must queue a Command, never call the
+        # order path itself.
+        sig = _make_signal(status="active", risk_status="AMBER")
+        self.client.force_login(self.user)
+
+        response = self.client.post(self.url, {"signal_id": sig.id, "action": "take", "confirm_amber": "1"})
+
+        self.assertRedirects(response, self.url)
+        command = Command.objects.get(action="take_signal")
+        self.assertEqual(command.signal_id, sig.id)
+        self.assertTrue(command.confirm_amber)
+        sig.refresh_from_db()
+        self.assertEqual(sig.status, "active")  # untouched — run_bot processes the Command
+
+    def test_active_tab_signals_carry_their_own_copy_text(self):
+        _make_signal(status="active")
+        self.client.force_login(self.user)
+
+        response = self.client.get(self.url)
+
+        sig = response.context["active_signals"][0]
+        self.assertTrue(sig.copy_text.startswith("BUY EURUSDm @"))
 
 
 class SignalsHistoryTabTests(TestCase):

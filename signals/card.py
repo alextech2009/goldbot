@@ -1,0 +1,205 @@
+"""The always-show-signal card (message-2 item 2): a full trade preview
+for a symbol — direction, entry/SL/TP, lot, R:R, the four 0-100% scores,
+EV, and its own GREEN/AMBER/RED/WAIT status — built from cached data
+alone and shown even when nothing would actually publish or place.
+
+This status is deliberately a *separate* field from `analysis.verdict`'s
+(already live, used by the Signals feature's own Stats/Rejected tabs,
+and meaning something different — EV/news-based, not strategy-based).
+Here:
+  GREEN  — passes every strategy check AND the risk engine.
+  AMBER  — passes the risk engine, but a strategy check fails.
+  RED    — fails a risk rule (shown with that rule's id + its own reason).
+  WAIT   — no side has a real direction yet (no trend, no AI opinion),
+           or there isn't enough cached history to size a stop or a lot.
+
+Building this never touches MT5 (same cached-data-only pattern as
+`analysis.trade_impact.analyze_trade`) and never feeds back into any
+real gating path — it only describes what's there.
+"""
+
+from dataclasses import dataclass, field
+
+from django.utils import timezone
+
+from analysis.trade_impact import analyze_trade
+from core.models import AccountSnapshot, Tick
+from core.settings_store import get_setting
+from execution.pipeline import _news_ai_inputs
+from execution.sizing import calculate_volume
+from marketdata.models import CandleBar, SymbolSpec
+from news.scoring import compute_news_score
+from news.symbols import canonical_symbol
+from signals.history_score import adx_band, maths_score, session_label
+from signals.scoring import overall_score
+from signals.stats import _confidence_band_label
+from strategy.context import StrategyContext
+from strategy.context_builder import load_strategy_settings
+from strategy.engine import check_strat_04_trend_agreement, evaluate_direction_verbose
+from strategy.pa_filters import build_pa_context
+from strategy.remediation import near_miss_summary
+from strategy.sltp import resolve_sl_tp
+
+_SCORE_WEIGHT_KEYS = (
+    "sig_score_ai_weight", "sig_score_maths_weight", "sig_score_checklist_weight", "sig_score_news_weight",
+)
+
+
+@dataclass
+class SignalCard:
+    symbol: str
+    direction: str | None
+    status: str
+    status_reason: str
+    entry_price: float | None = None
+    sl_price: float | None = None
+    tp_price: float | None = None
+    volume: float | None = None
+    r_multiple: float | None = None
+    checklist: list = field(default_factory=list)
+    near_miss: str | None = None
+    ev_usd: float | None = None
+    risk_rejections: list = field(default_factory=list)
+    ai_score_pct: float | None = None
+    maths_score_pct: float | None = None
+    checklist_score_pct: float | None = None
+    news_score_pct: float | None = None
+    overall_score_pct: float | None = None
+
+
+def _recent_candles(symbol: str, timeframe: str, count: int):
+    rows = list(CandleBar.objects.filter(symbol=symbol, timeframe=timeframe).order_by("-time")[:count])
+    rows.reverse()
+    return rows
+
+
+def _build_context(symbol: str, now) -> tuple[StrategyContext, float | None, str] | None:
+    tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    if tick is None or spec is None:
+        return None
+    blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
+    ctx = StrategyContext(
+        symbol=symbol, now=now, bid=tick.bid, ask=tick.ask,
+        spread_points=(tick.ask - tick.bid) / spec.point if spec.point else 0.0, point=spec.point,
+        h1_candles=_recent_candles(symbol, "H1", 250),
+        m15_candles=_recent_candles(symbol, "M15", 150),
+        m5_candles=_recent_candles(symbol, "M5", 10),
+        news_blackout_active=blackout, news_bias=bias, news_confidence_pct=confidence,
+        ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp, settings=load_strategy_settings(),
+    )
+    return ctx, confidence, provider
+
+
+def _pick_direction(ctx: StrategyContext) -> str | None:
+    """A side is only ever picked when something real backs it — AI's own
+    freshness-checked bias first, else H1/M15 trend agreement, else None
+    (WAIT). Never a coin flip, and never "whichever side looks better,"
+    same spirit as "never suggest a side just because the other failed."
+    """
+    if ctx.news_bias in ("buy", "sell"):
+        return ctx.news_bias
+    passed, _reason, data = check_strat_04_trend_agreement(ctx)
+    return data["direction"] if passed else None
+
+
+def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
+    """Returns None only when there isn't even enough cached data (no
+    tick/spec yet) to build anything — a real, empty-state difference
+    from WAIT, which means "there is data, but no side has support."
+    """
+    now = now or timezone.now()
+    built = _build_context(symbol, now)
+    if built is None:
+        return None
+    ctx, confidence, _provider = built
+
+    direction = _pick_direction(ctx)
+    if direction is None:
+        return SignalCard(
+            symbol=symbol, direction=None, status="WAIT",
+            status_reason="No trend (H1/M15 disagree) and no AI opinion yet.",
+        )
+
+    checklist = evaluate_direction_verbose(ctx, direction)
+    checklist_pct = sum(1 for c in checklist if c.passed) / len(checklist) * 100.0
+    near_miss = near_miss_summary(checklist)
+    checklist_dicts = [
+        {"rule_id": c.rule_id, "label": c.label, "passed": c.passed, "reason": c.reason} for c in checklist
+    ]
+
+    entry_price = ctx.ask if direction == "buy" else ctx.bid
+    sl, tp, _note = resolve_sl_tp(ctx, direction, entry_price)
+    if sl is None:
+        return SignalCard(
+            symbol=symbol, direction=direction, status="WAIT",
+            status_reason="Not enough ATR history to size a stop loss yet.",
+            checklist=checklist_dicts, near_miss=near_miss, checklist_score_pct=checklist_pct,
+        )
+
+    snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    if snapshot is None or spec is None:
+        return None
+    risk_budget = snapshot.balance * get_setting("risk_max_risk_pct") / 100
+    volume, _message = calculate_volume(
+        risk_budget, abs(entry_price - sl), spec.tick_value, spec.volume_min, spec.volume_max, spec.volume_step,
+        spec.point,
+    )
+    if not volume:
+        return SignalCard(
+            symbol=symbol, direction=direction, status="WAIT",
+            status_reason="Risk budget too small to size a trade at the current stop distance.",
+            checklist=checklist_dicts, near_miss=near_miss, checklist_score_pct=checklist_pct,
+        )
+
+    impact = analyze_trade(
+        symbol=symbol, direction=direction, entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume,
+        news_blackout_active=ctx.news_blackout_active, now=now,
+    )
+    risk_rejections = (
+        [{"rule_id": c.rule_id, "message": c.message} for c in impact.risk_checks if not c.passed]
+        if impact.available else []
+    )
+    strategy_passed = all(c.passed for c in checklist)
+
+    if risk_rejections:
+        status = "RED"
+        status_reason = f"{risk_rejections[0]['rule_id']}: {risk_rejections[0]['message']}"
+    elif not strategy_passed:
+        status = "AMBER"
+        failing = next(c for c in checklist if not c.passed)
+        status_reason = f"{failing.label}: {failing.reason}"
+    else:
+        status = "GREEN"
+        status_reason = "Passes every strategy check and the risk engine."
+
+    canonical = canonical_symbol(symbol)
+    news_raw = (
+        compute_news_score(canonical, now=now, half_life_hours=get_setting("news_score_half_life_hours"))
+        if canonical else None
+    )
+    news_pct = (news_raw + 100) / 2 if news_raw is not None else None
+
+    adx_value = next((c.data.get("adx") for c in checklist if c.rule_id == "STRAT-03"), None)
+    prev_day_type = (build_pa_context(ctx, None) or {}).get("prev_day_type")
+    maths_pct = maths_score(
+        symbol, direction, session=session_label(now), adx_band_label=adx_band(adx_value),
+        confidence_band_label=_confidence_band_label(confidence), prev_day_type=prev_day_type, now=now,
+    )
+    weights = {key: get_setting(key) for key in _SCORE_WEIGHT_KEYS}
+    overall_pct = overall_score(
+        ai_pct=confidence, maths_pct=maths_pct, checklist_pct=checklist_pct, news_pct=news_pct, weights=weights,
+    )
+
+    risk = abs(entry_price - sl)
+    r_multiple = abs(tp - entry_price) / risk if risk > 0 else None
+
+    return SignalCard(
+        symbol=symbol, direction=direction, status=status, status_reason=status_reason,
+        entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume, r_multiple=r_multiple,
+        checklist=checklist_dicts, near_miss=near_miss,
+        ev_usd=impact.ev.get("ev_per_trade_usd") if impact.available else None, risk_rejections=risk_rejections,
+        ai_score_pct=confidence, maths_score_pct=maths_pct, checklist_score_pct=checklist_pct,
+        news_score_pct=news_pct, overall_score_pct=overall_pct,
+    )

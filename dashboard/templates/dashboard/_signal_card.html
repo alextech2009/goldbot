@@ -1,0 +1,49 @@
+<div class="card" style="margin-bottom:10px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <strong>{{ card.symbol }}{% if card.direction %} — {{ card.direction|upper }}{% endif %}</strong>
+    <span class="verdict-badge verdict-{{ card.status|lower }}">{{ card.status }}</span>
+  </div>
+  <p class="text-muted" style="font-size:0.82rem;margin:6px 0;">{{ card.status_reason }}</p>
+  {% if card.near_miss %}
+    <p class="text-amber" style="font-size:0.82rem;margin:4px 0;">{{ card.near_miss }}</p>
+  {% endif %}
+
+  {% if card.entry_price %}
+    <p style="font-size:0.85rem;">
+      Entry {{ card.entry_price|floatformat:5 }} | SL {{ card.sl_price|floatformat:5 }} | TP {{ card.tp_price|floatformat:5 }}
+      | Lot {{ card.volume|floatformat:2 }}{% if card.r_multiple %} | R:R {{ card.r_multiple|floatformat:2 }}{% endif %}
+    </p>
+  {% endif %}
+
+  {% if card.ev_usd is not None %}
+    <p class="text-muted" style="font-size:0.82rem;">
+      EV per trade: ${{ card.ev_usd|floatformat:2 }}{% if card.ev_usd < 0 %} — negative{% endif %}
+    </p>
+  {% endif %}
+
+  {% if card.risk_rejections %}
+    <p class="text-red" style="font-size:0.82rem;">
+      {{ card.risk_rejections.0.rule_id }}: {{ card.risk_rejections.0.message }}
+    </p>
+  {% endif %}
+
+  <div style="font-size:0.78rem;display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 2px;">
+    <span>AI {% if card.ai_score_pct is not None %}{{ card.ai_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+    <span>Maths {% if card.maths_score_pct is not None %}{{ card.maths_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+    <span>Checklist {% if card.checklist_score_pct is not None %}{{ card.checklist_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+    <span>News {% if card.news_score_pct is not None %}{{ card.news_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+    <strong>Overall {% if card.overall_score_pct is not None %}{{ card.overall_score_pct|floatformat:0 }}%{% else %}—{% endif %}</strong>
+  </div>
+  <p class="text-muted" style="font-size:0.72rem;margin:0 0 6px;">Estimates, not guarantees.</p>
+
+  {% if card.checklist %}
+    <details>
+      <summary style="cursor:pointer;font-size:0.82rem;">Trader checklist</summary>
+      <ul style="margin:4px 0 0 18px;padding:0;font-size:0.8rem;">
+        {% for check in card.checklist %}
+          <li class="{% if check.passed %}text-green{% else %}text-red{% endif %}">{{ check.label }}: {{ check.reason }}</li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+</div>

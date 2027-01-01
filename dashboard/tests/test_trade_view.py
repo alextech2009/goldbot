@@ -1,11 +1,15 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+import signals.card as card_module
 from core.models import AccountSnapshot, Command, Tick
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
+from strategy.engine import CheckResult
 from strategy.models import Signal as StrategyDecisionLog
 
 
@@ -50,6 +54,40 @@ class TradeViewTests(TestCase):
         self.assertContains(response, "Why, and what would fix it")
         self.assertContains(response, "ADX 16.5 is below the 20.0 minimum.")
         self.assertContains(response, "WAIT: no trend.")
+
+    def test_current_signal_card_renders_for_a_symbol_with_enough_cached_data(self):
+        AccountSnapshot.objects.create(
+            balance=1000.0, equity=1000.0, currency="USD", peak_equity=1000.0,
+            margin_used=0.0, margin_free=1000.0, margin_level_pct=0.0, leverage=100,
+        )
+        SymbolSpec.objects.create(
+            symbol="XAUUSDm", point=0.01, contract_size=100.0, tick_value=1.0, trade_stops_level=50,
+            volume_min=0.01, volume_max=100.0, volume_step=0.01,
+        )
+        Tick.objects.create(symbol="XAUUSDm", bid=2000.0, ask=2000.2)
+        base_time = 1_700_000_000
+        CandleBar.objects.bulk_create([
+            CandleBar(
+                symbol="XAUUSDm", timeframe="M15", time=base_time + i * 900,
+                open=2000, high=2001, low=1999, close=2000.5, volume=10,
+            )
+            for i in range(30)
+        ])
+        passing_checklist = [
+            CheckResult("STRAT-00", "Market hours", True, "ok", {}),
+            CheckResult("STRAT-03", "Market regime (ADX/ATR)", True, "ADX is healthy.", {"adx": 25.0}),
+        ]
+        self.client.force_login(self.user)
+        with (
+            patch.object(card_module, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+            patch.object(card_module, "evaluate_direction_verbose", return_value=passing_checklist),
+            patch.object(card_module, "resolve_sl_tp", return_value=(1990.0, 2020.0, "")),
+        ):
+            response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Current signal, every symbol")
+        self.assertContains(response, "XAUUSDm")
+        self.assertContains(response, "GREEN")
 
     def test_buy_queues_a_command(self):
         self.client.force_login(self.user)

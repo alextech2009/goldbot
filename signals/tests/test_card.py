@@ -1,0 +1,165 @@
+from unittest.mock import patch
+
+import pytest
+from django.utils import timezone
+
+from ai.models import TradePlan
+from core.models import AccountSnapshot, Tick
+from core.settings_store import set_setting
+from marketdata.models import CandleBar, SymbolSpec
+from signals import card
+from strategy.engine import CheckResult
+
+pytestmark = pytest.mark.django_db
+
+
+def seed_analysis_cache(symbol="EURUSDm"):
+    AccountSnapshot.objects.update_or_create(
+        pk=1, defaults={
+            "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
+            "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
+        },
+    )
+    SymbolSpec.objects.update_or_create(
+        symbol=symbol, defaults={
+            "point": 0.00001, "contract_size": 100000.0, "tick_value": 1.0, "trade_stops_level": 50,
+            "volume_min": 0.01, "volume_max": 100.0, "volume_step": 0.01,
+        },
+    )
+    Tick.objects.create(symbol=symbol, bid=1.0500, ask=1.0501)
+
+
+def seed_m15_candles(symbol="EURUSDm", count=30):
+    base_time = 1_700_000_000
+    rows = [
+        CandleBar(
+            symbol=symbol, timeframe="M15", time=base_time + i * 900,
+            open=1.05, high=1.0505, low=1.0495, close=1.0502, volume=10,
+        )
+        for i in range(count)
+    ]
+    CandleBar.objects.bulk_create(rows)
+
+
+def _passing_checklist():
+    return [
+        CheckResult("STRAT-00", "Market hours", True, "ok", {}),
+        CheckResult("STRAT-03", "Market regime (ADX/ATR)", True, "ADX is healthy.", {"adx": 25.0}),
+        CheckResult("STRAT-04", "H1/M15 trend agreement", True, "ok", {}),
+        CheckResult("STRAT-07", "Spread", True, "ok", {}),
+    ]
+
+
+def _failing_checklist():
+    return [
+        CheckResult("STRAT-00", "Market hours", True, "ok", {}),
+        CheckResult(
+            "STRAT-03", "Market regime (ADX/ATR)", False, "ADX 18.9 is below the 20.0 minimum.",
+            {"adx": 18.9, "adx_min": 20.0},
+        ),
+        CheckResult("STRAT-07", "Spread", True, "ok", {}),
+    ]
+
+
+def test_returns_none_without_cached_tick_or_spec():
+    assert card.build_signal_card("EURUSDm") is None
+
+
+def test_waits_when_no_trend_and_no_ai_bias():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with patch.object(card, "check_strat_04_trend_agreement", return_value=(False, "no trend", {})):
+        result = card.build_signal_card("EURUSDm")
+    assert result.status == "WAIT"
+    assert result.direction is None
+
+
+def test_ai_bias_is_used_as_the_direction_when_present():
+    seed_analysis_cache()
+    seed_m15_candles()
+    TradePlan.objects.create(symbol="EURUSD", bias="bullish", confidence_pct=80.0, reason="r", scenario="s")
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(False, "no trend", {})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm")
+    assert result.direction == "buy"
+
+
+def test_green_when_strategy_and_risk_both_pass():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm")
+    assert result.status == "GREEN"
+    assert result.direction == "buy"
+    assert result.entry_price == pytest.approx(1.0501)
+    assert result.sl_price == pytest.approx(1.0490)
+    assert result.tp_price == pytest.approx(1.0530)
+    assert result.volume is not None
+    assert result.r_multiple is not None
+    assert not result.risk_rejections
+
+
+def test_amber_when_a_strategy_check_fails_but_risk_passes():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_failing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm")
+    assert result.status == "AMBER"
+    assert "ADX" in result.status_reason
+    assert result.near_miss is not None
+    assert "Almost" in result.near_miss
+
+
+def test_red_when_a_risk_rule_fails():
+    seed_analysis_cache()
+    seed_m15_candles()
+    set_setting("risk_kill_switch_locked", True)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm")
+    assert result.status == "RED"
+    assert "FR-RISK-09" in result.status_reason
+    assert any(r["rule_id"] == "FR-RISK-09" for r in result.risk_rejections)
+
+
+def test_waits_when_sl_cannot_be_sized():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(None, None, "")),
+    ):
+        result = card.build_signal_card("EURUSDm")
+    assert result.status == "WAIT"
+    assert "ATR" in result.status_reason
+
+
+def test_four_scores_are_present_on_a_built_card():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=timezone.now())
+    assert result.checklist_score_pct == pytest.approx(100.0)
+    assert result.ai_score_pct is None  # no fresh TradePlan seeded
+    assert result.maths_score_pct is None  # not enough history yet
+    assert result.news_score_pct is not None  # compute_news_score never returns None for a known symbol
+    assert result.overall_score_pct is not None

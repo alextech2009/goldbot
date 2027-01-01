@@ -81,6 +81,7 @@ from news.symbols import CANONICAL_SYMBOLS, canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
+from signals.card import build_signal_card
 from signals.models import STATUS_CHOICES, SignalEvent
 from signals.models import Signal as SignalsSignal
 from signals.stats import signal_csv_rows, signal_stats
@@ -267,6 +268,15 @@ def _default_trade_candidate(symbol: str, direction: str):
     return entry_price, sl, tp, volume
 
 
+def _build_signal_cards(symbols):
+    """The always-show-signal card (message-2 item 2) for every active
+    symbol — built from cached data only, never None just because
+    nothing would publish; only skipped when there isn't even enough
+    cached data yet (no tick/spec for that symbol).
+    """
+    return [card for card in (build_signal_card(symbol) for symbol in symbols) if card is not None]
+
+
 class TradeView(LoginRequiredMixin, View):
     """FR-EXEC-04/05's front end: manual Buy/Sell, Close all and Pause/Resume.
 
@@ -283,12 +293,14 @@ class TradeView(LoginRequiredMixin, View):
         for trade in open_trades:
             trade.risk = assess_open_trade(trade, now=now)
 
+        active_symbols = get_setting("active_symbols")
         context = {
-            "active_symbols": get_setting("active_symbols"),
+            "active_symbols": active_symbols,
             "bot_paused": get_setting("bot_paused"),
             "open_trades": open_trades,
             "recent_signals": Signal.objects.all()[:20],
             "recent_commands": Command.objects.all()[:20],
+            "signal_cards": _build_signal_cards(active_symbols),
         }
 
         preview_symbol = request.GET.get("preview_symbol", "").strip()
@@ -406,6 +418,7 @@ class SignalsView(LoginRequiredMixin, View):
             for sig in active_signals:
                 sig.copy_text = copy_signal_text(sig)  # SIG-26
             context["active_signals"] = active_signals
+            context["signal_cards"] = _build_signal_cards(context["active_symbols"])
         return render(request, self.template_name, context)
 
     def post(self, request):

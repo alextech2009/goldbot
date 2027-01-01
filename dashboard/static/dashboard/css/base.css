@@ -595,6 +595,7 @@ table.data-table td {
 .verdict-green { background: rgba(31, 157, 85, 0.18); color: var(--green); }
 .verdict-amber { background: rgba(217, 180, 74, 0.2); color: var(--accent-text); }
 .verdict-red { background: rgba(214, 69, 69, 0.18); color: var(--red); }
+.verdict-wait { background: rgba(91, 98, 112, 0.18); color: var(--text-muted); }
 
 /* --- History & analytics, AI report card, backtest (FR-DASH-11/13/14) --- */
 .stat-grid {

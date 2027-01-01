@@ -8,10 +8,57 @@
     <span class="health-item text-muted">Last tick: <span id="status-last-tick">—</span></span>
   </div>
   <div id="stale-banner" class="card stale-banner" style="display:none;">
-    No new prices for a while. The bot engine may be offline — run
-    <code>python manage.py run_bot</code> to start it.
+    No new prices for a while. The bot engine may be offline — use the
+    bot control below (or in the top bar) to start it, or run
+    <code>python manage.py run_bot</code> in a terminal.
   </div>
   <div id="reconnect-banner" class="card stale-banner" style="display:none;"></div>
+
+  <div class="card" style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+    <span class="text-muted">Bot engine:</span>
+    {% if nav_bot_online %}
+      <span class="badge text-green">Running</span>
+      {% if nav_bot_tracked_running %}
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="stop_bot">
+          <button type="submit" class="btn btn-secondary" style="font-size:0.8rem;padding:4px 10px;">Stop bot</button>
+        </form>
+      {% else %}
+        <span class="text-muted" style="font-size:0.8rem;">(started outside the dashboard — stop it from there)</span>
+      {% endif %}
+    {% elif nav_bot_tracked_running %}
+      <span class="badge badge-fair">Starting…</span>
+      <form method="post" style="display:inline;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="stop_bot">
+        <button type="submit" class="btn btn-secondary" style="font-size:0.8rem;padding:4px 10px;">Cancel</button>
+      </form>
+    {% else %}
+      <span class="badge text-red">Offline</span>
+      <form method="post" style="display:inline;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="start_bot">
+        <button type="submit" class="btn btn-primary" style="font-size:0.8rem;padding:4px 10px;">Start bot</button>
+      </form>
+    {% endif %}
+  </div>
+
+  {% if port_conflict %}
+    <div class="card stale-banner" style="margin-bottom:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span>
+        Port {{ port_conflict.port }} (the MT5 EA bridge port) is already held by
+        <code>{{ port_conflict.command }}</code> (pid {{ port_conflict.pid }}) — Start bot will be unable
+        to connect to MT5 until that's freed.
+      </span>
+      <form method="post" style="display:inline;"
+            data-confirm="Kill {{ port_conflict.command }} (pid {{ port_conflict.pid }}) using port {{ port_conflict.port }}?">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="kill_port">
+        <button type="submit" class="btn btn-secondary" style="font-size:0.8rem;padding:4px 10px;">Kill it</button>
+      </form>
+    </div>
+  {% endif %}
 
   <div class="card" style="margin-bottom:16px;display:flex;align-items:center;gap:10px;">
     <span class="text-muted">Trading mode:</span>

@@ -34,6 +34,34 @@
     <main class="main">
       <div class="topbar">
         {% if user.is_authenticated %}
+          <span class="text-muted">Bot:</span>
+          {% if nav_bot_online %}
+            <span class="badge text-green" style="font-size:0.72rem;">Running</span>
+            {% if nav_bot_tracked_running %}
+              <form method="post" action="{% url 'dashboard:overview' %}" style="display:inline;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="stop_bot">
+                <input type="hidden" name="next" value="{{ request.path }}">
+                <button type="submit" class="theme-toggle" style="font-size:0.72rem;">Stop bot</button>
+              </form>
+            {% endif %}
+          {% elif nav_bot_tracked_running %}
+            <span class="badge badge-fair" style="font-size:0.72rem;">Starting…</span>
+            <form method="post" action="{% url 'dashboard:overview' %}" style="display:inline;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="stop_bot">
+              <input type="hidden" name="next" value="{{ request.path }}">
+              <button type="submit" class="theme-toggle" style="font-size:0.72rem;">Cancel</button>
+            </form>
+          {% else %}
+            <span class="badge text-red" style="font-size:0.72rem;">Offline</span>
+            <form method="post" action="{% url 'dashboard:overview' %}" style="display:inline;">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="start_bot">
+              <input type="hidden" name="next" value="{{ request.path }}">
+              <button type="submit" class="theme-toggle" style="font-size:0.72rem;">Start bot</button>
+            </form>
+          {% endif %}
           <span class="text-muted" title="This PC's clock">System {{ nav_system_time|date:"H:i:s" }}</span>
           {% if nav_server_time %}
             {% localtime off %}

@@ -83,6 +83,28 @@ class BotHeartbeat(models.Model):
         return obj
 
 
+class BotProcess(models.Model):
+    """One row (pk=1): the PID of a `run_bot` process the dashboard itself
+    launched via the Overview page's Start/Stop button (core/bot_process.py).
+
+    This is stored rather than kept in memory so Start/Stop survives a
+    dashboard restart without losing track of the process it started —
+    a second `run_bot` sharing one MT5 login would double every trade.
+    `pid` is cleared back to None on a clean Stop or once the process is
+    found to have died; it is never itself evidence the bot is running —
+    BotHeartbeat.bot_online (written by run_bot, not by this row) is.
+    """
+
+    pid = models.IntegerField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    started_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+
+    @classmethod
+    def current(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+
 class Tick(models.Model):
     """Recent prices (FR-DATA-01), written by run_bot and read by the dashboard.
 

@@ -16,6 +16,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import TemplateView
 
@@ -44,7 +45,7 @@ from ai.skill_manager import (
 from analysis.open_trade_risk import assess_open_trade
 from analysis.trade_impact import analyze_trade
 from backtest.models import BacktestRun
-from core import mt5_detect
+from core import bot_process, mt5_detect, port_check
 from core.backups import create_backup, list_backups, restore_backup
 from core.build_flavor import is_customer_build
 from core.diagnostics import export_diagnostics
@@ -122,16 +123,41 @@ class OverviewView(LoginRequiredMixin, TemplateView):
         # versa — both read the exact same settings the exact same way.
         window_start, window_end, _max_run_until = _session_window_for_today(timezone.localtime(), strategy_settings)
         context["in_session_window"] = window_start <= timezone.localtime() < window_end
+
+        context["port_conflict"] = None
+        if not bot_process.heartbeat_is_fresh() and not bot_process.is_tracked_as_running():
+            # Only worth the `lsof` shell-out when nothing we already
+            # know about is running — and only here on the Overview
+            # page's own view, never in a context processor that would
+            # run it on every single page load.
+            context["port_conflict"] = port_check.find_listener(get_setting("mt5_eabridge_port"))
         return context
 
     def post(self, request):
-        if request.POST.get("action") == "toggle_session_override":
+        action = request.POST.get("action")
+        if action == "toggle_session_override":
             turning_on = not get_setting("strategy_ignore_session_window")
             set_setting("strategy_ignore_session_window", turning_on, user=request.user)
             if turning_on:
                 messages.success(request, "Session window override is on — the bot will look for trades any time.")
             else:
                 messages.success(request, "Session window override is off — the configured session times apply again.")
+        elif action == "start_bot":
+            started, message = bot_process.start(user=request.user)
+            (messages.success if started else messages.error)(request, message)
+        elif action == "stop_bot":
+            stopped, message = bot_process.stop()
+            (messages.success if stopped else messages.error)(request, message)
+        elif action == "kill_port":
+            port = get_setting("mt5_eabridge_port")
+            if port_check.kill_listener(port):
+                messages.success(request, f"Sent a stop signal to whatever was using port {port}.")
+            else:
+                messages.error(request, f"Nothing is using port {port} anymore.")
+
+        next_url = request.POST.get("next", "")
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            return redirect(next_url)
         return redirect(reverse("dashboard:overview"))
 
 

@@ -47,14 +47,37 @@
       {% if accounts %}
         <p class="text-green">{{ accounts|length }} account(s) already saved — manage them on the Accounts page.</p>
       {% endif %}
+      {% if detected_terminal %}
+        <p class="text-green" style="font-size:0.82rem;">MT5 found at <code>{{ detected_terminal }}</code> — filled in below.</p>
+      {% else %}
+        <p class="text-muted" style="font-size:0.82rem;">
+          No MT5 terminal found on this machine yet.
+          <a href="{{ mt5_download_url }}" target="_blank" rel="noopener">Download MT5</a>,
+          then reload this page — or leave the terminal path blank and GoldBot
+          will use its built-in simulator for now.
+        </p>
+      {% endif %}
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="step" value="add_mt5_account">
         <div class="field-group"><label>Nickname</label><input type="text" name="nickname" placeholder="e.g. Exness demo" style="width:100%;padding:8px;"></div>
         <div class="field-group"><label>Account number</label><input type="text" name="login" style="width:100%;padding:8px;"></div>
         <div class="field-group"><label>Password</label><input type="password" name="password" style="width:100%;padding:8px;"></div>
-        <div class="field-group"><label>Server</label><input type="text" name="server" placeholder="e.g. Exness-MT5Trial" style="width:100%;padding:8px;"></div>
-        <div class="field-group"><label>Terminal path (optional, Windows only)</label><input type="text" name="terminal_path" style="width:100%;padding:8px;"></div>
+        <div class="field-group">
+          <label>Server</label>
+          <input type="text" name="server" placeholder="e.g. Exness-MT5Trial" list="common-servers" style="width:100%;padding:8px;">
+          <datalist id="common-servers">
+            <option value="Exness-MT5Trial"><option value="Exness-MT5Real">
+            <option value="ICMarkets-MT5"><option value="ICMarketsSC-MT5">
+            <option value="XMGlobal-MT5"><option value="XMGlobal-MT5 2">
+            <option value="Pepperstone-MT5Demo"><option value="Pepperstone-MT5Live01">
+            <option value="FTMO-Demo2"><option value="FTMO-Server">
+          </datalist>
+        </div>
+        <div class="field-group">
+          <label>Terminal path (optional — auto-filled above if found)</label>
+          <input type="text" name="terminal_path" value="{{ detected_terminal }}" style="width:100%;padding:8px;">
+        </div>
         <div class="field-group"><label><input type="checkbox" name="is_demo" checked> Demo account</label></div>
         <button type="submit" class="btn btn-buy">Save and connect</button>
       </form>
@@ -107,6 +130,13 @@
     <div class="card">
       <h2 style="margin-top:0;">6. Finish</h2>
       <p class="text-muted" style="font-size:0.85rem;">GoldBot starts in demo mode — live trading stays off until you explicitly enable it on the Settings page.</p>
+      <p class="text-muted" style="font-size:0.85rem;">
+        AI is entirely optional: GoldBot trades on candles, trend and the
+        calendar in <strong>Python-only mode</strong> with no API keys at
+        all. Add a Gemini key, a Claude API key, or Claude Code on your own
+        account later, any time, from the AI connections section of
+        Settings — each has its own Test button.
+      </p>
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="step" value="finish">

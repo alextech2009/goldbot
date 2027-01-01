@@ -470,6 +470,47 @@ The risk engine (`risk/`) specifically carries 100% test coverage, with a
 pass and fail case for every rule above; the project overall stays above
 80%.
 
+### Cross-platform install test matrix (SETUP-10)
+
+What CI actually proves on every push (`.github/workflows/tests.yml`,
+always against `MockMT5Client` — never a real MT5 terminal):
+
+| | Windows 11 | macOS (Apple Silicon) | macOS (Intel) |
+|---|---|---|---|
+| Full test suite passes | ✅ CI (`windows-latest`) | ✅ CI (`macos-latest` runners are Apple Silicon) | ⬜ not covered by a free GitHub-hosted runner |
+| `ruff check .` passes | ✅ CI (Linux job) | ✅ CI (Linux job lints the same source) | — |
+
+What still needs a **real machine with a real MT5 terminal installed**,
+which CI can't provide — run through this list by hand before calling a
+release ready for either OS, and record the date/build you tested against
+(MT5's own terminal build number changes behaviour sometimes):
+
+| Step | Windows 11 | macOS (Apple Silicon) | macOS (Intel) |
+|---|---|---|---|
+| Fresh install, no MT5 pre-installed — "Download MT5" prompt appears (SETUP-03) | ⬜ | ⬜ | ⬜ |
+| Fresh install, MT5 already installed — terminal path auto-detected (SETUP-03) | ⬜ | ⬜ | ⬜ |
+| Setup wizard login screen connects a demo account (SETUP-04) | ⬜ | ⬜ | ⬜ |
+| `GoldBot.exe` / `GoldBot.app` launches, menu bar / tray icon shows Start/Stop/Open dashboard/Quit (MAC-08) | ⬜ | ⬜ | ⬜ |
+| EA bridge: manual install per `mt5/eabridge/README.md`, `Test connection` succeeds (MAC-02 to MAC-06) | n/a (native package) | ⬜ | ⬜ |
+| Automatic EA install/start (SETUP-05) | n/a | ❌ **not built yet** — see the note below | ❌ |
+| Bot reconnects after MT5/the bridge is closed and reopened (SETUP-07) | ⬜ | ⬜ | ⬜ |
+| First run lands in demo mode; live trading stays locked until explicitly enabled (SETUP-09) | ⬜ | ⬜ | ⬜ |
+| App works with zero AI keys configured (Python-only mode, SETUP-08) | ⬜ | ⬜ | ⬜ |
+
+✅ = automated and currently passing · ⬜ = needs a hands-on pass on real
+hardware, not yet recorded here · ❌ = known gap, not implemented.
+
+**SETUP-05 (automatic EA install and MT5 startup via a generated `.ini`)
+is deliberately not implemented yet.** It needs the exact `.ini` section
+and key names for the MT5 terminal build in actual use, and the exact
+internal data-folder path inside a real, broker-branded Mac MT5 app
+bundle — both genuinely vary by build and by broker, and guessing wrong
+here risks silently mis-starting a real trading terminal or mishandling a
+real account password. Sections 3.1/3.2 of `mt5/eabridge/README.md`
+cover the **manual** install instead (copy the EA, attach it to a chart,
+enable Algo Trading) until this is verified against a real installation
+and built properly.
+
 ## License
 
 [MIT](LICENSE) — free to use, modify and distribute, provided "as is"

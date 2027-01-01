@@ -71,6 +71,22 @@ class SetupWizardAuthenticatedTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.context["needs_login"])
 
+    def test_detected_terminal_is_shown_and_prefilled(self):
+        from unittest.mock import patch
+
+        with patch("dashboard.views.mt5_detect.find_installed_terminals", return_value=["/fake/terminal64.exe"]):
+            response = self.client.get(reverse("dashboard:setup_wizard"))
+        self.assertEqual(response.context["detected_terminal"], "/fake/terminal64.exe")
+        self.assertContains(response, "/fake/terminal64.exe")
+
+    def test_no_terminal_found_shows_the_download_prompt(self):
+        from unittest.mock import patch
+
+        with patch("dashboard.views.mt5_detect.find_installed_terminals", return_value=[]):
+            response = self.client.get(reverse("dashboard:setup_wizard"))
+        self.assertEqual(response.context["detected_terminal"], "")
+        self.assertContains(response, "Download MT5")
+
     def test_completed_wizard_redirects_to_overview(self):
         from core.settings_store import set_setting
         set_setting("setup_wizard_completed", True, user=self.user)

@@ -43,6 +43,7 @@ from ai.skill_manager import (
 from analysis.open_trade_risk import assess_open_trade
 from analysis.trade_impact import analyze_trade
 from backtest.models import BacktestRun
+from core import mt5_detect
 from core.backups import create_backup, list_backups, restore_backup
 from core.build_flavor import is_customer_build
 from core.diagnostics import export_diagnostics
@@ -935,6 +936,7 @@ class SetupWizardView(View):
     def get(self, request):
         if get_setting("setup_wizard_completed") and request.user.is_authenticated:
             return redirect(reverse("dashboard:overview"))
+        detected_terminals = mt5_detect.find_installed_terminals()
         context = {
             "needs_login": not get_user_model().objects.exists(),
             "accounts": BrokerAccount.objects.all() if request.user.is_authenticated else [],
@@ -942,6 +944,11 @@ class SetupWizardView(View):
             "display_currency": get_setting("display_currency"),
             "fx_usd_ngn_rate": get_setting("fx_usd_ngn_rate"),
             "recovery_code": request.session.pop("recovery_code_shown", None),
+            # SETUP-03: best-effort MT5 detection, so the terminal path
+            # field can start pre-filled instead of blank, and the page
+            # can point at the official download when nothing is found.
+            "detected_terminal": str(detected_terminals[0]) if detected_terminals else "",
+            "mt5_download_url": mt5_detect.DOWNLOAD_URL,
         }
         return render(request, self.template_name, context)
 

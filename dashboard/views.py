@@ -53,6 +53,7 @@ from core.models import (
     AuditLog,
     BrokerAccount,
     Command,
+    InstrumentSettings,
     NotificationEvent,
     RecoveryCode,
     Tick,
@@ -654,6 +655,49 @@ class AccountsView(LoginRequiredMixin, View):
             messages.error(request, "Unknown action.")
 
         return redirect(reverse("dashboard:accounts"))
+
+
+class InstrumentsView(LoginRequiredMixin, View):
+    """Multi-instrument addon: per-symbol trading controls — on/off, mode
+    (Auto trade / Signals only / Off), and optional overrides of the
+    spread, confidence, risk, session-window and news-category settings
+    that would otherwise apply globally. One row per `news.symbols.
+    CANONICAL_SYMBOLS` entry, always present (`InstrumentSettings.
+    for_symbol` creates it on first read with the safe defaults).
+    """
+
+    template_name = "dashboard/instruments.html"
+
+    def get(self, request):
+        context = {
+            "instruments": [InstrumentSettings.for_symbol(symbol) for symbol in CANONICAL_SYMBOLS],
+            "global_max_risk_pct": get_setting("risk_max_risk_pct"),
+        }
+        return render(request, self.template_name, context)
+
+    @staticmethod
+    def _float_or_none(request, field):
+        raw = request.POST.get(field, "").strip()
+        return float(raw) if raw else None
+
+    def post(self, request):
+        symbol = request.POST.get("symbol")
+        instrument = get_object_or_404(InstrumentSettings, symbol=symbol)
+        instrument.enabled = request.POST.get("enabled") == "on"
+        instrument.mode = request.POST.get("mode", instrument.mode)
+        instrument.max_spread_points = self._float_or_none(request, "max_spread_points")
+        instrument.min_confidence_pct = self._float_or_none(request, "min_confidence_pct")
+        instrument.max_risk_pct = self._float_or_none(request, "max_risk_pct")
+        instrument.session_start = request.POST.get("session_start", "").strip()
+        instrument.session_end = request.POST.get("session_end", "").strip()
+        instrument.news_categories = request.POST.get("news_categories", "").strip()
+        instrument.save()
+        AuditLog.objects.create(
+            user=request.user, action="instrument_settings_changed",
+            detail=f"{symbol} -> mode={instrument.mode}, enabled={instrument.enabled}",
+        )
+        messages.success(request, f"Updated {symbol}.")
+        return redirect(reverse("dashboard:instruments"))
 
 
 class SettingsView(LoginRequiredMixin, View):

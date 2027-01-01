@@ -8,7 +8,7 @@ import pytest
 from django.utils import timezone
 
 from ai.models import TradePlan
-from core.models import AccountSnapshot, NotificationEvent, Tick
+from core.models import AccountSnapshot, InstrumentSettings, NotificationEvent, Tick
 from core.settings_store import set_setting
 from execution.pipeline import (
     _broker_now,
@@ -223,6 +223,76 @@ def test_both_mode_places_a_trade_and_publishes_a_signal():
     sig = SignalsSignal.objects.first()
     assert sig.mode == "both"
     assert sig.trade == trade
+
+
+# --- per-symbol InstrumentSettings (multi-instrument addon) ---------------
+
+def test_instrument_off_skips_the_symbol_even_in_auto_mode():
+    client = connected_client()
+    seed_small_atr_candles()
+    set_setting("trading_mode", "auto")
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.mode = "off"
+    instrument.save()
+    with patch("execution.pipeline.evaluate_signal") as mock_evaluate:
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is None
+    assert not mock_evaluate.called
+    assert Signal.objects.filter(reason__icontains="off in Instrument settings").exists()
+
+
+def test_instrument_disabled_skips_the_symbol():
+    client = connected_client()
+    seed_small_atr_candles()
+    set_setting("trading_mode", "auto")
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.enabled = False
+    instrument.save()
+    with patch("execution.pipeline.evaluate_signal") as mock_evaluate:
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is None
+    assert not mock_evaluate.called
+
+
+def test_instrument_signals_only_forces_signals_only_even_in_global_auto_mode():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("trading_mode", "auto")
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.mode = "signals_only"
+    instrument.save()
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is None
+    assert Trade.objects.count() == 0
+    assert SignalsSignal.objects.count() == 1
+
+
+def test_instrument_auto_mode_defers_to_the_global_trading_mode():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("trading_mode", "signals_only")
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.mode = "auto"
+    instrument.save()
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm")
+    assert trade is None  # global trading_mode still says signals_only
+    assert SignalsSignal.objects.count() == 1
+
+
+def test_instrument_settings_never_restrict_a_manual_trade():
+    client = connected_client()
+    seed_small_atr_candles()
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.mode = "off"
+    instrument.enabled = False
+    instrument.save()
+    with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
+        trade = consider_new_trade(client, "EURUSDm", is_manual=True)
+    assert trade is not None
 
 
 def test_manual_trade_ignores_trading_mode_and_always_places_directly():

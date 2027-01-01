@@ -8,7 +8,7 @@ DEFAULTS = {
     "theme": "dark",
     "display_currency": "both",  # NGN, USD or both (FR-SET-02 step 5)
     "session_idle_timeout_minutes": 30,  # NFR-SEC-03
-    "active_symbols": ["XAUUSDm", "EURUSDm"],
+    "active_symbols": ["XAUUSDm", "EURUSDm", "USDJPYm", "BTCUSDm"],
     "tick_stream_interval_ms": 500,  # FR-DATA-01
     # "auto" picks windows_native on win32, eabridge on darwin (once that
     # backend exists), mock elsewhere — see mt5/factory.py (MAC-01).

@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from django.utils import timezone
 
 from ai.models import TradePlan
+from core.models import InstrumentSettings
 from core.notifications import notify
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
@@ -162,10 +163,20 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
     automated decisions (never for a manual trade, which always places
     directly), `trading_mode` picks whether this places a real order
     ("auto"/"both"), only publishes a signals.Signal ("signals_only"/
-    "both"), or both.
+    "both"), or both. Per-symbol InstrumentSettings can only narrow that
+    further for the bot's own loop — "off" skips the symbol outright,
+    "signals_only" forces that regardless of the global mode, "auto"
+    just defers to `trading_mode` — never loosens it, and never applies
+    to a manual trade.
     """
     if get_setting("bot_paused") and not is_manual:
         _log_signal(symbol, "Bot is paused — not considering new trades.")
+        return None
+
+    canonical = canonical_symbol(symbol)
+    instrument = InstrumentSettings.for_symbol(canonical) if canonical else None
+    if instrument is not None and not is_manual and (not instrument.enabled or instrument.mode == "off"):
+        _log_signal(symbol, f"{canonical} is off in Instrument settings — not considering new trades.")
         return None
 
     # Always the broker's own clock (_broker_now), never this PC's —
@@ -186,6 +197,8 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
         return None
 
     mode = "auto" if is_manual else get_setting("trading_mode")
+    if instrument is not None and not is_manual and instrument.mode == "signals_only":
+        mode = "signals_only"
     trade = None
     if mode in ("auto", "both"):
         trade = _execute_signal(mt5_client, signal, is_manual=is_manual, now=now, news_blackout_active=blackout)

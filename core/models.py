@@ -166,6 +166,72 @@ class BrokerAccount(models.Model):
         return f"{self.nickname} ({self.login}@{self.server})"
 
 
+class InstrumentSettings(models.Model):
+    """Per-symbol trading controls for the multi-instrument addon: whether
+    the bot's own automated loop considers a symbol at all, how far it's
+    allowed to go (auto trade / signals only / off), and a few per-symbol
+    overrides of otherwise-global settings. One row per `news.symbols.
+    CANONICAL_SYMBOLS` entry — always go through `for_symbol()` rather
+    than the manager directly, since it also supplies the new-symbol-safe
+    defaults (USDJPY/BTCUSD start in "signals_only": never a real order,
+    until someone switches them on the Instruments page).
+
+    `mode` only restricts further than the global `trading_mode` setting,
+    never loosens it: "off" skips the symbol outright, "signals_only"
+    forces that regardless of the global mode, "auto" just defers to
+    whatever `trading_mode` already says. This mirrors how `trading_mode`
+    itself only governs `execution.pipeline.consider_new_trade`'s
+    automated loop — manual Buy/Sell and "Generate signal" are untouched.
+    """
+
+    MODE_CHOICES = [
+        ("auto", "Auto trade"),
+        ("signals_only", "Signals only"),
+        ("off", "Off"),
+    ]
+
+    # Safe defaults for a symbol that has no row yet, mirroring config.
+    # DEFAULTS' own "new thing stays conservative until opted in" rule.
+    _DEFAULT_MODE = {"XAUUSD": "auto", "EURUSD": "auto", "USDJPY": "signals_only", "BTCUSD": "signals_only"}
+    _DEFAULT_MAX_RISK_PCT = {"BTCUSD": 1.0}
+
+    symbol = models.CharField(max_length=10, unique=True)  # a CANONICAL_SYMBOLS entry
+    enabled = models.BooleanField(default=True)
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default="auto")
+    max_spread_points = models.FloatField(null=True, blank=True)  # blank = fall back to the global per-symbol default
+    min_confidence_pct = models.FloatField(null=True, blank=True)  # blank = fall back to the global setting
+    max_risk_pct = models.FloatField(null=True, blank=True)  # blank = use risk_max_risk_pct; never raised above it
+    session_start = models.CharField(max_length=5, blank=True)  # "HH:MM" Africa/Lagos; blank = global window
+    session_end = models.CharField(max_length=5, blank=True)
+    news_categories = models.CharField(max_length=200, blank=True)  # CSV; blank = every category applies
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["symbol"]
+
+    def __str__(self):
+        return f"{self.symbol} ({self.get_mode_display()})"
+
+    @classmethod
+    def for_symbol(cls, symbol: str) -> "InstrumentSettings":
+        settings_row, _created = cls.objects.get_or_create(
+            symbol=symbol,
+            defaults={
+                "mode": cls._DEFAULT_MODE.get(symbol, "signals_only"),
+                "max_risk_pct": cls._DEFAULT_MAX_RISK_PCT.get(symbol),
+            },
+        )
+        return settings_row
+
+    def effective_max_risk_pct(self) -> float:
+        from core.settings_store import get_setting
+
+        global_cap = get_setting("risk_max_risk_pct")
+        if self.max_risk_pct is None:
+            return global_cap
+        return min(self.max_risk_pct, global_cap)
+
+
 class NotificationEvent(models.Model):
     """FR-DASH-19: trade opened/closed, SL moved, a loss limit or the kill
     switch hit, and MT5 disconnects — written by run_bot the moment each

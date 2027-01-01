@@ -1,0 +1,67 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Instruments — GoldBot{% endblock %}
+{% block content %}
+  <div class="card" style="margin-bottom:16px;">
+    <h1 style="margin-top:0;">Instruments</h1>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Per-symbol trading controls. <strong>Auto trade</strong> places real orders
+      (subject to the global trading mode and every risk rule);
+      <strong>Signals only</strong> never places a real order for this symbol,
+      no matter what the global trading mode is; <strong>Off</strong> skips the
+      symbol entirely. USD/JPY and BTC/USD start in Signals only until you
+      switch them here.
+    </p>
+
+    {% for instrument in instruments %}
+      <div class="card" style="margin:14px 0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <strong>{{ instrument.symbol }}</strong>
+            <span class="badge {% if instrument.mode == 'auto' %}badge-buy{% elif instrument.mode == 'signals_only' %}badge-fair{% else %}badge-sell{% endif %}">
+              {{ instrument.get_mode_display }}
+            </span>
+            {% if not instrument.enabled %}<span class="badge badge-sell">Disabled</span>{% endif %}
+          </div>
+        </div>
+
+        <form method="post" style="margin-top:12px;">
+          {% csrf_token %}
+          <input type="hidden" name="symbol" value="{{ instrument.symbol }}">
+          <div class="field-group"><label><input type="checkbox" name="enabled" {% if instrument.enabled %}checked{% endif %}> Enabled</label></div>
+          <div class="field-group">
+            <label>Mode</label>
+            <select name="mode" style="width:100%;padding:8px;">
+              <option value="auto" {% if instrument.mode == "auto" %}selected{% endif %}>Auto trade</option>
+              <option value="signals_only" {% if instrument.mode == "signals_only" %}selected{% endif %}>Signals only</option>
+              <option value="off" {% if instrument.mode == "off" %}selected{% endif %}>Off</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>Max spread (points) — blank uses the global default</label>
+            <input type="number" step="any" name="max_spread_points" value="{{ instrument.max_spread_points|default_if_none:"" }}" style="width:100%;padding:8px;">
+          </div>
+          <div class="field-group">
+            <label>Min AI confidence to trade (%) — blank uses the global setting</label>
+            <input type="number" step="any" name="min_confidence_pct" value="{{ instrument.min_confidence_pct|default_if_none:"" }}" style="width:100%;padding:8px;">
+          </div>
+          <div class="field-group">
+            <label>Max risk per trade (%) — blank uses the global cap ({{ global_max_risk_pct }}%), never above it</label>
+            <input type="number" step="any" name="max_risk_pct" value="{{ instrument.max_risk_pct|default_if_none:"" }}" style="width:100%;padding:8px;">
+          </div>
+          <div class="field-group">
+            <label>Session window override (Africa/Lagos, HH:MM) — blank uses the global window</label>
+            <div class="btn-row">
+              <input type="text" name="session_start" placeholder="start" value="{{ instrument.session_start }}" style="flex:1;padding:8px;">
+              <input type="text" name="session_end" placeholder="end" value="{{ instrument.session_end }}" style="flex:1;padding:8px;">
+            </div>
+          </div>
+          <div class="field-group">
+            <label>News categories (comma-separated) — blank applies every category</label>
+            <input type="text" name="news_categories" value="{{ instrument.news_categories }}" style="width:100%;padding:8px;">
+          </div>
+          <button type="submit" class="btn btn-secondary">Save {{ instrument.symbol }}</button>
+        </form>
+      </div>
+    {% endfor %}
+  </div>
+{% endblock %}

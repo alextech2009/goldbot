@@ -19,6 +19,7 @@ urlpatterns = [
     path("ai-report-card/", views.AiReportCardView.as_view(), name="ai_report_card"),
     path("backtest/", views.BacktestView.as_view(), name="backtest"),
     path("accounts/", views.AccountsView.as_view(), name="accounts"),
+    path("instruments/", views.InstrumentsView.as_view(), name="instruments"),
     path("settings/", views.SettingsView.as_view(), name="settings"),
     path("backups/", views.BackupsView.as_view(), name="backups"),
     path("settings/diagnostics/", views.ExportDiagnosticsView.as_view(), name="export_diagnostics"),

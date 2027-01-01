@@ -71,6 +71,7 @@ def test_refresh_generates_plans_and_briefings_for_each_active_symbol(mock_get_c
         },
     ]
     mock_get_client.return_value = mock_client
+    set_setting("active_symbols", ["XAUUSDm", "EURUSDm"])
 
     client = connected_client()
     seed_candles("XAUUSDm")

@@ -74,6 +74,13 @@ class TestMT5ClientContract:
         with pytest.raises(MT5ClientError):
             client.symbol_info_tick("NOT-A-REAL-SYMBOL")
 
+    def test_symbol_select_is_true_for_a_symbol_the_broker_offers(self, client):
+        symbol = client.symbols_get()[0].name
+        assert client.symbol_select(symbol) is True
+
+    def test_symbol_select_is_false_for_an_unknown_symbol(self, client):
+        assert client.symbol_select("NOT-A-REAL-SYMBOL") is False
+
     def test_copy_rates_returns_the_requested_count_oldest_first(self, client):
         symbol = client.symbols_get()[0].name
         candles = client.copy_rates(symbol, "M15", 20)

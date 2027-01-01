@@ -152,6 +152,10 @@ class MockMT5Client(MT5Client):
         self._require_connected()
         return [self._symbol_info(name) for name in _MOCK_SYMBOLS]
 
+    def symbol_select(self, symbol):
+        self._require_connected()
+        return symbol in _MOCK_SYMBOLS
+
     def _symbol_info(self, symbol):
         meta = _MOCK_SYMBOLS[symbol]
         return SymbolInfo(

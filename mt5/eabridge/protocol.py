@@ -127,6 +127,7 @@ RETCODE_STALE_REQUEST = -2
 RETCODE_NO_SL = -3
 RETCODE_VOLUME_OVER_CAP = -4
 RETCODE_UNKNOWN_COMMAND = -5
+RETCODE_SYMBOL_NOT_FOUND = -6
 
 BRIDGE_RETCODE_MESSAGES = {
     RETCODE_BAD_TOKEN: "The EA rejected this request: wrong bridge token.",
@@ -134,6 +135,7 @@ BRIDGE_RETCODE_MESSAGES = {
     RETCODE_NO_SL: "The EA refused this order: no stop loss was attached.",
     RETCODE_VOLUME_OVER_CAP: "The EA refused this order: volume is above its configured maximum.",
     RETCODE_UNKNOWN_COMMAND: "The EA does not recognise this command.",
+    RETCODE_SYMBOL_NOT_FOUND: "The broker does not offer this symbol — check the spelling/suffix in Market Watch.",
 }
 
 

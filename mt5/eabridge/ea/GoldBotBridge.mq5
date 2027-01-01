@@ -53,6 +53,7 @@ input int    InpDeviationPoints = 20;
 #define RETCODE_NO_SL            -3
 #define RETCODE_VOLUME_OVER_CAP  -4
 #define RETCODE_UNKNOWN_COMMAND  -5
+#define RETCODE_SYMBOL_NOT_FOUND -6
 
 //--- hybrid transport ------------------------------------------------
 #define TRANSPORT_FILE            0
@@ -563,6 +564,7 @@ void Dispatch(string id, string command, string params, bool viaFile)
    if(command == "account_info")      { DoAccountInfo(id, viaFile); return; }
    if(command == "terminal_info")     { DoTerminalInfo(id, viaFile); return; }
    if(command == "symbols_get")       { DoSymbolsGet(id, viaFile); return; }
+   if(command == "symbol_select")     { DoSymbolSelect(id, params, viaFile); return; }
    if(command == "symbol_info")       { DoSymbolInfo(id, params, viaFile); return; }
    if(command == "symbol_info_tick")  { DoSymbolInfoTick(id, params, viaFile); return; }
    if(command == "copy_rates")        { DoCopyRates(id, params, viaFile); return; }
@@ -624,6 +626,23 @@ void DoSymbolInfo(string id, string params, bool viaFile)
 {
    string symbol = JsonStringValue(params, "symbol");
    SendResult(id, "symbol_info", true, SymbolInfoJson(symbol), 0, viaFile);
+}
+
+// MAC-02 addon: adds a symbol to Market Watch so the rest of the bridge
+// (DoSymbolsGet/DoSymbolInfo/order placement) can see it — needed before
+// a brand-new symbol (e.g. USDJPY/BTCUSD) can be traded at all, since
+// DoSymbolsGet only ever enumerates what's already in Market Watch.
+void DoSymbolSelect(string id, string params, bool viaFile)
+{
+   string symbol = JsonStringValue(params, "symbol");
+   bool ok = SymbolSelect(symbol, true);
+   if(!ok)
+   {
+      SendResult(id, "symbol_select", false, "", RETCODE_SYMBOL_NOT_FOUND, viaFile);
+      return;
+   }
+   string result = StringFormat("{\"symbol\":\"%s\",\"selected\":true}", JsonEscape(symbol));
+   SendResult(id, "symbol_select", true, result, 0, viaFile);
 }
 
 string SymbolInfoJson(string symbol)

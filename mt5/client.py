@@ -139,6 +139,16 @@ class MT5Client(ABC):
         ...
 
     @abstractmethod
+    def symbol_select(self, symbol: str) -> bool:
+        """Adds `symbol` to Market Watch so the rest of this interface
+        (symbols_get, symbol_info_tick, order_send, ...) can see it.
+        Returns whether the broker actually offers the symbol. Needed
+        before a brand-new symbol (e.g. USDJPY/BTCUSD) can be traded at
+        all, since nothing here auto-discovers a symbol that isn't
+        already in Market Watch.
+        """
+
+    @abstractmethod
     def symbol_info_tick(self, symbol: str) -> Tick:
         ...
 

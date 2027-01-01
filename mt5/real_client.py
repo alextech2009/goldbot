@@ -88,6 +88,9 @@ class RealMT5Client(MT5Client):
             for s in symbols
         ]
 
+    def symbol_select(self, symbol):
+        return bool(self._mt5.symbol_select(symbol, True))
+
     def symbol_info_tick(self, symbol):
         tick = self._mt5.symbol_info_tick(symbol)
         if tick is None:

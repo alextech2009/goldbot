@@ -172,6 +172,13 @@ class EABridgeClient(MT5Client):
     def symbols_get(self):
         return [self._symbol_info_from_dict(s) for s in self._call("symbols_get")]
 
+    def symbol_select(self, symbol):
+        try:
+            self._call("symbol_select", {"symbol": symbol})
+            return True
+        except MT5ClientError:
+            return False
+
     @staticmethod
     def _symbol_info_from_dict(s: dict) -> SymbolInfo:
         return SymbolInfo(

@@ -134,6 +134,18 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"Bot engine connected. Streaming {symbols} every {interval}s."))
         logger.info("Bot engine connected. Streaming %s every %ss.", symbols, interval)
 
+        # A symbol has to be in Market Watch before anything else here can
+        # see it (symbols_get/symbol_info_tick/order_send) — needed once
+        # for every genuinely new symbol (e.g. USDJPY/BTCUSD) the broker
+        # hasn't already got selected. Harmless to repeat on one already
+        # selected.
+        for symbol in symbols:
+            try:
+                if not client.symbol_select(symbol):
+                    logger.warning("Broker does not offer symbol %s — skipping it.", symbol)
+            except Exception as exc:
+                logger.warning("Could not select symbol %s in Market Watch: %s", symbol, exc)
+
         recovered = recover_open_positions(client)  # FR-EXEC-06
         if recovered:
             self.stdout.write(self.style.WARNING(f"Recovered {recovered} open position(s) from a previous run."))

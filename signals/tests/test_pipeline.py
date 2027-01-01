@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from core.models import AccountSnapshot, NotificationEvent, Tick
 from core.settings_store import set_setting
+from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.mock_client import MockMT5Client
 from priceaction.models import PriceActionSnapshot
@@ -222,6 +223,32 @@ def test_analyze_trade_unavailable_skips_cleanly_without_cache():
     created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
     assert created is None
     assert Signal.objects.count() == 0
+
+
+def test_global_open_risk_cap_alone_downgrades_a_signal_to_amber_not_red():
+    client = connected_client()
+    seed_analysis_cache()
+    seed_small_atr_candles()
+    # A huge pre-existing open position, on a symbol with no USD-group
+    # correlation to EUR/USD, pushes total open risk past the global cap
+    # — and nothing else — so this is a clean test of the downgrade alone.
+    SymbolSpec.objects.update_or_create(
+        symbol="BTCUSDm", defaults={
+            "point": 0.01, "contract_size": 1.0, "tick_value": 1.0, "trade_stops_level": 500,
+            "volume_min": 0.01, "volume_max": 10.0, "volume_step": 0.01,
+        },
+    )
+    set_setting("risk_margin_usage_max_pct", 99.0)  # isolate the global-risk-cap downgrade alone
+    Trade.objects.create(
+        ticket=999, symbol="BTCUSDm", direction="buy", volume=1.0,
+        open_price=45000.0, sl=44000.0, tp=47000.0, initial_sl_distance=1000.0,
+        opened_at=timezone.now(), is_demo=True,
+    )
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created is not None
+    assert created.risk_status == "AMBER"
+    assert "global open-risk cap" in created.risk_reason.lower()
+    assert created.status == "active"
 
 
 def test_red_verdict_is_stored_as_rejected_status():

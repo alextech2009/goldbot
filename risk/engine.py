@@ -51,6 +51,7 @@ class OpenPosition:
     symbol: str
     direction: str  # "buy" or "sell"
     volume: float
+    risk_usd: float = 0.0  # $ that would be lost if this position's own SL is hit (multi-instrument addon)
 
 
 @dataclass
@@ -360,13 +361,19 @@ _USD_VIEW = {
     ("XAUUSDm", "sell"): "usd_strong",
     ("EURUSDm", "buy"): "usd_weak",
     ("EURUSDm", "sell"): "usd_strong",
+    # USD is the base currency in USDJPY (unlike gold/EUR-USD, where it's
+    # the quote currency) — buying USDJPY is a long-USD bet, the opposite
+    # way round from buying gold or EUR/USD.
+    ("USDJPYm", "buy"): "usd_strong",
+    ("USDJPYm", "sell"): "usd_weak",
 }
 
 
 def check_risk_12_exposure(request: TradeRequest, ctx: RiskContext) -> RuleResult:
     """FR-RISK-12: at most one position per symbol, at most N positions in
-    total, no hedging, and a same-direction USD view on gold and EUR/USD
-    counted as one combined exposure (FR-STRAT-08).
+    total, no hedging, and a same-direction USD view across gold, EUR/USD
+    and USD/JPY counted as one combined exposure (FR-STRAT-08, extended to
+    the USD group for the multi-instrument addon).
 
     "No hedging" needs no separate code: with max-positions-per-symbol at 1,
     a second position on the same symbol — in either direction — is already
@@ -405,8 +412,8 @@ def check_risk_12_exposure(request: TradeRequest, ctx: RiskContext) -> RuleResul
         if correlated_open:
             return RuleResult(
                 "FR-RISK-12", False,
-                "Gold and EUR/USD share a USD view (FR-STRAT-08) — a same-direction "
-                "position is already open on the other symbol.",
+                "Gold, EUR/USD and USD/JPY share a USD view (FR-STRAT-08) — a "
+                "same-direction position is already open on another symbol in that group.",
             )
 
     return RuleResult("FR-RISK-12", True, "Within exposure limits.")
@@ -537,6 +544,35 @@ def check_risk_21_max_trades_per_day(request: TradeRequest, ctx: RiskContext) ->
     return RuleResult("FR-RISK-21", False, f"Daily trade limit of {max_trades} reached.")
 
 
+def check_risk_multi_01_global_open_risk_cap(request: TradeRequest, ctx: RiskContext) -> RuleResult:
+    """Multi-instrument addon: total $ at risk across every open position
+    at once, summed across every symbol, plus this new trade's own risk,
+    must not exceed a global cap (default 5% of balance, never looser
+    than the 10% hard ceiling) — a separate, stricter check than
+    FR-RISK-03's per-trade cap, since several small-looking trades across
+    different symbols can still add up to an over-extended account.
+
+    For a real order this is a hard rejection; `signals/pipeline.py`
+    deliberately softens a RED caused only by this one rule to AMBER for
+    a published Signal (never for a real trade), per the addon's spec.
+    """
+    cap_pct = min(
+        ctx.settings.get("global_open_risk_pct", constants.HARD_CEILING_GLOBAL_OPEN_RISK_PCT),
+        constants.HARD_CEILING_GLOBAL_OPEN_RISK_PCT,
+    )
+    cap_usd = ctx.balance * cap_pct / 100
+    new_trade_risk = _risk_dollars(request, ctx) or 0.0
+    projected = sum(p.risk_usd for p in ctx.open_positions) + new_trade_risk
+    if projected <= cap_usd + 1e-9:
+        return RuleResult(
+            "RISK-MULTI-01", True, f"Total open risk ${projected:.2f} is within the ${cap_usd:.2f} global cap.",
+        )
+    return RuleResult(
+        "RISK-MULTI-01", False,
+        f"Total open risk ${projected:.2f} would exceed the ${cap_usd:.2f} global cap across all symbols.",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
@@ -566,6 +602,7 @@ _ENTRY_CHECKS = [
     ("FR-RISK-18", check_risk_18_ai_confidence),
     ("FR-RISK-20", check_risk_20_demo_lock),
     ("FR-RISK-21", check_risk_21_max_trades_per_day),
+    ("RISK-MULTI-01", check_risk_multi_01_global_open_risk_cap),
 ]
 
 # Rules about taking on *new* exposure. A pure SL/TP tightening edit on an
@@ -575,7 +612,7 @@ _ENTRY_CHECKS = [
 _NEW_TRADE_ONLY_RULES = {
     "FR-RISK-07", "FR-RISK-08", "FR-RISK-09", "FR-RISK-10", "FR-RISK-11",
     "FR-RISK-12", "FR-RISK-13", "FR-RISK-14", "FR-RISK-15", "FR-RISK-16",
-    "FR-RISK-17", "FR-RISK-18", "FR-RISK-20", "FR-RISK-21",
+    "FR-RISK-17", "FR-RISK-18", "FR-RISK-20", "FR-RISK-21", "RISK-MULTI-01",
 }
 
 

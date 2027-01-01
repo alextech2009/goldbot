@@ -28,6 +28,7 @@ _LOWER_IS_TIGHTER = {
     "margin_usage_max_pct",
     "max_trades_per_day",
     "sl_atr_max_mult",
+    "global_open_risk_pct",
 }
 
 # Settings where a larger number is the tighter (more restrictive) limit.

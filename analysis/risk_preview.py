@@ -31,6 +31,7 @@ from journal.stats import (
 )
 from marketdata.indicators import atr
 from marketdata.models import CandleBar, SymbolSpec
+from news.symbols import canonical_symbol
 from risk.context_builder import load_settings
 from risk.engine import OpenPosition, RiskContext, TradeRequest, evaluate_trade
 
@@ -39,6 +40,16 @@ def _recent_candles(symbol: str, timeframe: str, period: int):
     rows = list(CandleBar.objects.filter(symbol=symbol, timeframe=timeframe).order_by("-time")[: period * 2])
     rows.reverse()
     return rows
+
+
+def _trade_risk_usd(trade, spec) -> float:
+    """Mirrors risk.context_builder._position_risk_usd, from a cached
+    journal.Trade + SymbolSpec instead of a live MT5 position.
+    """
+    if spec is None or not spec.point or not trade.sl:
+        return 0.0
+    sl_points = abs(trade.open_price - trade.sl) / spec.point
+    return sl_points * spec.tick_value * trade.volume
 
 
 def build_cached_risk_context(symbol: str, direction: str, volume: float, *,
@@ -60,9 +71,14 @@ def build_cached_risk_context(symbol: str, direction: str, volume: float, *,
     price = tick.ask if direction == "buy" else tick.bid
     required_margin = (volume * spec.contract_size * price) / snapshot.leverage if snapshot.leverage else 0.0
 
+    open_trades = list(Trade.objects.filter(closed_at__isnull=True))
+    open_trade_specs = {s.symbol: s for s in SymbolSpec.objects.filter(symbol__in=[t.symbol for t in open_trades])}
     open_positions = [
-        OpenPosition(symbol=t.symbol, direction=t.direction, volume=t.volume)
-        for t in Trade.objects.filter(closed_at__isnull=True)
+        OpenPosition(
+            symbol=t.symbol, direction=t.direction, volume=t.volume,
+            risk_usd=_trade_risk_usd(t, open_trade_specs.get(t.symbol)),
+        )
+        for t in open_trades
     ]
 
     today_stats = get_or_create_daily_stats(snapshot.balance)
@@ -94,6 +110,7 @@ def build_cached_risk_context(symbol: str, direction: str, volume: float, *,
         live_trading_enabled=get_setting("live_trading_enabled"),
         news_blackout_active=news_blackout_active,
         kill_switch_locked=get_setting("risk_kill_switch_locked"),
+        is_24_7=canonical_symbol(symbol) == "BTCUSD",
         settings=load_settings(),
     )
 

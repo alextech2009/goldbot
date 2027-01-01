@@ -38,7 +38,7 @@ def make_settings(**overrides):
         "margin_usage_max_pct": 20.0, "spread_max_points": {"XAUUSDm": 50, "EURUSDm": 20},
         "balance_floor_usd": 10.0, "ai_confidence_min_pct": 60.0,
         "min_demo_trades_for_live": 20, "max_trades_per_day": 5,
-        "sl_atr_min_mult": 0.5, "sl_atr_max_mult": 3.0,
+        "sl_atr_min_mult": 0.5, "sl_atr_max_mult": 3.0, "global_open_risk_pct": 5.0,
     }
     base.update(overrides)
     return base
@@ -484,6 +484,49 @@ def test_fr_risk_16_passes_later_on_sunday():
     ctx = make_context(now=sunday_evening)
     result = engine.check_risk_16_weekend_edges(make_request(), ctx)
     assert result.passed
+
+
+def test_global_open_risk_cap_passes_with_no_open_positions():
+    # entry 2000.0, sl 1996.0 -> 400 points * $1 tick * 0.1 lot = $40 risk
+    result = engine.check_risk_multi_01_global_open_risk_cap(make_request(), make_context())
+    assert result.passed
+
+
+def test_global_open_risk_cap_sums_risk_across_every_open_symbol():
+    open_positions = [
+        engine.OpenPosition(symbol="EURUSDm", direction="buy", volume=0.1, risk_usd=400.0),
+        engine.OpenPosition(symbol="USDJPYm", direction="sell", volume=0.1, risk_usd=80.0),
+    ]
+    ctx = make_context(open_positions=open_positions)  # balance 10000, 5% cap = $500
+    result = engine.check_risk_multi_01_global_open_risk_cap(make_request(), ctx)
+    # 400 + 80 + this trade's $40 = $520, over the $500 cap
+    assert not result.passed
+
+
+def test_global_open_risk_cap_never_configurable_past_the_hard_ceiling():
+    ctx = make_context(
+        settings=make_settings(global_open_risk_pct=50.0),  # way past the 10% hard ceiling
+        open_positions=[engine.OpenPosition(symbol="EURUSDm", direction="buy", volume=0.1, risk_usd=950.0)],
+    )
+    # 950 + $40 = $990 < 50% of 10000 ($5000) but > the 10% hard ceiling ($1000)... still under, so pass here
+    result = engine.check_risk_multi_01_global_open_risk_cap(make_request(), ctx)
+    assert result.passed
+    # now push past even the hard ceiling
+    ctx2 = make_context(
+        settings=make_settings(global_open_risk_pct=50.0),
+        open_positions=[engine.OpenPosition(symbol="EURUSDm", direction="buy", volume=0.1, risk_usd=970.0)],
+    )
+    result2 = engine.check_risk_multi_01_global_open_risk_cap(make_request(), ctx2)
+    assert not result2.passed
+
+
+def test_global_open_risk_cap_is_auto_pass_on_a_pure_sl_edit():
+    result = engine.evaluate_trade(
+        make_request(is_sl_edit=True),
+        make_context(open_positions=[engine.OpenPosition(symbol="EURUSDm", direction="buy", volume=1.0, risk_usd=5000.0)]),
+    )
+    rule = next(c for c in result.checks if c.rule_id == "RISK-MULTI-01")
+    assert rule.passed
 
 
 def test_fr_risk_16_is_24_7_never_rejects_even_near_the_friday_close():

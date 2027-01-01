@@ -91,6 +91,14 @@ def test_build_context_includes_open_positions():
     assert ctx.open_positions[0].direction == "buy"
 
 
+def test_build_context_computes_each_open_positions_risk_usd():
+    client = connected_client()
+    client.open_position("XAUUSDm", "buy", 0.1, 2640.0, sl=2630.0, tp=2660.0)
+    ctx = build_context(client, "EURUSDm", "buy", 0.1, 1.05)
+    # XAUUSDm: point 0.01, tick_value 1.0 -> (2640-2630)/0.01 * 1.0 * 0.1 = $100
+    assert ctx.open_positions[0].risk_usd == pytest.approx(100.0)
+
+
 def test_build_context_computes_required_margin():
     client = connected_client()
     ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)

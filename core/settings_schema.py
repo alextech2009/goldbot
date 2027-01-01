@@ -62,6 +62,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("risk_max_trades_per_day", "Max trades per day", "Hard cap on new trades opened in a single day.", "int", min=1, max=50, is_risk=True),
         SettingField("risk_sl_atr_min_mult", "Min stop distance (× ATR)", "Reject a stop loss tighter than this many ATR multiples.", "float", min=0.1, max=5.0, is_risk=True),
         SettingField("risk_sl_atr_max_mult", "Max stop distance (× ATR)", "Reject a stop loss wider than this many ATR multiples.", "float", min=0.5, max=10.0, is_risk=True),
+        SettingField("risk_global_open_risk_pct", "Global open risk cap (%)", "Total $ at risk across every open position at once, summed across every symbol. A new trade that would push past this is rejected.", "float", min=1.0, max=10.0, is_risk=True),
     ]),
     SettingGroup("Strategy", "How the bot decides whether to trade (FR-STRAT).", [
         SettingField("strategy_sltp_mode", "Stop loss / take profit mode", "How SL/TP are priced.", "choice",

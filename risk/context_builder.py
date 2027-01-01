@@ -29,12 +29,24 @@ _SETTING_KEYS = [
     "max_positions_per_symbol", "max_positions_total", "margin_level_min_pct",
     "margin_usage_max_pct", "spread_max_points", "balance_floor_usd",
     "ai_confidence_min_pct", "min_demo_trades_for_live", "max_trades_per_day",
-    "sl_atr_min_mult", "sl_atr_max_mult",
+    "sl_atr_min_mult", "sl_atr_max_mult", "global_open_risk_pct",
 ]
 
 
 def load_settings() -> dict:
     return {key: get_setting(f"risk_{key}") for key in _SETTING_KEYS}
+
+
+def _position_risk_usd(position, spec) -> float:
+    """$ that would be lost if `position`'s own SL is hit (multi-instrument
+    addon's global open-risk cap) — 0.0 for a position with no SL or
+    whose symbol's spec isn't available, same as "no stop to compute risk
+    from" elsewhere in this module.
+    """
+    if spec is None or not spec.point or not position.sl:
+        return 0.0
+    sl_points = abs(position.open_price - position.sl) / spec.point
+    return sl_points * spec.tick_value * position.volume
 
 
 def _recent_candles(symbol: str, timeframe: str, period: int):
@@ -58,7 +70,9 @@ def build_context(
     now = now or timezone.now()
 
     account = mt5_client.account_info()
-    symbol_info = next((s for s in mt5_client.symbols_get() if s.name == symbol), None)
+    all_symbols = mt5_client.symbols_get()
+    symbol_specs = {s.name: s for s in all_symbols}
+    symbol_info = symbol_specs.get(symbol)
     if symbol_info is None:
         raise ValueError(f"Unknown symbol {symbol!r}")
     tick = mt5_client.symbol_info_tick(symbol)
@@ -69,7 +83,10 @@ def build_context(
 
     required_margin = mt5_client.order_calc_margin(symbol, direction, volume, entry_price)
     open_positions = [
-        OpenPosition(symbol=p.symbol, direction=p.direction, volume=p.volume)
+        OpenPosition(
+            symbol=p.symbol, direction=p.direction, volume=p.volume,
+            risk_usd=_position_risk_usd(p, symbol_specs.get(p.symbol)),
+        )
         for p in mt5_client.positions_get()
     ]
 

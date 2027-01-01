@@ -51,6 +51,9 @@ DEFAULTS = {
     "risk_ai_confidence_min_pct": 60.0,  # FR-RISK-18
     "risk_min_demo_trades_for_live": 20,  # FR-RISK-20
     "risk_max_trades_per_day": 5,  # FR-RISK-21
+    # Total $ at risk across every open position at once, summed across
+    # symbols (multi-instrument addon) — never above the 10% hard ceiling.
+    "risk_global_open_risk_pct": 5.0,
     "risk_sl_atr_min_mult": 0.5,  # FR-RISK-04
     "risk_sl_atr_max_mult": 3.0,  # FR-RISK-05
     "live_trading_enabled": False,  # FR-RISK-20 — off until explicitly turned on

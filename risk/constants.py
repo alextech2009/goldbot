@@ -27,3 +27,7 @@ HARD_CEILING_MARGIN_USAGE_MAX_PCT = 50.0
 
 # FR-RISK-21: trades per day can be configured lower, never higher.
 HARD_CEILING_MAX_TRADES_PER_DAY = 10
+
+# Multi-instrument addon: total open risk across every symbol at once can
+# be configured lower, never higher than this.
+HARD_CEILING_GLOBAL_OPEN_RISK_PCT = 10.0

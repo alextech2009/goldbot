@@ -229,6 +229,69 @@ def test_strat_04_fails_when_h1_is_flat():
     assert not engine.check_strat_04_trend_agreement(ctx)[0]
 
 
+# --- recent momentum filter: optional, off by default -----------------------
+
+def test_recent_momentum_is_off_by_default_even_with_a_sharp_reversal():
+    candles = _trend_candles(20)  # uptrend
+    candles[-1] = _candle(candles[-3].close - 50, time=candles[-1].time)
+    ctx = make_ctx(m5_candles=candles)
+    passed, reason, _ = engine.check_strat_recent_momentum(ctx, "buy")
+    assert passed
+    assert "off" in reason.lower()
+
+
+def test_recent_momentum_blocks_a_buy_after_a_sharp_reversal_down():
+    candles = _trend_candles(20)
+    candles[-1] = _candle(candles[-3].close - 50, time=candles[-1].time)
+    ctx = make_ctx(
+        m5_candles=candles,
+        settings={**DEFAULT_SETTINGS, "recent_momentum_check_enabled": True, "recent_momentum_atr_mult": 0.5},
+    )
+    passed, reason, _ = engine.check_strat_recent_momentum(ctx, "buy")
+    assert not passed
+    assert "against this buy" in reason.lower()
+
+
+def test_recent_momentum_blocks_a_sell_after_a_sharp_reversal_up():
+    candles = _trend_candles(20, start=300.0, step=-1.0)  # downtrend
+    candles[-1] = _candle(candles[-3].close + 50, time=candles[-1].time)
+    ctx = make_ctx(
+        m5_candles=candles,
+        settings={**DEFAULT_SETTINGS, "recent_momentum_check_enabled": True, "recent_momentum_atr_mult": 0.5},
+    )
+    passed, reason, _ = engine.check_strat_recent_momentum(ctx, "sell")
+    assert not passed
+    assert "against this sell" in reason.lower()
+
+
+def test_recent_momentum_passes_when_recent_move_agrees_with_direction():
+    candles = _trend_candles(20)  # uptrend, recent move also up
+    ctx = make_ctx(
+        m5_candles=candles,
+        settings={**DEFAULT_SETTINGS, "recent_momentum_check_enabled": True, "recent_momentum_atr_mult": 0.5},
+    )
+    assert engine.check_strat_recent_momentum(ctx, "buy")[0]
+
+
+def test_recent_momentum_fails_with_too_few_m5_candles():
+    ctx = make_ctx(
+        m5_candles=_trend_candles(2),
+        settings={**DEFAULT_SETTINGS, "recent_momentum_check_enabled": True},
+    )
+    assert not engine.check_strat_recent_momentum(ctx, "buy")[0]
+
+
+def test_recent_momentum_skips_when_atr_is_zero():
+    flat = [_candle(100.0, high=100.0, low=100.0, time=i) for i in range(20)]
+    ctx = make_ctx(
+        m5_candles=flat,
+        settings={**DEFAULT_SETTINGS, "recent_momentum_check_enabled": True},
+    )
+    passed, reason, _ = engine.check_strat_recent_momentum(ctx, "buy")
+    assert passed
+    assert "skipped" in reason.lower()
+
+
 # --- STRAT-JPY-01: USD/JPY intervention-risk pause --------------------------
 
 JPY_INTERVENTION_SETTINGS = {"jpy_intervention_atr_mult": 2.0, "jpy_intervention_pause_hours": 2.0}
@@ -457,11 +520,24 @@ def test_evaluate_signal_stops_at_trend_disagreement():
     assert result.reason == "no trend agreement"
 
 
+def test_evaluate_signal_stops_at_recent_momentum():
+    p1, p2, p3 = _patched_early_layers()
+    with (
+        p1, p2, p3,
+        patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_recent_momentum", return_value=(False, "sharp reversal", {})),
+    ):
+        result = engine.evaluate_signal(make_ctx())
+    assert result.direction is None
+    assert result.reason == "sharp reversal"
+
+
 def test_evaluate_signal_stops_at_news_disagreement():
     p1, p2, p3 = _patched_early_layers()
     with (
         p1, p2, p3,
         patch.object(engine, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(engine, "check_strat_recent_momentum", return_value=(True, "ok", {})),
         patch.object(engine, "check_strat_05_news_agreement", return_value=(False, "no news agreement", {})),
     ):
         result = engine.evaluate_signal(make_ctx())

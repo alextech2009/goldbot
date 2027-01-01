@@ -229,6 +229,34 @@ def check_strat_04_trend_agreement(ctx):
     return True, f"H1 and M15 trend agree: {h1_direction}.", {"direction": h1_direction}
 
 
+def check_strat_recent_momentum(ctx, direction):
+    """Optional, off by default (`recent_momentum_check_enabled`): catches a
+    sharp move in the last 10 minutes (the last two M5 candles) against the
+    direction H1/M15 trend agreement just picked, which that slower check
+    can't see yet — a sudden reversal mid-candle won't show up in H1/M15
+    until their own candles close. Never loosens anything H1/M15 already
+    decided; it can only add a reason to skip, never to take, a trade.
+    """
+    if not ctx.settings.get("recent_momentum_check_enabled", False):
+        return True, "Recent momentum check is off.", {}
+
+    if len(ctx.m5_candles) < 3:
+        return False, "Not enough M5 history for the recent momentum check.", {}
+
+    atr_m5 = atr(ctx.m5_candles, period=14)
+    if atr_m5 <= 0:
+        return True, "Not enough ATR history for the recent momentum check — skipped.", {}
+
+    recent_move = ctx.m5_candles[-1].close - ctx.m5_candles[-3].close
+    threshold = ctx.settings.get("recent_momentum_atr_mult", 0.5) * atr_m5
+
+    if direction == "buy" and recent_move < -threshold:
+        return False, "The last 10 minutes moved sharply against this buy.", {}
+    if direction == "sell" and recent_move > threshold:
+        return False, "The last 10 minutes moved sharply against this sell.", {}
+    return True, "Recent 10-minute momentum doesn't contradict the trend.", {}
+
+
 def check_strat_05_news_agreement(ctx, direction):
     """FR-STRAT-05: news/AI bias must agree with the trend, with enough
     confidence. Auto-passes if there's no AI trade plan yet for this symbol.
@@ -301,6 +329,10 @@ def evaluate_signal(ctx) -> SignalResult:
     if not passed:
         return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
     direction = data["direction"]
+
+    passed, reason, _ = check_strat_recent_momentum(ctx, direction)
+    if not passed:
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
 
     passed, reason, blocked_by = check_direction_filters(ctx, direction)
     if not passed:

@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  test-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,3 +34,37 @@ jobs:
 
       - name: Risk engine must stay at 100% coverage
         run: xvfb-run -a pytest risk/ --cov=risk --cov-fail-under=100
+
+  test-macos:
+    # MAC-09: every test runs against MockMT5Client there too (never a
+    # real MT5 terminal in CI) — this is what actually keeps the Mac
+    # EABridgeAdapter/launcher code from silently rotting between the
+    # hands-on checks a real demo account needs.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the test suite
+        run: pytest --cov=. --cov-report=term-missing
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the test suite
+        run: pytest --cov=. --cov-report=term-missing

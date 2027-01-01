@@ -38,6 +38,7 @@ real broker needed to try it out.*
 - [How it works](#how-it-works)
 - [Quick start — run it locally (demo/mock mode, any OS)](#quick-start--run-it-locally-demomock-mode-any-os)
 - [Running it for real on Windows with MetaTrader 5](#running-it-for-real-on-windows-with-metatrader-5)
+- [Running it for real on macOS with MetaTrader 5](#running-it-for-real-on-macos-with-metatrader-5)
 - [External services & API keys](#external-services--api-keys)
 - [The risk management engine](#the-risk-management-engine)
 - [AI trade plans, briefings & news scoring](#ai-trade-plans-briefings--news-scoring)
@@ -182,6 +183,47 @@ git push origin v0.9.0
 The workflow can also be run on demand from the Actions tab
 (`workflow_dispatch`) without pushing a tag, to sanity-check a build
 without publishing a release.
+
+## Running it for real on macOS with MetaTrader 5
+
+MT5's official Python package is Windows-only, so on macOS GoldBot talks to
+the Mac MT5 terminal through its own MQL5 Expert Advisor bridge
+(`mt5/eabridge/`, `GoldBotBridge.mq5`) instead — see `mt5/eabridge/README.md`
+for the exact setup steps (install the EA, enable Algo Trading, paste the
+shared token). The bridge adapter (`mt5_adapter = "eabridge"` in Settings)
+has been built and unit-tested against a simulated bridge throughout, but —
+same as `mt5/factory.py`'s own comment about the "auto" setting — it still
+needs a round of hands-on verification against a real MT5 terminal on a
+real Mac before it becomes the automatic default there; until then, enable
+it explicitly in Settings on a **demo account** first.
+
+**Running the packaged `.app` (MAC-08):** same launcher concept as Windows —
+a menu bar icon with Start bot / Stop bot / Open dashboard / Quit (no
+separate launcher window on Mac; both pystray's and pywebview's macOS
+backends need the same main thread, so Mac keeps to the menu bar icon
+alone — Settings and View Logs are reachable from the dashboard itself).
+Build it locally with `python build.py`, which produces
+`dist/GoldBot.app` and `dist/GoldBot-<version>.dmg`.
+
+**Gatekeeper warning on an unsigned build:** this project doesn't (yet) pay
+for an Apple Developer ID to notarize releases, so macOS will refuse to
+open `GoldBot.app` with "Apple could not verify this app is free of
+malware." To run it anyway:
+1. Try opening it once (it will be blocked) — this registers the warning.
+2. Open **System Settings → Privacy & Security**, scroll to the Security
+   section, and click **"Open Anyway"** next to the GoldBot warning.
+3. Confirm in the dialog that appears. You only need to do this once per
+   build.
+
+(Alternatively: right-click/Control-click `GoldBot.app` → **Open** → **Open**
+in the dialog, which bypasses Gatekeeper's quarantine check the first time
+without needing System Settings.)
+
+**Keeping both platforms working (MAC-09):** the test suite runs on
+Windows, macOS and Linux CI runners on every push (`.github/workflows/tests.yml`),
+always against `MockMT5Client` — never a real MT5 terminal in CI — so a
+change that breaks the Mac-specific launcher/bridge code fails the same PR
+check as a Windows-specific regression would.
 
 ## External services & API keys
 

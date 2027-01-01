@@ -13,12 +13,19 @@ What it does, in order:
      frozen — confirmed by actually inspecting a real frozen build, not
      guessed), and zips it as dist/GoldBot-{version}-portable.zip
      (FR-PKG-06's portable mode).
-  3. If Inno Setup's `iscc` is on PATH, compiles build_packaging/installer.iss
-     against the *original* (non-portable) dist/GoldBot/ into
-     installer_output/GoldBot-Setup-{version}.exe (FR-PKG-01/02).
-     Inno Setup only runs on Windows, so step 3 is skipped with a clear
-     message anywhere else — the exact kind of non-Windows limitation
-     FR-PKG-07 asks the app itself to be upfront about.
+  3. On Windows, if Inno Setup's `iscc` is on PATH, compiles
+     build_packaging/installer.iss against the *original* (non-portable)
+     dist/GoldBot/ into installer_output/GoldBot-Setup-{version}.exe
+     (FR-PKG-01/02, SETUP-02). Inno Setup only runs on Windows, so this is
+     skipped with a clear message anywhere else — the exact kind of
+     non-Windows limitation FR-PKG-07 asks the app itself to be upfront
+     about.
+  4. On macOS (MAC-08, SETUP-02), builds dist/GoldBot-{version}.dmg from
+     the `dist/GoldBot.app` bundle goldbot.spec's BUNDLE() step produces
+     there — a disk image with the app plus a symlink to /Applications,
+     the standard "drag the app onto Applications" layout, using only
+     `hdiutil` (already on every Mac; no extra tool like `create-dmg`
+     needed for that much).
 
 Before any of that, if `pip-audit` is on PATH, it's run against
 requirements.txt (NFR-SEC-09) and the result is printed — a known CVE in a
@@ -27,8 +34,8 @@ transitive constraint from another pin (see requirements.txt's own pillow
 comment) can make a given finding currently unfixable without a much
 bigger, separate change.
 
-Both outputs come from the one PyInstaller build in step 1, so there is
-never a version mismatch between the installer and the portable ZIP.
+Every output comes from the one PyInstaller build in step 1, so there is
+never a version mismatch between the installer/DMG and the portable ZIP.
 """
 
 import shutil
@@ -43,10 +50,12 @@ from core.version import __version__
 
 DIST_DIR = BASE_DIR / "dist"
 APP_DIR = DIST_DIR / "GoldBot"
+APP_BUNDLE = DIST_DIR / "GoldBot.app"
 PORTABLE_STAGE_DIR = DIST_DIR / "GoldBot-portable-stage"
 PORTABLE_ZIP = DIST_DIR / f"GoldBot-{__version__}-portable"
 INSTALLER_SCRIPT = BASE_DIR / "build_packaging" / "installer.iss"
 INSTALLER_OUTPUT_DIR = BASE_DIR / "installer_output"
+DMG_PATH = DIST_DIR / f"GoldBot-{__version__}.dmg"
 
 
 def run_pip_audit() -> None:
@@ -111,16 +120,48 @@ def build_installer() -> Path | None:
     return output
 
 
+def build_dmg() -> Path | None:
+    if sys.platform != "darwin":
+        print("== Skipping the .dmg: only built on macOS. ==")
+        return None
+    if not APP_BUNDLE.exists():
+        print(f"== Skipping the .dmg: {APP_BUNDLE} wasn't produced by PyInstaller. ==")
+        return None
+    hdiutil = shutil.which("hdiutil")
+    if hdiutil is None:
+        print("== Skipping the .dmg: hdiutil not found (should ship with macOS). ==")
+        return None
+
+    print("== Building the .dmg ==")
+    stage_dir = DIST_DIR / "GoldBot-dmg-stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir()
+    shutil.copytree(APP_BUNDLE, stage_dir / "GoldBot.app")
+    (stage_dir / "Applications").symlink_to("/Applications")
+
+    DMG_PATH.unlink(missing_ok=True)
+    subprocess.run(
+        [hdiutil, "create", "-volname", "GoldBot", "-srcfolder", str(stage_dir), "-ov", "-format", "UDZO", str(DMG_PATH)],
+        cwd=BASE_DIR, check=True,
+    )
+    shutil.rmtree(stage_dir)
+    print(f"   -> {DMG_PATH}")
+    return DMG_PATH
+
+
 def main() -> None:
     run_pip_audit()
     run_pyinstaller()
     portable_zip = build_portable_zip()
     installer = build_installer()
+    dmg = build_dmg()
 
     print()
     print(f"GoldBot {__version__} build finished.")
     print(f"  Portable ZIP: {portable_zip}")
     print(f"  Installer:    {installer or '(not built on this OS — see message above)'}")
+    print(f"  macOS .dmg:   {dmg or '(not built on this OS — see message above)'}")
 
 
 if __name__ == "__main__":

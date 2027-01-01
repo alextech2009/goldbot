@@ -1,18 +1,24 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec (FR-PKG-01): one-folder build of the single frozen
-entry point (build_packaging/entrypoint.py — see its docstring for why
-there's only one, and why this directory isn't named `packaging/`).
+"""PyInstaller spec (FR-PKG-01, MAC-08): one-folder build of the single
+frozen entry point (build_packaging/entrypoint.py — see its docstring for
+why there's only one, and why this directory isn't named `packaging/`).
 
 Built and run with:
     pyinstaller build_packaging/goldbot.spec --noconfirm
 
-This can only ever produce a *working* build on Windows, since the real
-`MetaTrader5` package and `winreg` (launcher/startup.py) are Windows-only.
-On another OS this still exercises PyInstaller's import analysis against
-the full Django app — which is how the Django-specific `hiddenimports`
-below were actually worked out — but the frozen result won't run for real
-(mt5/real_client.py isn't importable), which is expected: packaging is
-tested for mechanics, not for Windows-only MT5 behaviour.
+On Windows this produces `dist/GoldBot/GoldBot.exe` (a plain folder — the
+existing Inno Setup installer, build_packaging/installer.iss, wraps it
+into Setup.exe). On macOS, PyInstaller's `BUNDLE()` step turns the same
+COLLECT output into `dist/GoldBot.app` — a real app bundle a user can
+drag into Applications — instead of a bare Unix executable in a folder,
+which is all COLLECT alone produces there.
+
+On Linux this still exercises PyInstaller's import analysis against the
+full Django app — which is how the Django-specific `hiddenimports` below
+were actually worked out — but the frozen result won't run for real there
+(mt5/real_client.py needs Windows, and MAC-01's EABridgeAdapter needs a
+running MT5 terminal); that's expected, since this project only ships
+Windows and macOS builds (MAC-09).
 """
 
 import sys
@@ -121,3 +127,19 @@ coll = COLLECT(
     exe, a.binaries, a.datas,
     name="GoldBot",
 )
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="GoldBot.app",
+        icon=str(BASE_DIR / "build_packaging" / "goldbot.icns") if (BASE_DIR / "build_packaging" / "goldbot.icns").exists() else None,
+        bundle_identifier="com.goldbot.app",
+        info_plist={
+            # LSUIElement: no Dock icon and no menu bar at the top of the
+            # screen for this app — MAC-08 asks for a menu-bar-only
+            # launcher (launcher/main.py's `_run_darwin`), not a normal
+            # Mac app window.
+            "LSUIElement": True,
+            "NSHighResolutionCapable": True,
+        },
+    )

@@ -189,7 +189,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("active_symbols", "Active symbols", "Broker symbol names the bot streams, analyzes and can trade.", "symbol_list"),
     ]),
     SettingGroup("Broker connection", "How the bot talks to MetaTrader 5 (MAC-01).", [
-        SettingField("mt5_adapter", "MT5 adapter", "How this machine connects to MetaTrader 5. \"Auto\" picks the real package on Windows, the EA bridge on Mac, and the simulator everywhere else.", "choice",
+        SettingField("mt5_adapter", "MT5 adapter", "How this machine connects to MetaTrader 5. \"Auto\" picks the real package on Windows and the simulator everywhere else — the EA bridge isn't auto-selected on Mac yet (it needs hands-on verification against a real terminal first); pick \"Mac/EA bridge\" here yourself to use it, starting on a demo account.", "choice",
                      choices=[("auto", "Auto-detect"), ("windows_native", "Windows (official package)"), ("eabridge", "Mac/EA bridge"), ("mock", "Simulator")]),
         SettingField("mt5_eabridge_port", "EA bridge port", "The TCP port the Python bridge server listens on; the GoldBotBridge EA connects out to it on this port.", "int", min=1024, max=65535),
         SettingField("mt5_eabridge_transport", "EA bridge transport", "How GoldBot talks to the EA. \"Auto\" (default) runs socket and file together and uses whichever the EA is actually sending on — force \"Socket\" or \"File\" only to test one in isolation.", "choice",

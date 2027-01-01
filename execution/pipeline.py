@@ -155,6 +155,7 @@ def _build_block_explanation(mt5_client, ctx, direction, *, confidence, provider
 
 def _execute_signal(
     mt5_client, signal: SignalResult, *, is_manual: bool, now=None, news_blackout_active=False, explain=None,
+    source="",
 ):
     """Takes a signal that already has a direction and SL/TP and runs it
     through sizing, the risk engine, and (if approved) order_send. Shared
@@ -210,7 +211,7 @@ def _execute_signal(
         ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
         open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
         initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
-        pa_context=signal.pa_context,
+        pa_context=signal.pa_context, source=source,
     )
     _log_signal(
         symbol, "Trade opened." if not is_manual else "Manual trade opened.", direction=signal.direction,
@@ -278,12 +279,14 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
     return trade
 
 
-def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
+def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None, source=""):
     """FR-EXEC-04: a manual Buy/Sell override skips the strategy layers
     (session, regime, trend, news, entry trigger, spread) but still prices
     its SL/TP the same way (FR-STRAT-09) and still goes through sizing and
     the full, unskippable risk engine — including FR-RISK-15's news
-    blackout, which applies to manual trades too.
+    blackout, which applies to manual trades too. `source` just tags the
+    resulting Trade (message-2 item 6's "manual_override" from an AMBER
+    "Place anyway" confirm) — it never changes what gets checked.
     """
     now = now or _broker_now(mt5_client, symbol)
     blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
@@ -308,7 +311,9 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
             news_blackout_active=blackout,
         )
 
-    return _execute_signal(mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout, explain=explain)
+    return _execute_signal(
+        mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout, explain=explain, source=source,
+    )
 
 
 def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None):

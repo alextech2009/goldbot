@@ -311,6 +311,12 @@ class Command(models.Model):
     # clicked through the AMBER extra-confirmation step.
     signal = models.ForeignKey("signals.Signal", null=True, blank=True, on_delete=models.CASCADE)
     confirm_amber = models.BooleanField(default=False)
+    # message-2 item 6: "manual_override" when a buy/sell came from the
+    # always-show-signal card's AMBER "Place anyway" confirm, for the
+    # win-rate-by-source tracking that's layered on top later — blank
+    # (the default) for every other command, including today's plain
+    # Buy/Sell dropdown.
+    source = models.CharField(max_length=25, blank=True, default="")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending", db_index=True)
     result_detail = models.CharField(max_length=300, blank=True)
     processed_at = models.DateTimeField(null=True, blank=True)

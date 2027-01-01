@@ -413,7 +413,7 @@ def test_manual_trade_ignores_trading_mode_and_always_places_directly():
     assert SignalsSignal.objects.count() == 0
 
 
-# --- execute_manual_trade(, now=_NOW) — FR-EXEC-04 ------------------------------------
+# --- execute_manual_trade() — FR-EXEC-04 ------------------------------------
 
 def test_manual_trade_skips_strategy_layers_but_still_opens_a_trade():
     client = connected_client()
@@ -423,7 +423,16 @@ def test_manual_trade_skips_strategy_layers_but_still_opens_a_trade():
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is not None
     assert trade.direction == "buy"
+    assert trade.source == ""
     assert Signal.objects.filter(reason="Manual trade opened.").exists()
+
+
+def test_manual_trade_tags_the_trade_with_the_given_source():
+    client = connected_client()
+    seed_small_atr_candles()
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW, source="manual_override")
+    assert trade is not None
+    assert trade.source == "manual_override"
 
 
 def test_manual_trade_still_goes_through_the_risk_engine():
@@ -478,7 +487,7 @@ def test_broker_now_raises_for_a_symbol_mt5_does_not_know_about():
         _broker_now(client, "NOT_A_REAL_SYMBOL")
 
 
-# --- generate_manual_signal(, now=_NOW) — Signals page "Generate signal" button ------
+# --- generate_manual_signal() — Signals page "Generate signal" button ------
 
 def test_generate_manual_signal_publishes_a_signal_without_opening_a_trade():
     client = connected_client()

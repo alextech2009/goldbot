@@ -76,6 +76,20 @@ def test_buy_command_opens_a_trade_and_marks_done():
     assert "Trade opened" in command.result_detail
 
 
+def test_buy_command_with_a_source_tags_the_resulting_trade():
+    client = connected_client_with_a_real_balance()
+    seed_candles()
+    command = Command.objects.create(action="buy", symbol="EURUSDm", source="manual_override")
+
+    with frozen_now():
+        process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "done"
+    trade = Trade.objects.get()
+    assert trade.source == "manual_override"
+
+
 def test_buy_command_with_no_valid_trade_marks_done_with_detail():
     client = connected_client()  # no candles seeded -> ATR unavailable
     command = Command.objects.create(action="buy", symbol="EURUSDm")

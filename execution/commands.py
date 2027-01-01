@@ -58,7 +58,7 @@ def process_pending_commands(mt5_client) -> None:
 
         try:
             if command.action in ("buy", "sell"):
-                trade = execute_manual_trade(mt5_client, command.symbol, command.action)
+                trade = execute_manual_trade(mt5_client, command.symbol, command.action, source=command.source)
                 command.result_detail = (
                     f"Trade opened (#{trade.id})." if trade
                     else "No trade opened — see the breakdown in Recent signals below."

@@ -330,6 +330,8 @@ html, body {
 .btn-sell { background: var(--red); }
 .btn-danger { background: var(--red); }
 .btn-secondary { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+.btn-amber { background: var(--amber); color: #1a1100; }
+.btn-secondary[disabled] { opacity: 0.5; cursor: not-allowed; }
 
 .btn-row { display: flex; gap: 10px; }
 .btn-row .btn { flex: 1; }

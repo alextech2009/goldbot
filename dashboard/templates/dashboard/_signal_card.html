@@ -13,6 +13,14 @@
       Entry {{ card.entry_price|floatformat:5 }} | SL {{ card.sl_price|floatformat:5 }} | TP {{ card.tp_price|floatformat:5 }}
       | Lot {{ card.volume|floatformat:2 }}{% if card.r_multiple %} | R:R {{ card.r_multiple|floatformat:2 }}{% endif %}
     </p>
+    {% if card.target_prices|length > 1 %}
+      <p class="text-muted" style="font-size:0.8rem;margin:2px 0 6px;">
+        {% for price in card.target_prices %}
+          TP{{ forloop.counter }} {{ price|floatformat:5 }}{% if not forloop.last %} | {% endif %}
+        {% endfor %}
+        — planned split, not separate orders (TP1 is still the one real take-profit).
+      </p>
+    {% endif %}
   {% endif %}
 
   {% if card.ev_usd is not None %}
@@ -25,6 +33,44 @@
     <p class="text-red" style="font-size:0.82rem;">
       {{ card.risk_rejections.0.rule_id }}: {{ card.risk_rejections.0.message }}
     </p>
+  {% endif %}
+
+  {% if card.direction and card.entry_price %}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;">
+      {% if card.status == "RED" %}
+        <button type="button" class="btn btn-secondary" disabled title="Fails a risk rule — can't be placed.">
+          Place trade
+        </button>
+      {% elif card.status == "AMBER" %}
+        <form method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="{{ card.direction }}">
+          <input type="hidden" name="symbol" value="{{ card.symbol }}">
+          <input type="hidden" name="entry_price" value="{{ card.entry_price }}">
+          <input type="hidden" name="card_status" value="AMBER">
+          <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
+            <input type="checkbox" name="confirm_amber" value="1" required>
+            I understand this fails a strategy check
+          </label>
+          <button type="submit" class="btn btn-amber">Place anyway</button>
+        </form>
+      {% else %}
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="{{ card.direction }}">
+          <input type="hidden" name="symbol" value="{{ card.symbol }}">
+          <input type="hidden" name="entry_price" value="{{ card.entry_price }}">
+          <input type="hidden" name="card_status" value="GREEN">
+          <button type="submit" class="btn btn-buy">Place trade</button>
+        </form>
+      {% endif %}
+      {% if card.copy_text %}
+        <button type="button" class="btn btn-secondary"
+                onclick="navigator.clipboard.writeText('{{ card.copy_text|escapejs }}')">
+          Copy
+        </button>
+      {% endif %}
+    </div>
   {% endif %}
 
   <div style="font-size:0.78rem;display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 2px;">

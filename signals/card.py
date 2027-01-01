@@ -31,9 +31,11 @@ from execution.sizing import calculate_volume
 from marketdata.models import CandleBar, SymbolSpec
 from news.scoring import compute_news_score
 from news.symbols import canonical_symbol
+from priceaction.models import PriceActionSnapshot
 from signals.history_score import adx_band, maths_score, session_label
 from signals.scoring import overall_score
 from signals.stats import _confidence_band_label
+from signals.targets import pick_target_prices, split_volume
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
 from strategy.engine import check_strat_04_trend_agreement, evaluate_direction_verbose
@@ -43,6 +45,10 @@ from strategy.sltp import resolve_sl_tp
 
 _SCORE_WEIGHT_KEYS = (
     "sig_score_ai_weight", "sig_score_maths_weight", "sig_score_checklist_weight", "sig_score_news_weight",
+)
+_TARGET_SETTINGS_KEYS = (
+    "sig_max_targets", "sig_target2_min_r", "sig_target3_min_r", "sig_min_net_r_after_spread",
+    "sig_split_pct_1", "sig_split_pct_2", "sig_split_pct_3",
 )
 
 
@@ -68,6 +74,14 @@ class SignalCard:
     overall_score_pct: float | None = None
     ai_risk_view_text: str | None = None
     ai_risk_view_age_minutes: float | None = None
+    # message-2 item 6: informational only — TP1 is always the real order's
+    # one and only take-profit (matching signals.trading.take_signal_trade's
+    # own TP1-only execution); TP2/TP3 and the lot split just preview what
+    # signals.targets.pick_target_prices/split_volume would plan, same as
+    # the Signals feature already shows for a published signal.
+    target_prices: list = field(default_factory=list)
+    target_lots: list = field(default_factory=list)
+    copy_text: str | None = None
 
 
 def _recent_candles(symbol: str, timeframe: str, count: int):
@@ -104,6 +118,43 @@ def _pick_direction(ctx: StrategyContext) -> str | None:
         return ctx.news_bias
     passed, _reason, data = check_strat_04_trend_agreement(ctx)
     return data["direction"] if passed else None
+
+
+def _cached_levels(symbol: str) -> dict:
+    snapshot = PriceActionSnapshot.objects.filter(symbol=symbol).first()
+    if snapshot is None:
+        return {}
+    return (snapshot.summary or {}).get("levels") or {}
+
+
+def _target_settings() -> dict:
+    return {key: get_setting(key) for key in _TARGET_SETTINGS_KEYS}
+
+
+def _build_targets_and_copy_text(
+    *, symbol: str, direction: str, entry_price: float, sl_price: float, tp_price: float, volume: float,
+    status: str, overall_pct: float | None,
+) -> tuple[list, list, str]:
+    tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
+    spread_price = (tick.ask - tick.bid) if tick else 0.0
+    target_prices = pick_target_prices(
+        direction=direction, entry_price=entry_price, sl_price=sl_price, tp1_price=tp_price,
+        levels=_cached_levels(symbol), spread_price=spread_price, settings=_target_settings(),
+    )
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    lots, collapse_note = split_volume(
+        target_prices, volume, volume_min=spec.volume_min if spec else 0.01,
+        volume_step=spec.volume_step if spec else 0.01, settings=_target_settings(),
+    )
+    if collapse_note:
+        target_prices = target_prices[:1]
+    targets_part = " | ".join(f"TP{i} {price:g}" for i, price in enumerate(target_prices, start=1))
+    score_part = f"Score {overall_pct:.0f}%" if overall_pct is not None else "Score N/A"
+    copy_text = (
+        f"{direction.upper()} {symbol} @ {entry_price:g} | SL {sl_price:g}"
+        f"{' | ' + targets_part if targets_part else ''} | {status} | {score_part}"
+    )
+    return target_prices, lots, copy_text
 
 
 def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
@@ -210,6 +261,11 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
             ai_risk_view_text = latest_view.text
             ai_risk_view_age_minutes = (now - latest_view.created_at).total_seconds() / 60
 
+    target_prices, target_lots, copy_text = _build_targets_and_copy_text(
+        symbol=symbol, direction=direction, entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume,
+        status=status, overall_pct=overall_pct,
+    )
+
     return SignalCard(
         symbol=symbol, direction=direction, status=status, status_reason=status_reason,
         entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume, r_multiple=r_multiple,
@@ -218,4 +274,5 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         ai_score_pct=confidence, maths_score_pct=maths_pct, checklist_score_pct=checklist_pct,
         news_score_pct=news_pct, overall_score_pct=overall_pct,
         ai_risk_view_text=ai_risk_view_text, ai_risk_view_age_minutes=ai_risk_view_age_minutes,
+        target_prices=target_prices, target_lots=target_lots, copy_text=copy_text,
     )

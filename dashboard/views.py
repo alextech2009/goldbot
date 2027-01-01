@@ -71,6 +71,7 @@ from execution.news_exit import news_exit_savings_stats
 from execution.sizing import calculate_volume
 from journal.analytics import per_symbol_summary, today_pnl_by_symbol, trade_csv_rows, trade_summary
 from journal.models import Trade
+from marketdata.indicators import atr
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.eabridge.ea_install import install_ea
 from mt5.eabridge.terminal_launch import launch_mt5_terminal
@@ -277,6 +278,37 @@ def _build_signal_cards(symbols):
     return [card for card in (build_signal_card(symbol) for symbol in symbols) if card is not None]
 
 
+def _price_moved_too_much(symbol: str, direction: str, submitted_entry_price: float):
+    """message-2 item 6's "Place trade" re-check: the entry price the user
+    saw on the signal card can be a little stale by the time they submit
+    it, so this compares it to the current cached tick using the same
+    sig_price_moved_atr_mult x ATR threshold signals.trading.take_signal_trade
+    already re-checks "Take this trade" with. Cached data only — never an
+    MT5 call — since this runs in the dashboard process.
+
+    Returns (True, detail) if it moved too far to trust without a reload,
+    else (False, "").
+    """
+    tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
+    if tick is None:
+        return False, ""
+    current_price = tick.ask if direction == "buy" else tick.bid
+
+    candles = list(CandleBar.objects.filter(symbol=symbol, timeframe="M15").order_by("-time")[:20])
+    candles.reverse()
+    atr_value = atr(candles, period=14)
+    if not atr_value:
+        return False, ""
+
+    moved = abs(current_price - submitted_entry_price)
+    if moved > get_setting("sig_price_moved_atr_mult") * atr_value:
+        return True, (
+            f"Price has moved since this card loaded (from {submitted_entry_price:g} to "
+            f"{current_price:g}) — reload the page to see the current numbers before placing it."
+        )
+    return False, ""
+
+
 class TradeView(LoginRequiredMixin, View):
     """FR-EXEC-04/05's front end: manual Buy/Sell, Close all and Pause/Resume.
 
@@ -331,7 +363,34 @@ class TradeView(LoginRequiredMixin, View):
             if not symbol:
                 messages.error(request, "Choose a symbol before placing a manual trade.")
                 return redirect(reverse("dashboard:trade"))
-            Command.objects.create(created_by=request.user, action=action, symbol=symbol)
+
+            # The plain Buy/Sell dropdown above doesn't send these — only
+            # a signal card's own Place/Place anyway form does, so a card
+            # status of "" (never "RED"/"AMBER") is indistinguishable
+            # from that older, simpler form and skips these checks the
+            # same way it always has.
+            card_status = request.POST.get("card_status", "").strip()
+            if card_status == "RED":
+                messages.error(request, "This signal fails a risk rule and can't be placed.")
+                return redirect(reverse("dashboard:trade"))
+            if card_status == "AMBER" and not request.POST.get("confirm_amber"):
+                messages.error(request, "Check the confirmation box before placing an AMBER signal.")
+                return redirect(reverse("dashboard:trade"))
+
+            entry_price_raw = request.POST.get("entry_price", "").strip()
+            if entry_price_raw:
+                try:
+                    submitted_entry = float(entry_price_raw)
+                except ValueError:
+                    submitted_entry = None
+                if submitted_entry is not None:
+                    moved, detail = _price_moved_too_much(symbol, action, submitted_entry)
+                    if moved:
+                        messages.error(request, detail)
+                        return redirect(reverse("dashboard:trade"))
+
+            source = "manual_override" if card_status == "AMBER" else ""
+            Command.objects.create(created_by=request.user, action=action, symbol=symbol, source=source)
             messages.success(request, f"Queued a manual {action} on {symbol}.")
         elif action == "close_all":
             Command.objects.create(created_by=request.user, action="close_all")

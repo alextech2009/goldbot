@@ -197,3 +197,20 @@ def test_ai_risk_view_text_is_none_without_a_cached_view():
     ):
         result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.ai_risk_view_text is None
+
+
+def test_target_prices_and_copy_text_are_populated_for_a_real_card():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.target_prices == [1.0530]  # no cached PA levels -> TP1 only
+    assert result.target_lots == [result.volume]
+    assert result.copy_text is not None
+    assert "BUY EURUSDm" in result.copy_text
+    assert "TP1" in result.copy_text
+    assert result.status in result.copy_text

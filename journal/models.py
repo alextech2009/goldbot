@@ -43,6 +43,11 @@ class Trade(models.Model):
     # (strategy.pa_filters.build_pa_context) — None for trades opened
     # before Phase 13 or with no fresh summary available.
     pa_context = models.JSONField(null=True, blank=True)
+    # message-2 item 6: carried over from the Command that opened this
+    # trade — "manual_override" for an AMBER "Place anyway" confirm from
+    # the always-show-signal card, blank otherwise (the bot's own trades
+    # included). Used later for the win-rate-by-source breakdown.
+    source = models.CharField(max_length=25, blank=True, default="")
 
     class Meta:
         ordering = ["-opened_at"]

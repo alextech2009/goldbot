@@ -165,6 +165,65 @@ class TradeViewTests(TestCase):
         self.client.post(self.url, {"action": "buy", "symbol": ""})
         self.assertEqual(Command.objects.count(), 0)
 
+    def test_place_trade_from_a_green_card_is_untagged(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "GREEN"})
+        command = Command.objects.get()
+        self.assertEqual(command.source, "")
+
+    def test_place_trade_from_a_red_card_is_rejected(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "RED"})
+        self.assertEqual(Command.objects.count(), 0)
+
+    def test_place_anyway_from_an_amber_card_without_confirmation_is_rejected(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "AMBER"})
+        self.assertEqual(Command.objects.count(), 0)
+
+    def test_place_anyway_from_an_amber_card_with_confirmation_is_tagged_manual_override(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "buy", "symbol": "XAUUSDm", "card_status": "AMBER", "confirm_amber": "1",
+        })
+        command = Command.objects.get()
+        self.assertEqual(command.source, "manual_override")
+
+    def test_place_trade_is_rejected_when_price_has_moved_too_much_since_the_card_loaded(self):
+        self.client.force_login(self.user)
+        Tick.objects.create(symbol="XAUUSDm", bid=2000.0, ask=2000.2)
+        base_time = 1_700_000_000
+        CandleBar.objects.bulk_create([
+            CandleBar(
+                symbol="XAUUSDm", timeframe="M15", time=base_time + i * 900,
+                open=2000, high=2002, low=1998, close=2000.5, volume=10,
+            )
+            for i in range(20)
+        ])
+        # ATR here is a few price units; an entry 50 away comfortably
+        # exceeds sig_price_moved_atr_mult (0.3) x ATR regardless of its
+        # exact value.
+        self.client.post(self.url, {
+            "action": "buy", "symbol": "XAUUSDm", "card_status": "GREEN", "entry_price": "1950.0",
+        })
+        self.assertEqual(Command.objects.count(), 0)
+
+    def test_place_trade_is_not_rejected_when_price_has_barely_moved(self):
+        self.client.force_login(self.user)
+        Tick.objects.create(symbol="XAUUSDm", bid=2000.0, ask=2000.2)
+        base_time = 1_700_000_000
+        CandleBar.objects.bulk_create([
+            CandleBar(
+                symbol="XAUUSDm", timeframe="M15", time=base_time + i * 900,
+                open=2000, high=2002, low=1998, close=2000.5, volume=10,
+            )
+            for i in range(20)
+        ])
+        self.client.post(self.url, {
+            "action": "buy", "symbol": "XAUUSDm", "card_status": "GREEN", "entry_price": "2000.2",
+        })
+        self.assertEqual(Command.objects.count(), 1)
+
     def test_close_all_queues_a_command(self):
         self.client.force_login(self.user)
         self.client.post(self.url, {"action": "close_all"})

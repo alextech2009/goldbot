@@ -1,4 +1,5 @@
-"""Finnhub general news (FR-NEWS-01).
+"""Finnhub news (FR-NEWS-01; crypto category added for the multi-instrument
+addon's BTC/USD coverage — ETF flows, regulation, hacks, liquidations).
 
 A thin wrapper so ingest.py never calls `requests` directly — easy to
 mock in tests, and the one place that would change if Finnhub's API did.
@@ -14,18 +15,18 @@ class NewsFetchError(Exception):
     pass
 
 
-def fetch_general_news(api_key: str) -> list[dict]:
+def _fetch_news(api_key: str, category: str) -> list[dict]:
     """Returns raw Finnhub news items (each with id/headline/summary/url/
-    source/datetime). Raises NewsFetchError on any failure — callers are
-    expected to catch it, warn, and continue (external services are
-    optional at runtime).
+    source/datetime) for one category. Raises NewsFetchError on any
+    failure — callers are expected to catch it, warn, and continue
+    (external services are optional at runtime).
     """
     if not api_key:
         raise NewsFetchError("No Finnhub API key configured.")
     try:
         response = requests.get(
             FINNHUB_NEWS_URL,
-            params={"category": "general", "token": api_key},
+            params={"category": category, "token": api_key},
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except requests.RequestException as exc:
@@ -43,3 +44,11 @@ def fetch_general_news(api_key: str) -> list[dict]:
         raise NewsFetchError(f"Finnhub returned unexpected shape: {type(data).__name__}")
 
     return data
+
+
+def fetch_general_news(api_key: str) -> list[dict]:
+    return _fetch_news(api_key, "general")
+
+
+def fetch_crypto_news(api_key: str) -> list[dict]:
+    return _fetch_news(api_key, "crypto")

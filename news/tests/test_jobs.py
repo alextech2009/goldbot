@@ -35,23 +35,51 @@ def test_refresh_without_any_keys_still_records_neutral_scores():
     assert Headline.objects.count() == 0
 
 
+@patch("news.jobs.fetch_crypto_news")
 @patch("news.jobs.fetch_general_news")
-def test_refresh_ingests_headlines_when_a_finnhub_key_is_set(mock_fetch):
+def test_refresh_ingests_headlines_when_a_finnhub_key_is_set(mock_fetch, mock_fetch_crypto):
     mock_fetch.return_value = [FINNHUB_ITEM]
+    mock_fetch_crypto.return_value = []
     set_secret("news_finnhub_api_key", "fake-key")
     refresh_headlines_and_scores()
     assert Headline.objects.count() == 1
     mock_fetch.assert_called_once_with("fake-key")
+    mock_fetch_crypto.assert_called_once_with("fake-key")
 
 
+@patch("news.jobs.fetch_crypto_news")
 @patch("news.jobs.fetch_general_news")
-def test_refresh_handles_a_finnhub_failure_gracefully(mock_fetch):
+def test_refresh_ingests_crypto_headlines_too(mock_fetch, mock_fetch_crypto):
+    crypto_item = dict(FINNHUB_ITEM, headline="BTC ETF sees record inflows", url="https://example.com/btc")
+    mock_fetch.return_value = []
+    mock_fetch_crypto.return_value = [crypto_item]
+    set_secret("news_finnhub_api_key", "fake-key")
+    refresh_headlines_and_scores()
+    assert Headline.objects.filter(headline="BTC ETF sees record inflows").exists()
+
+
+@patch("news.jobs.fetch_crypto_news")
+@patch("news.jobs.fetch_general_news")
+def test_refresh_handles_a_finnhub_failure_gracefully(mock_fetch, mock_fetch_crypto):
     from news.finnhub_client import NewsFetchError
 
     mock_fetch.side_effect = NewsFetchError("boom")
+    mock_fetch_crypto.side_effect = NewsFetchError("boom")
     set_secret("news_finnhub_api_key", "fake-key")
     refresh_headlines_and_scores()  # must not raise
     assert Headline.objects.count() == 0
+
+
+@patch("news.jobs.fetch_crypto_news")
+@patch("news.jobs.fetch_general_news")
+def test_refresh_crypto_failure_does_not_block_general_news(mock_fetch, mock_fetch_crypto):
+    from news.finnhub_client import NewsFetchError
+
+    mock_fetch.return_value = [FINNHUB_ITEM]
+    mock_fetch_crypto.side_effect = NewsFetchError("boom")
+    set_secret("news_finnhub_api_key", "fake-key")
+    refresh_headlines_and_scores()  # must not raise
+    assert Headline.objects.count() == 1
 
 
 @patch("ai.router.get_configured_client")

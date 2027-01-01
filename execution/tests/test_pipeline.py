@@ -52,12 +52,53 @@ def connected_client():
     return client
 
 
+class HighBalanceClient(MockMT5Client):
+    """A much bigger balance, for lot-math tests where the default $1000
+    demo balance (BiggerBalanceClient) would leave too little budget once
+    a symbol's own InstrumentSettings risk cap (e.g. BTC/USD's 1%) applies
+    on top of the global one.
+    """
+
+    def account_info(self):
+        info = super().account_info()
+        delta = 50_000.0 - info.balance
+        info.balance += delta
+        info.equity += delta
+        info.margin_free += delta
+        return info
+
+
+def connected_high_balance_client():
+    client = HighBalanceClient()
+    client.connect(login=1, password="x", server="demo")
+    return client
+
+
 def seed_small_atr_candles(symbol="EURUSDm", timeframe="M15", count=20):
     base_time = 1_700_000_000
     rows = [
         CandleBar(
             symbol=symbol, timeframe=timeframe, time=base_time + i * 900,
             open=1.05, high=1.0505, low=1.0495, close=1.0502, volume=10,
+        )
+        for i in range(count)
+    ]
+    CandleBar.objects.bulk_create(rows)
+
+
+def seed_scaled_atr_candles(symbol, price, candle_range, timeframe="M15", count=20):
+    """Like seed_small_atr_candles, but at a given symbol's own realistic
+    price/range scale instead of always-forex-sized numbers — needed for
+    USDJPY/BTCUSD lot-math tests, where a forex-scale ATR would make any
+    realistic stop distance fail FR-RISK-05 ("stop too wide") regardless
+    of what's actually being tested.
+    """
+    base_time = 1_700_000_000
+    rows = [
+        CandleBar(
+            symbol=symbol, timeframe=timeframe, time=base_time + i * 900,
+            open=price, high=price + candle_range / 2, low=price - candle_range / 2,
+            close=price + candle_range * 0.05, volume=10,
         )
         for i in range(count)
     ]
@@ -293,6 +334,66 @@ def test_instrument_settings_never_restrict_a_manual_trade():
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
         trade = consider_new_trade(client, "EURUSDm", is_manual=True)
     assert trade is not None
+
+
+# --- USDJPY/BTCUSD lot math: real per-symbol contract specs, no hardcoded pips ---
+
+def test_usdjpy_lot_math_uses_its_own_point_and_contract_size():
+    # USDJPY's contract_size (100000) and price (~150) make the mock's
+    # margin formula (volume * contract_size * price / leverage) far
+    # heavier per lot than EUR/USD's — a tight, forex-typical stop here
+    # would blow the margin-usage cap before lot math is even the limit.
+    # A bigger account and a wider (but still ATR-appropriate) stop keep
+    # the margin check out of the way so this test isolates the thing it's
+    # actually checking: USDJPY's own point/contract-size maths.
+    client = connected_high_balance_client()
+    set_setting("risk_max_risk_abs_usd", 10_000.0)  # remove the flat $ ceiling so % scales through
+    seed_scaled_atr_candles("USDJPYm", price=150.000, candle_range=3.0)
+    set_setting("trading_mode", "auto")
+    instrument = InstrumentSettings.for_symbol("USDJPY")
+    instrument.mode = "auto"  # off by default (signals_only) until switched on
+    instrument.save()
+    signal = buy_signal(symbol="USDJPYm", entry_price=150.000, sl_price=147.000, tp_price=156.000)
+    with patch("execution.pipeline.evaluate_signal", return_value=signal):
+        trade = consider_new_trade(client, "USDJPYm")
+
+    assert trade is not None
+    assert trade.symbol == "USDJPYm"
+    # budget $1000 (2% of $50,000) / (3000 points * $1 tick value) = 0.3333 -> 0.33 lots
+    assert trade.volume == pytest.approx(0.33)
+
+
+def test_btc_small_account_is_skipped_as_too_small_for_the_stop():
+    client = connected_client()
+    seed_scaled_atr_candles("BTCUSDm", price=45000.0, candle_range=150.0)
+    set_setting("trading_mode", "auto")
+    instrument = InstrumentSettings.for_symbol("BTCUSD")
+    instrument.mode = "auto"
+    instrument.save()  # still capped at BTC's own default 1% max risk
+    signal = buy_signal(symbol="BTCUSDm", entry_price=45000.0, sl_price=44800.0, tp_price=45400.0)
+    with patch("execution.pipeline.evaluate_signal", return_value=signal):
+        trade = consider_new_trade(client, "BTCUSDm")
+
+    assert trade is None
+    assert Signal.objects.filter(reason__icontains="too small").exists()
+
+
+def test_btc_lot_math_uses_its_own_point_and_contract_size_with_a_bigger_account():
+    client = connected_high_balance_client()
+    set_setting("risk_max_risk_abs_usd", 10_000.0)  # remove the flat $ ceiling so % scales through
+    seed_scaled_atr_candles("BTCUSDm", price=45000.0, candle_range=150.0)
+    set_setting("trading_mode", "auto")
+    instrument = InstrumentSettings.for_symbol("BTCUSD")
+    instrument.mode = "auto"
+    instrument.save()
+    signal = buy_signal(symbol="BTCUSDm", entry_price=45000.0, sl_price=44800.0, tp_price=45350.0)
+    with patch("execution.pipeline.evaluate_signal", return_value=signal):
+        trade = consider_new_trade(client, "BTCUSDm")
+
+    assert trade is not None
+    assert trade.symbol == "BTCUSDm"
+    # budget $500 (1% of $50,000, BTC's own cap) / (20000 points * $1 tick value) = 0.025 -> 0.02 lots
+    assert trade.volume == pytest.approx(0.02)
 
 
 def test_manual_trade_ignores_trading_mode_and_always_places_directly():

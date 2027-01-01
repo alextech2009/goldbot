@@ -6,7 +6,7 @@ itself stays a pure function of (TradeRequest, RiskContext).
 
 from django.utils import timezone
 
-from core.models import AccountSnapshot
+from core.models import AccountSnapshot, InstrumentSettings
 from core.settings_store import get_setting
 from journal.stats import (
     consecutive_losses,
@@ -20,7 +20,7 @@ from journal.stats import (
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
 from news.symbols import canonical_symbol
-from risk.engine import OpenPosition, RiskContext
+from risk.engine import OpenPosition, RiskContext, risk_budget_usd
 
 _SETTING_KEYS = [
     "max_risk_pct", "max_risk_abs_usd", "reward_min", "daily_loss_pct",
@@ -35,6 +35,21 @@ _SETTING_KEYS = [
 
 def load_settings() -> dict:
     return {key: get_setting(f"risk_{key}") for key in _SETTING_KEYS}
+
+
+def risk_budget_usd_for_symbol(balance: float, symbol: str) -> float:
+    """risk_budget_usd(), additionally capped by this symbol's own
+    InstrumentSettings.max_risk_pct override when one is set (e.g.
+    BTC/USD's default 1% — multi-instrument addon) — this can only lower
+    the budget, never raise it above the global cap.
+    """
+    budget = risk_budget_usd(balance, load_settings())
+    canonical = canonical_symbol(symbol)
+    if canonical is None:
+        return budget
+    instrument = InstrumentSettings.for_symbol(canonical)
+    instrument_budget = balance * instrument.effective_max_risk_pct() / 100
+    return min(budget, instrument_budget)
 
 
 def _position_risk_usd(position, spec) -> float:

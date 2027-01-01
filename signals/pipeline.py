@@ -20,8 +20,7 @@ from execution.sizing import calculate_volume
 from news.scoring import compute_news_score
 from news.symbols import canonical_symbol
 from priceaction.models import PriceActionSnapshot
-from risk.context_builder import load_settings as load_risk_settings
-from risk.engine import risk_budget_usd
+from risk.context_builder import risk_budget_usd_for_symbol
 from signals.alerts import notify_signal_event
 from signals.combined_risk import (
     active_signal_count,
@@ -117,7 +116,7 @@ def publish_signal_from_pipeline(
     account = mt5_client.account_info()
     if symbol_info is None:
         return None
-    budget = risk_budget_usd(account.balance, load_risk_settings())
+    budget = risk_budget_usd_for_symbol(account.balance, signal.symbol)
     sl_distance = abs(signal.entry_price - signal.sl_price)
     volume, size_message = calculate_volume(
         budget, sl_distance, symbol_info.tick_value,

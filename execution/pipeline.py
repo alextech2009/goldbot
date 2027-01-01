@@ -25,8 +25,8 @@ from news.strategy_inputs import news_blackout_active
 from news.symbols import canonical_symbol
 from risk.audit import record_risk_check_result
 from risk.context_builder import build_context as build_risk_context
-from risk.context_builder import load_settings as load_risk_settings
-from risk.engine import TradeRequest, evaluate_trade, risk_budget_usd
+from risk.context_builder import risk_budget_usd_for_symbol
+from risk.engine import TradeRequest, evaluate_trade
 from signals.pipeline import publish_signal_from_pipeline
 from strategy.context_builder import build_context as build_strategy_context
 from strategy.engine import SignalResult, evaluate_signal
@@ -104,7 +104,7 @@ def _execute_signal(mt5_client, signal: SignalResult, *, is_manual: bool, now=No
     symbol = signal.symbol
     symbol_info = next(s for s in mt5_client.symbols_get() if s.name == symbol)
     account = mt5_client.account_info()
-    budget = risk_budget_usd(account.balance, load_risk_settings())
+    budget = risk_budget_usd_for_symbol(account.balance, symbol)
     sl_distance = abs(signal.entry_price - signal.sl_price)
     volume, size_message = calculate_volume(
         budget, sl_distance, symbol_info.tick_value,

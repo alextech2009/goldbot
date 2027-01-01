@@ -12,7 +12,7 @@ from ai.router import analyze_headlines_routed
 from core.secrets_store import get_secret
 from core.settings_store import get_setting
 from news.calendar_client import CalendarFetchError, fetch_calendar_rows
-from news.finnhub_client import NewsFetchError, fetch_general_news
+from news.finnhub_client import NewsFetchError, fetch_crypto_news, fetch_general_news
 from news.ingest import ingest_calendar_rows, ingest_finnhub_items, prune_old_calendar_events
 from news.models import Headline
 from news.scoring import record_news_score_snapshot
@@ -35,6 +35,14 @@ def refresh_headlines_and_scores(*, now=None):
             ingest_finnhub_items(fetch_general_news(api_key))
         except NewsFetchError as exc:
             logger.warning("Finnhub fetch failed: %s", exc)
+        # BTC/USD coverage (multi-instrument addon): a separate category
+        # call so a general-news failure never blocks crypto news or vice
+        # versa — both land as ordinary Headline rows either way, and the
+        # AI step decides per-symbol effects same as any other headline.
+        try:
+            ingest_finnhub_items(fetch_crypto_news(api_key))
+        except NewsFetchError as exc:
+            logger.warning("Finnhub crypto fetch failed: %s", exc)
 
     pending = list(Headline.objects.filter(analyzed=False)[:HEADLINES_PER_BATCH])
     if pending:

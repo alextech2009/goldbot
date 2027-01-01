@@ -74,6 +74,21 @@ class Signal(models.Model):
     mode = models.CharField(max_length=15, choices=MODE_CHOICES)
     trade = models.ForeignKey("journal.Trade", null=True, blank=True, on_delete=models.SET_NULL, related_name="signals")
 
+    # SIG-16/17/18/19: outcome tracking, worked out from price data by
+    # signals.outcome.resolve_signal_outcomes (never from a live MT5 call
+    # — the same cached-data-only rule analysis.trade_impact follows).
+    # `current_sl` starts out None (meaning sl_price) and only ever moves
+    # in the signal's favour per SIG-08 (breakeven+spread after TP1, TP1
+    # after TP2) — a virtual management level for outcome tracking, since
+    # a signals_only signal has no real broker position to manage.
+    entry_triggered_at = models.DateTimeField(null=True, blank=True)
+    current_sl = models.FloatField(null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    result_r = models.FloatField(null=True, blank=True)
+    result_usd = models.FloatField(null=True, blank=True)
+    max_favorable_price = models.FloatField(null=True, blank=True)
+    max_adverse_price = models.FloatField(null=True, blank=True)
+
     class Meta:
         ordering = ["-created_at"]
 

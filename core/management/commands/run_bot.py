@@ -34,6 +34,7 @@ from news.jobs import refresh_calendar, refresh_headlines_and_scores
 from priceaction.jobs import refresh_price_action
 from risk.limit_monitor import check_and_engage_limits
 from signals.jobs import expire_stale_signals
+from signals.outcome import resolve_signal_outcomes
 
 ACCOUNT_REFRESH_SECONDS = 2
 CANDLE_REFRESH_SECONDS = 20
@@ -47,6 +48,7 @@ CLOCK_CHECK_SECONDS = 300  # NFR-REL-05
 PRICE_ACTION_REFRESH_SECONDS = 900  # PA-06: the energy meter updates every 15 minutes
 RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
 SIGNAL_EXPIRY_CHECK_SECONDS = 60  # SIG-05
+SIGNAL_OUTCOME_CHECK_SECONDS = 60  # SIG-16 to SIG-19
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +106,7 @@ class Command(BaseCommand):
         last_clock_check = 0.0
         last_price_action_refresh = 0.0
         last_signal_expiry_check = 0.0
+        last_signal_outcome_check = 0.0
         clock_drift_notified = False
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
@@ -190,6 +193,10 @@ class Command(BaseCommand):
                 if loop_start - last_signal_expiry_check >= SIGNAL_EXPIRY_CHECK_SECONDS:  # SIG-05
                     expire_stale_signals()
                     last_signal_expiry_check = loop_start
+
+                if loop_start - last_signal_outcome_check >= SIGNAL_OUTCOME_CHECK_SECONDS:  # SIG-16 to SIG-19
+                    resolve_signal_outcomes()
+                    last_signal_outcome_check = loop_start
 
                 news_poll_seconds = max(get_setting("news_poll_minutes"), 15) * 60  # FR-NEWS-01
                 if loop_start - last_news_refresh >= news_poll_seconds:

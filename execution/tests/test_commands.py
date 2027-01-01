@@ -1,4 +1,6 @@
-from datetime import timedelta
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -13,6 +15,28 @@ from mt5.mock_client import MockMT5Client
 from signals.tests.test_trading import published_signal
 
 pytestmark = pytest.mark.django_db
+
+# A fixed, ordinary Wednesday — never near FR-RISK-16's Friday-close/weekend
+# edge, so trades placed through the command queue don't flip to a risk
+# rejection depending on what day or time it's actually run. The command
+# queue's own staleness/duplicate checks (execution.commands) stay on the
+# real wall clock, since they compare against Command.created_at, which is
+# also real.
+_NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
+
+
+@contextmanager
+def frozen_now():
+    """Pins both clocks a manual/signal trade's risk evaluation can read
+    from: django.utils.timezone.now() (risk/strategy context builders,
+    signal publishing) and the mock MT5 client's own tick timestamp,
+    which execution.pipeline._broker_now uses instead of the PC's clock.
+    """
+    with (
+        patch("django.utils.timezone.now", return_value=_NOW),
+        patch("mt5.mock_client.time.time", return_value=_NOW.timestamp()),
+    ):
+        yield
 
 
 def connected_client():
@@ -44,7 +68,8 @@ def test_buy_command_opens_a_trade_and_marks_done():
     seed_candles()
     command = Command.objects.create(action="buy", symbol="EURUSDm")
 
-    process_pending_commands(client)
+    with frozen_now():
+        process_pending_commands(client)
 
     command.refresh_from_db()
     assert command.status == "done"
@@ -169,7 +194,8 @@ def test_a_double_submitted_command_is_suppressed_as_a_duplicate(django_user_mod
     seed_candles()
     user = django_user_model.objects.create_user(username="trader", password="x")
     first = Command.objects.create(action="buy", symbol="EURUSDm", created_by=user)
-    process_pending_commands(client)
+    with frozen_now():
+        process_pending_commands(client)
     first.refresh_from_db()
     assert first.status == "done"
 
@@ -184,10 +210,10 @@ def test_a_double_submitted_command_is_suppressed_as_a_duplicate(django_user_mod
 
 def test_take_signal_command_opens_a_trade_and_links_it():
     client = connected_client_with_a_real_balance()
-    sig = published_signal(client)
-    command = Command.objects.create(action="take_signal", signal=sig, confirm_amber=True)
-
-    process_pending_commands(client)
+    with frozen_now():
+        sig = published_signal(client)
+        command = Command.objects.create(action="take_signal", signal=sig, confirm_amber=True)
+        process_pending_commands(client)
 
     command.refresh_from_db()
     assert command.status == "done"

@@ -2,6 +2,7 @@
 for each reason, a risk-engine rejection, and an MT5-side order failure.
 """
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -28,6 +29,11 @@ from strategy.engine import SignalResult
 from strategy.models import Signal
 
 pytestmark = pytest.mark.django_db
+
+# A fixed, ordinary Wednesday — never near FR-RISK-16's Friday-close/weekend
+# edge, so these don't flip to a risk rejection depending on what day or
+# time it's actually run.
+_NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
 
 
 class BiggerBalanceClient(MockMT5Client):
@@ -136,7 +142,7 @@ def test_bot_paused_skips_without_evaluating_a_signal():
     set_setting("bot_paused", True)
     client = connected_client()
     with patch("execution.pipeline.evaluate_signal") as mock_evaluate:
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert not mock_evaluate.called
     assert Signal.objects.filter(reason__icontains="paused").exists()
@@ -147,7 +153,7 @@ def test_manual_trade_bypasses_the_pause_flag():
     client = connected_client()
     seed_small_atr_candles()
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm", is_manual=True)
+        trade = consider_new_trade(client, "EURUSDm", is_manual=True, now=_NOW)
     assert trade is not None
 
 
@@ -155,7 +161,7 @@ def test_no_trade_signal_logs_reason_and_opens_nothing():
     client = connected_client()
     no_trade = SignalResult(symbol="EURUSDm", direction=None, reason="Outside the session window.")
     with patch("execution.pipeline.evaluate_signal", return_value=no_trade):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert Trade.objects.count() == 0
     assert Signal.objects.filter(reason="Outside the session window.").exists()
@@ -166,7 +172,7 @@ def test_account_too_small_for_the_stop_skips_without_a_trade():
     # A huge SL distance makes the $ risk far exceed any sane budget.
     oversized = buy_signal(entry_price=1.0500, sl_price=0.5000)
     with patch("execution.pipeline.evaluate_signal", return_value=oversized):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert Trade.objects.count() == 0
     assert Signal.objects.filter(reason__icontains="too small").exists()
@@ -178,7 +184,7 @@ def test_risk_engine_rejection_skips_without_a_trade():
     set_setting("trading_mode", "auto")
     set_setting("risk_kill_switch_locked", True)
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert Trade.objects.count() == 0
     assert Signal.objects.filter(reason__icontains="REJECTED").exists()
@@ -190,7 +196,7 @@ def test_order_rejected_by_mt5_skips_without_a_trade():
     set_setting("trading_mode", "auto")
     client.force_next_order_result(RETCODE_NO_MONEY)
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert Trade.objects.count() == 0
     assert Signal.objects.filter(reason__icontains="Order failed").exists()
@@ -201,7 +207,7 @@ def test_successful_trade_is_opened_and_logged():
     seed_small_atr_candles()
     set_setting("trading_mode", "auto")
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
 
     assert trade is not None
     assert trade.symbol == "EURUSDm"
@@ -229,7 +235,7 @@ def test_auto_mode_places_a_trade_and_publishes_no_signal():
     seed_analysis_cache()
     set_setting("trading_mode", "auto")
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is not None
     assert Trade.objects.count() == 1
     assert SignalsSignal.objects.count() == 0
@@ -241,7 +247,7 @@ def test_signals_only_mode_publishes_a_signal_and_places_no_trade():
     seed_analysis_cache()
     set_setting("trading_mode", "signals_only")
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert Trade.objects.count() == 0
     assert SignalsSignal.objects.count() == 1
@@ -257,7 +263,7 @@ def test_both_mode_places_a_trade_and_publishes_a_signal():
     seed_analysis_cache()
     set_setting("trading_mode", "both")
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is not None
     assert Trade.objects.count() == 1
     assert SignalsSignal.objects.count() == 1
@@ -276,7 +282,7 @@ def test_instrument_off_skips_the_symbol_even_in_auto_mode():
     instrument.mode = "off"
     instrument.save()
     with patch("execution.pipeline.evaluate_signal") as mock_evaluate:
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert not mock_evaluate.called
     assert Signal.objects.filter(reason__icontains="off in Instrument settings").exists()
@@ -290,7 +296,7 @@ def test_instrument_disabled_skips_the_symbol():
     instrument.enabled = False
     instrument.save()
     with patch("execution.pipeline.evaluate_signal") as mock_evaluate:
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert not mock_evaluate.called
 
@@ -304,7 +310,7 @@ def test_instrument_signals_only_forces_signals_only_even_in_global_auto_mode():
     instrument.mode = "signals_only"
     instrument.save()
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
     assert Trade.objects.count() == 0
     assert SignalsSignal.objects.count() == 1
@@ -319,7 +325,7 @@ def test_instrument_auto_mode_defers_to_the_global_trading_mode():
     instrument.mode = "auto"
     instrument.save()
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm")
+        trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None  # global trading_mode still says signals_only
     assert SignalsSignal.objects.count() == 1
 
@@ -332,7 +338,7 @@ def test_instrument_settings_never_restrict_a_manual_trade():
     instrument.enabled = False
     instrument.save()
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm", is_manual=True)
+        trade = consider_new_trade(client, "EURUSDm", is_manual=True, now=_NOW)
     assert trade is not None
 
 
@@ -355,7 +361,7 @@ def test_usdjpy_lot_math_uses_its_own_point_and_contract_size():
     instrument.save()
     signal = buy_signal(symbol="USDJPYm", entry_price=150.000, sl_price=147.000, tp_price=156.000)
     with patch("execution.pipeline.evaluate_signal", return_value=signal):
-        trade = consider_new_trade(client, "USDJPYm")
+        trade = consider_new_trade(client, "USDJPYm", now=_NOW)
 
     assert trade is not None
     assert trade.symbol == "USDJPYm"
@@ -372,7 +378,7 @@ def test_btc_small_account_is_skipped_as_too_small_for_the_stop():
     instrument.save()  # still capped at BTC's own default 1% max risk
     signal = buy_signal(symbol="BTCUSDm", entry_price=45000.0, sl_price=44800.0, tp_price=45400.0)
     with patch("execution.pipeline.evaluate_signal", return_value=signal):
-        trade = consider_new_trade(client, "BTCUSDm")
+        trade = consider_new_trade(client, "BTCUSDm", now=_NOW)
 
     assert trade is None
     assert Signal.objects.filter(reason__icontains="too small").exists()
@@ -388,7 +394,7 @@ def test_btc_lot_math_uses_its_own_point_and_contract_size_with_a_bigger_account
     instrument.save()
     signal = buy_signal(symbol="BTCUSDm", entry_price=45000.0, sl_price=44800.0, tp_price=45350.0)
     with patch("execution.pipeline.evaluate_signal", return_value=signal):
-        trade = consider_new_trade(client, "BTCUSDm")
+        trade = consider_new_trade(client, "BTCUSDm", now=_NOW)
 
     assert trade is not None
     assert trade.symbol == "BTCUSDm"
@@ -402,19 +408,19 @@ def test_manual_trade_ignores_trading_mode_and_always_places_directly():
     seed_analysis_cache()
     set_setting("trading_mode", "signals_only")
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
-        trade = consider_new_trade(client, "EURUSDm", is_manual=True)
+        trade = consider_new_trade(client, "EURUSDm", is_manual=True, now=_NOW)
     assert trade is not None
     assert SignalsSignal.objects.count() == 0
 
 
-# --- execute_manual_trade() — FR-EXEC-04 ------------------------------------
+# --- execute_manual_trade(, now=_NOW) — FR-EXEC-04 ------------------------------------
 
 def test_manual_trade_skips_strategy_layers_but_still_opens_a_trade():
     client = connected_client()
     seed_small_atr_candles()
     # No patching of evaluate_signal at all: if the strategy gate ran, this
     # would almost certainly be rejected (outside session, no trend, etc).
-    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is not None
     assert trade.direction == "buy"
     assert Signal.objects.filter(reason="Manual trade opened.").exists()
@@ -424,14 +430,14 @@ def test_manual_trade_still_goes_through_the_risk_engine():
     client = connected_client()
     seed_small_atr_candles()
     set_setting("risk_kill_switch_locked", True)
-    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is None
     assert Signal.objects.filter(reason__icontains="REJECTED").exists()
 
 
 def test_manual_trade_with_no_atr_history_logs_and_skips():
     client = connected_client()  # no candles seeded at all
-    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is None
     assert Signal.objects.filter(reason__icontains="ATR history").exists()
 
@@ -440,7 +446,7 @@ def test_manual_trade_rejection_logs_a_strategy_breakdown_for_both_sides():
     client = connected_client()
     seed_small_atr_candles()
     set_setting("risk_kill_switch_locked", True)
-    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is None
     logged = Signal.objects.get(reason__icontains="REJECTED")
     assert logged.explanation is not None
@@ -472,14 +478,14 @@ def test_broker_now_raises_for_a_symbol_mt5_does_not_know_about():
         _broker_now(client, "NOT_A_REAL_SYMBOL")
 
 
-# --- generate_manual_signal() — Signals page "Generate signal" button ------
+# --- generate_manual_signal(, now=_NOW) — Signals page "Generate signal" button ------
 
 def test_generate_manual_signal_publishes_a_signal_without_opening_a_trade():
     client = connected_client()
     seed_small_atr_candles()
     seed_analysis_cache()
 
-    created = generate_manual_signal(client, "EURUSDm", "buy")
+    created = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
 
     assert created is not None
     assert created.direction == "buy"
@@ -490,7 +496,7 @@ def test_generate_manual_signal_publishes_a_signal_without_opening_a_trade():
 
 def test_generate_manual_signal_with_no_atr_history_logs_and_skips():
     client = connected_client()  # no candles seeded at all
-    created = generate_manual_signal(client, "EURUSDm", "buy")
+    created = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
     assert created is None
     assert Signal.objects.filter(reason__icontains="ATR history").exists()
 
@@ -501,7 +507,7 @@ def test_generate_manual_signal_still_goes_through_the_risk_status():
     seed_analysis_cache()
     set_setting("risk_kill_switch_locked", True)
 
-    created = generate_manual_signal(client, "EURUSDm", "buy")
+    created = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
 
     assert created is not None
     assert created.risk_status == "RED"
@@ -517,10 +523,10 @@ def test_generate_manual_signal_blocked_by_the_duplicate_guard_logs_a_strategy_b
     # symbol+direction within the expiry window — a real, reachable "no
     # signal published" path that isn't a risk-engine rejection, to
     # exercise the explanation branch.
-    created_first = generate_manual_signal(client, "EURUSDm", "buy")
+    created_first = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
     assert created_first is not None
 
-    created_second = generate_manual_signal(client, "EURUSDm", "buy")
+    created_second = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
 
     assert created_second is None
     logged = Signal.objects.filter(reason__icontains="strategy breakdown").first()
@@ -571,9 +577,9 @@ def test_news_blackout_rejects_a_manual_trade_via_fr_risk_15():
     client = connected_client()
     seed_small_atr_candles()
     CalendarEvent.objects.create(
-        external_id="fomc-manual-test", event_time=timezone.now(),
+        external_id="fomc-manual-test", event_time=_NOW,
         currency="USD", title="FOMC rate decision", impact="high",
     )
-    trade = execute_manual_trade(client, "EURUSDm", "buy")
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is None
     assert Signal.objects.filter(reason__icontains="FR-RISK-15").exists()

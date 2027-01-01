@@ -1,7 +1,12 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.utils import timezone
+
+# A fixed, ordinary Wednesday — never near FR-RISK-16's Friday-close/weekend
+# edge, for the handful of tests below that need publish_signal_from_pipeline
+# to resolve a deterministic risk verdict regardless of when this is run.
+_NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
 
 from core.models import AccountSnapshot, NotificationEvent, Tick
 from core.settings_store import set_setting
@@ -205,7 +210,7 @@ def test_combined_risk_softens_a_clean_verdict_to_amber_without_blocking_creatio
     # A tiny combined-risk multiplier makes even a single signal's own $
     # risk exceed the combined limit, forcing the AMBER override.
     set_setting("sig_combined_risk_mult", 0.0)
-    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only", now=_NOW)
     assert created is not None
     assert created.risk_status == "AMBER"
     assert "combined risk" in created.risk_reason.lower()
@@ -262,7 +267,7 @@ def test_global_open_risk_cap_alone_downgrades_a_signal_to_amber_not_red():
         open_price=45000.0, sl=44000.0, tp=47000.0, initial_sl_distance=1000.0,
         opened_at=timezone.now(), is_demo=True,
     )
-    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only", now=_NOW)
     assert created is not None
     assert created.risk_status == "AMBER"
     assert "global open-risk cap" in created.risk_reason.lower()

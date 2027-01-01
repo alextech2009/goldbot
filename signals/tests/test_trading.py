@@ -9,7 +9,7 @@ from journal.models import Trade
 from marketdata.models import CandleBar
 from signals.models import Signal, SignalEvent
 from signals.pipeline import publish_signal_from_pipeline
-from signals.tests.test_pipeline import buy_signal, connected_client, seed_analysis_cache
+from signals.tests.test_pipeline import _NOW, buy_signal, connected_client, seed_analysis_cache
 from signals.trading import TakeSignalError, copy_signal_text, take_signal_trade
 
 pytestmark = pytest.mark.django_db
@@ -45,7 +45,9 @@ def published_signal(client, *, confidence=75.0, **overrides):
     seed_wide_atr_candles()
     defaults = {"entry_price": 1.0500, "sl_price": 1.0440, "tp_price": 1.0620}
     defaults.update(overrides)
-    created = publish_signal_from_pipeline(client, buy_signal(**defaults), confidence, "gemini", mode="signals_only")
+    created = publish_signal_from_pipeline(
+        client, buy_signal(**defaults), confidence, "gemini", mode="signals_only", now=_NOW,
+    )
     assert created is not None
     return created
 
@@ -71,7 +73,7 @@ def test_takes_a_non_red_signal_and_links_the_trade():
     # confirmed_amber=True is a no-op unless risk_status is actually AMBER,
     # so this covers whichever of GREEN/AMBER the EV calc happens to land
     # on in this environment without the test being tied to which one.
-    trade = take_signal_trade(client, sig, confirmed_amber=True)
+    trade = take_signal_trade(client, sig, confirmed_amber=True, now=_NOW)
 
     assert isinstance(trade, Trade)
     assert trade.volume == sig.suggested_volume
@@ -86,7 +88,7 @@ def test_taking_a_signal_notifies_by_default():
     client = connected_client()
     sig = published_signal(client)
 
-    take_signal_trade(client, sig, confirmed_amber=True)
+    take_signal_trade(client, sig, confirmed_amber=True, now=_NOW)
 
     assert NotificationEvent.objects.filter(kind="trade_opened", symbol=sig.symbol).exists()
 
@@ -96,7 +98,7 @@ def test_taking_a_signal_respects_the_entry_triggered_toggle():
     client = connected_client()
     sig = published_signal(client)
 
-    take_signal_trade(client, sig, confirmed_amber=True)
+    take_signal_trade(client, sig, confirmed_amber=True, now=_NOW)
 
     assert not NotificationEvent.objects.filter(kind="trade_opened").exists()
 
@@ -134,7 +136,7 @@ def test_amber_signal_needs_confirmation():
         take_signal_trade(client, sig, confirmed_amber=False)
     assert Trade.objects.count() == 0
 
-    trade = take_signal_trade(client, sig, confirmed_amber=True)
+    trade = take_signal_trade(client, sig, confirmed_amber=True, now=_NOW)
     assert trade is not None
 
 

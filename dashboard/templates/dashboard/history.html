@@ -159,4 +159,20 @@
       <p class="text-muted">No trades match these filters yet.</p>
     {% endif %}
   </div>
+
+  {% if news_exit_stats.count %}
+    <div class="card" style="margin-top:16px;">
+      <h2 style="margin-top:0;">News exits (NX-07)</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        {{ news_exit_stats.count }} news exit(s) simulated against what would have happened with the
+        original stop/target left alone.
+      </p>
+      <div class="stat-tile">
+        <div class="stat-tile-label">$ saved vs given up</div>
+        <div class="stat-tile-value {% if news_exit_stats.total_saved_usd > 0 %}text-green{% elif news_exit_stats.total_saved_usd < 0 %}text-red{% endif %}">
+          ${{ news_exit_stats.total_saved_usd|floatformat:2 }}
+        </div>
+      </div>
+    </div>
+  {% endif %}
 {% endblock %}

@@ -27,6 +27,13 @@ class Trade(models.Model):
     initial_sl_distance = models.FloatField(null=True, blank=True)
     breakeven_done = models.BooleanField(default=False)
     partial_done = models.BooleanField(default=False)
+    # NX-01/05: a news-exit action fires at most once per trade — once
+    # set, execution.news_exit.check_news_exits skips this trade for
+    # good, regardless of any later trigger.
+    news_exit_triggered_at = models.DateTimeField(null=True, blank=True)
+    # NX-03: a trigger that fired while the trade wasn't in profit yet
+    # only ever alerts once, not every minute it keeps failing to qualify.
+    news_exit_alert_sent = models.BooleanField(default=False)
     opened_at = models.DateTimeField(db_index=True)
     closed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     pnl = models.FloatField(null=True, blank=True)
@@ -54,3 +61,32 @@ class DailyStats(models.Model):
 
     date = models.DateField(unique=True)
     starting_balance = models.FloatField()
+
+
+class NewsExitEvent(models.Model):
+    """NX-05: one row per news-exit action actually taken (never per mere
+    alert) — the trade card and signal history both read this, and
+    NX-07's proof simulation starts from `original_sl`/`original_tp`,
+    frozen here before the action touched them.
+    """
+
+    TRIGGER_CHOICES = [("scheduled", "Scheduled event"), ("breaking", "Breaking news"), ("sentiment", "Sentiment flip")]
+    ACTION_CHOICES = [
+        ("partial_protect", "Partial protect"), ("close_all", "Close all"),
+        ("tighten", "Tighten"), ("alert_only", "Alert only"),
+    ]
+
+    trade = models.ForeignKey(Trade, on_delete=models.CASCADE, related_name="news_exits")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    trigger_type = models.CharField(max_length=10, choices=TRIGGER_CHOICES)
+    detail = models.TextField()
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    price = models.FloatField()
+    original_sl = models.FloatField(null=True, blank=True)
+    original_tp = models.FloatField(null=True, blank=True)
+    # NX-07: filled in once the trade has closed, by simulating the
+    # original SL/TP instead of what news_exit actually did.
+    simulated_pnl = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]

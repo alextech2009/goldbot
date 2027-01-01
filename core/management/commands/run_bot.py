@@ -19,6 +19,7 @@ from core.notifications import notify
 from core.settings_store import get_setting
 from execution.accounts import get_account_password, get_active_account
 from execution.commands import process_pending_commands
+from execution.news_exit import check_news_exits
 from execution.pipeline import consider_new_trade
 from execution.recovery import recover_open_positions
 from execution.trade_management import manage_open_trades, reconcile_closed_trades
@@ -50,6 +51,7 @@ PRICE_ACTION_REFRESH_SECONDS = 900  # PA-06: the energy meter updates every 15 m
 RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
 SIGNAL_EXPIRY_CHECK_SECONDS = 60  # SIG-05
 SIGNAL_OUTCOME_CHECK_SECONDS = 60  # SIG-16 to SIG-19
+NEWS_EXIT_CHECK_SECONDS = 60  # NX-01
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,7 @@ class Command(BaseCommand):
         last_price_action_refresh = 0.0
         last_signal_expiry_check = 0.0
         last_signal_outcome_check = 0.0
+        last_news_exit_check = 0.0
         clock_drift_notified = False
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
@@ -200,6 +203,10 @@ class Command(BaseCommand):
                 if loop_start - last_signal_outcome_check >= SIGNAL_OUTCOME_CHECK_SECONDS:  # SIG-16 to SIG-19
                     resolve_signal_outcomes()
                     last_signal_outcome_check = loop_start
+
+                if loop_start - last_news_exit_check >= NEWS_EXIT_CHECK_SECONDS:  # NX-01 to NX-08
+                    check_news_exits(client)
+                    last_news_exit_check = loop_start
 
                 news_poll_seconds = max(get_setting("news_poll_minutes"), 15) * 60  # FR-NEWS-01
                 if loop_start - last_news_refresh >= news_poll_seconds:

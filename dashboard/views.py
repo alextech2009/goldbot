@@ -62,6 +62,7 @@ from core.settings_store import get_setting, set_setting
 from core.update_check import check_for_updates
 from dashboard.reauth import password_confirmed
 from execution.accounts import set_account_password
+from execution.news_exit import news_exit_savings_stats
 from execution.sizing import calculate_volume
 from journal.analytics import trade_csv_rows, trade_summary
 from journal.models import Trade
@@ -476,6 +477,7 @@ class HistoryView(LoginRequiredMixin, View):
             "pa_stats_by_day_type": stats_by_day_type(trades),
             "pa_stats_by_pattern": stats_by_pattern_presence(trades),
             "pa_stats_by_mode": stats_by_mode(trades),
+            "news_exit_stats": news_exit_savings_stats(),  # NX-07
         }
         return render(request, self.template_name, context)
 

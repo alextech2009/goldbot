@@ -11,6 +11,8 @@ Every outcome — a trade opened, a skip, a rejection, an order failure —
 logs a Signal row, per FR-STRAT's "every decision is logged" requirement.
 """
 
+from datetime import UTC, datetime
+
 from django.utils import timezone
 
 from ai.models import TradePlan
@@ -32,6 +34,22 @@ from strategy.pa_filters import build_pa_context
 from strategy.sltp import resolve_sl_tp
 
 _BIAS_TO_DIRECTION = {"bullish": "buy", "bearish": "sell", "neutral": None}
+
+
+def _broker_now(mt5_client, symbol: str):
+    """This PC's own clock can drift from real time by a lot (confirmed
+    live — NFR-REL-05's BotHeartbeat.last_server_time has shown a
+    multi-hour gap), so every trading decision anchors to the broker's
+    own clock instead, from this symbol's live tick, never this PC's.
+    Converted to Africa/Lagos wall time the same way session_start/
+    session_end are documented to mean, so the downstream hour-of-day
+    math still compares like with like. Raises the same way
+    `symbol_info_tick` itself does if the symbol isn't available (e.g.
+    not yet in Market Watch) — the caller's own `build_strategy_context`
+    call right after this would hit the exact same error regardless.
+    """
+    tick = mt5_client.symbol_info_tick(symbol)
+    return timezone.localtime(datetime.fromtimestamp(tick.time, tz=UTC))
 
 
 def _news_ai_inputs(symbol: str, now):
@@ -150,15 +168,13 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
         _log_signal(symbol, "Bot is paused — not considering new trades.")
         return None
 
-    # FR-STRAT-01's session_start/session_end are documented and entered
-    # as Africa/Lagos local time, so `now` here has to carry that tzinfo
-    # too for check_strat_01_session_filter's hour comparison to mean
-    # what the Settings page says it means — timezone.now() (UTC) would
-    # silently enforce the window an hour later than configured. The
-    # actual instant is unaffected either way (news blackout/staleness
-    # checks below are pure duration comparisons), only which wall-clock
-    # hour it's compared against.
-    now = now or timezone.localtime()
+    # Always the broker's own clock (_broker_now), never this PC's —
+    # NFR-REL-05's clock-drift check exists precisely because this PC's
+    # clock can't be trusted. Also converted to Africa/Lagos wall time,
+    # since session_start/session_end are documented and entered in that
+    # zone — check_strat_01_session_filter's hour comparison has to mean
+    # what the Settings page says it means.
+    now = now or _broker_now(mt5_client, symbol)
     blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
@@ -188,7 +204,7 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
     the full, unskippable risk engine — including FR-RISK-15's news
     blackout, which applies to manual trades too.
     """
-    now = now or timezone.now()
+    now = now or _broker_now(mt5_client, symbol)
     blackout, bias, confidence, ai_sl, ai_tp, _provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
@@ -218,7 +234,7 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
     published with mode="signals_only": it's a row to review and
     optionally "Take this trade" on, never an immediate trade.
     """
-    now = now or timezone.now()
+    now = now or _broker_now(mt5_client, symbol)
     blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,

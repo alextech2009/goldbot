@@ -11,6 +11,7 @@ from ai.models import TradePlan
 from core.models import AccountSnapshot, NotificationEvent, Tick
 from core.settings_store import set_setting
 from execution.pipeline import (
+    _broker_now,
     _news_ai_inputs,
     consider_new_trade,
     execute_manual_trade,
@@ -19,6 +20,7 @@ from execution.pipeline import (
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import RETCODE_NO_MONEY
+from mt5.client import Tick as MT5Tick
 from mt5.mock_client import MockMT5Client
 from news.models import CalendarEvent
 from signals.models import Signal as SignalsSignal
@@ -261,6 +263,28 @@ def test_manual_trade_with_no_atr_history_logs_and_skips():
     trade = execute_manual_trade(client, "EURUSDm", "buy")
     assert trade is None
     assert Signal.objects.filter(reason__icontains="ATR history").exists()
+
+
+# --- _broker_now() — always the broker's clock, never this PC's -----------
+
+def test_broker_now_uses_the_symbols_tick_not_this_pcs_clock():
+    client = connected_client()
+    # A broker instant nowhere near the real PC clock — if this PC's own
+    # clock leaked in anywhere, the result wouldn't land on this date.
+    broker_instant = 1_700_000_000  # 2023-11-14 22:13:20 UTC
+    with patch.object(client, "symbol_info_tick", return_value=MT5Tick(symbol="EURUSDm", bid=1.05, ask=1.0501, time=broker_instant)):
+        now = _broker_now(client, "EURUSDm")
+    assert now.year == 2023
+    assert now.month == 11
+    # Africa/Lagos is UTC+1 with no DST: 22:13:20 UTC -> 23:13:20 local.
+    assert now.hour == 23
+    assert now.minute == 13
+
+
+def test_broker_now_raises_for_a_symbol_mt5_does_not_know_about():
+    client = connected_client()
+    with pytest.raises(Exception):  # noqa: B017 — same as symbol_info_tick's own contract
+        _broker_now(client, "NOT_A_REAL_SYMBOL")
 
 
 # --- generate_manual_signal() — Signals page "Generate signal" button ------

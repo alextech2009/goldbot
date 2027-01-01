@@ -38,7 +38,7 @@
             {% localtime off %}
               <span class="text-muted{% if nav_clock_drift_is_off %} text-red{% endif %}"
                 title="The broker's clock, from the last MT5 tick — NFR-REL-05">
-                Server (UTC) {{ nav_server_time|date:"H:i:s" }}
+                Broker (UTC) {{ nav_server_time|date:"H:i:s" }}
               </span>
             {% endlocaltime %}
           {% endif %}

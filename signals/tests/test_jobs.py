@@ -1,6 +1,8 @@
 import pytest
 from django.utils import timezone
 
+from core.models import NotificationEvent
+from core.settings_store import set_setting
 from signals.jobs import expire_stale_signals
 from signals.models import Signal, SignalEvent
 
@@ -50,3 +52,22 @@ def test_expiring_a_signal_logs_an_event():
     expire_stale_signals(now=now)
 
     assert SignalEvent.objects.filter(signal=stale, event_type="expired").exists()
+
+
+def test_expiring_a_signal_notifies_by_default():
+    now = timezone.now()
+    stale = _make_signal(status="active", expires_in_minutes=-10)
+
+    expire_stale_signals(now=now)
+
+    assert NotificationEvent.objects.filter(kind="expired", symbol=stale.symbol).exists()
+
+
+def test_expiring_a_signal_respects_its_toggle():
+    set_setting("sig_alert_expired", False)
+    now = timezone.now()
+    _make_signal(status="active", expires_in_minutes=-10)
+
+    expire_stale_signals(now=now)
+
+    assert not NotificationEvent.objects.filter(kind="expired").exists()

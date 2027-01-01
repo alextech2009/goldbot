@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.utils import timezone
 
-from core.models import Tick
+from core.models import NotificationEvent, Tick
+from core.settings_store import set_setting
 from marketdata.models import CandleBar, SymbolSpec
 from signals.models import Signal, SignalEvent, SignalTarget
 from signals.outcome import resolve_signal_outcomes
@@ -171,3 +172,26 @@ def test_events_are_logged_for_entry_trigger_and_target_hit():
     event_types = set(SignalEvent.objects.filter(signal=sig).values_list("event_type", flat=True))
     assert "entry_triggered" in event_types
     assert "tp1_hit" in event_types
+
+
+def test_entry_trigger_and_target_hit_notify_by_default():
+    sig = _make_signal()
+    _target(sig, 1, 1.0515)
+    _seed_spec()
+    _candle(0, o=1.0500, h=1.0502, low=1.0499, c=1.0501)
+    _candle(1, o=1.0501, h=1.0518, low=1.0500, c=1.0516)
+    resolve_signal_outcomes()
+    assert NotificationEvent.objects.filter(kind="entry_triggered", symbol="EURUSDm").exists()
+    assert NotificationEvent.objects.filter(kind="tp_hit", symbol="EURUSDm").exists()
+
+
+def test_sl_hit_notification_respects_its_toggle():
+    set_setting("sig_alert_sl_hit", False)
+    sig = _make_signal()
+    _target(sig, 1, 1.0515)
+    _candle(0, o=1.0500, h=1.0502, low=1.0499, c=1.0501)
+    _candle(1, o=1.0498, h=1.0499, low=1.0485, c=1.0488)
+    resolve_signal_outcomes()
+    sig.refresh_from_db()
+    assert sig.status == "sl_hit"
+    assert not NotificationEvent.objects.filter(kind="sl_hit").exists()

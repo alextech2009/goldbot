@@ -171,6 +171,10 @@ class NotificationEvent(models.Model):
         ("daily_limit", "Daily loss limit hit"), ("weekly_limit", "Weekly loss limit hit"),
         ("disconnected", "MT5 disconnected"), ("reconnected", "MT5 reconnected"),
         ("clock_drift", "PC clock drift"),
+        ("new_signal", "New signal"), ("entry_triggered", "Signal entry triggered"),
+        ("tp_hit", "Signal target hit"), ("sl_hit", "Signal SL hit"),
+        ("expired", "Signal expired"), ("news_exit", "News exit"),
+        ("news_exit_alert", "News exit alert"),
     ]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)

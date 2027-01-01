@@ -197,11 +197,12 @@ def check_news_exits(mt5_client) -> None:
 
         if _profit_r_after_spread(trade, mt5_client) < settings["min_profit_r"]:
             if not trade.news_exit_alert_sent:
-                notify(
-                    "news_exit_alert",
-                    f"{trade.symbol} {trade.direction.upper()}: {detail} Not yet in enough profit to act automatically.",
-                    symbol=trade.symbol,
-                )
+                if get_setting("sig_alert_news_exit"):
+                    notify(
+                        "news_exit_alert",
+                        f"{trade.symbol} {trade.direction.upper()}: {detail} Not yet in enough profit to act automatically.",
+                        symbol=trade.symbol,
+                    )
                 trade.news_exit_alert_sent = True
                 trade.save(update_fields=["news_exit_alert_sent"])
             continue
@@ -237,7 +238,8 @@ def check_news_exits(mt5_client) -> None:
             action=action, price=current_price, original_sl=original_sl, original_tp=original_tp,
         )
         _sync_linked_signal(trade, detail=detail, price=current_price, now=now, target1_closed=target1_closed, fully_closed=fully_closed)
-        notify("news_exit", message, symbol=trade.symbol)
+        if get_setting("sig_alert_news_exit"):
+            notify("news_exit", message, symbol=trade.symbol)
 
 
 def simulate_without_news_exit(event: NewsExitEvent) -> float | None:

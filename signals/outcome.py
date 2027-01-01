@@ -22,10 +22,12 @@ from django.utils import timezone
 
 from core.models import Tick
 from marketdata.models import CandleBar
+from signals.alerts import notify_signal_event
 from signals.models import Signal, SignalEvent
 from signals.resolution import compute_result_r_and_usd
 
 LIVE_STATUSES = ["active", "entry_triggered", "tp1_hit", "tp2_hit"]
+_SL_EXIT_STATUSES = {"sl_hit", "stopped_breakeven", "stopped_tp1"}
 _M15_SECONDS = 900
 
 
@@ -82,6 +84,10 @@ def _close_signal(sig: Signal, *, status: str, exit_candle, exit_price: float, r
     SignalEvent.objects.create(
         signal=sig, event_type=status, detail=f"Resolved at {exit_price:.5g}.", price=exit_price,
     )
+    kind = "sl_hit" if status in _SL_EXIT_STATUSES else "tp_hit"
+    notify_signal_event(
+        kind, f"{sig.symbol} signal {status} at {exit_price:.5g} ({sig.result_r:+.2f}R).", symbol=sig.symbol,
+    )
 
 
 def _resolve_one(sig: Signal, now) -> bool:
@@ -100,6 +106,9 @@ def _resolve_one(sig: Signal, now) -> bool:
         sig.status = "entry_triggered"
         sig.save(update_fields=["entry_triggered_at", "status"])
         SignalEvent.objects.create(signal=sig, event_type="entry_triggered", price=sig.entry_price)
+        notify_signal_event(
+            "entry_triggered", f"{sig.symbol} signal entry triggered at {sig.entry_price:.5g}.", symbol=sig.symbol,
+        )
         changed = True
 
     current_sl = sig.current_sl if sig.current_sl is not None else sig.sl_price
@@ -161,6 +170,10 @@ def _resolve_one(sig: Signal, now) -> bool:
             SignalEvent.objects.create(
                 signal=sig, event_type=sig.status, detail=f"Target {next_target.target_index} reached.", price=next_target.price,
             )
+            notify_signal_event(
+                "tp_hit", f"{sig.symbol} target {next_target.target_index} reached at {next_target.price:.5g}.",
+                symbol=sig.symbol,
+            )
             if next_target.target_index == 1:
                 # SIG-08: breakeven + spread, so a return to exactly entry
                 # doesn't itself trigger a (losing, after costs) exit.
@@ -176,6 +189,7 @@ def _resolve_one(sig: Signal, now) -> bool:
                 )
                 return True
             sig.save(update_fields=["status", "current_sl", "max_favorable_price", "max_adverse_price"])
+            notify_signal_event("sl_moved", f"{sig.symbol} signal SL moved to {current_sl:.5g}.", symbol=sig.symbol)
             changed = True
 
     if changed:

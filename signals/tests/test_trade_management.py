@@ -159,6 +159,34 @@ def test_reconcile_taken_signals_finalizes_after_a_native_sl_hit_with_no_targets
     assert sig.resolved_at == trade.closed_at
     assert sig.result_r is not None
     assert sig.result_usd is not None
+    assert NotificationEvent.objects.filter(kind="sl_hit", symbol=sig.symbol).exists()
+
+
+def test_reconcile_taken_signals_respects_the_sl_hit_toggle():
+    set_setting("sig_alert_sl_hit", False)
+    client = connected_client()
+    _sig, _trade, position = take_signal(client)
+    client.close_position(position.ticket)
+
+    reconcile_closed_trades(client)
+    reconcile_taken_signals(client)
+
+    assert not NotificationEvent.objects.filter(kind="sl_hit").exists()
+
+
+def test_tp_hit_and_sl_moved_notifications_respect_their_toggles():
+    set_setting("sig_alert_tp_hit", False)
+    set_setting("sig_alert_sl_moved", False)
+    client = connected_client()
+    sig, _trade, _position = take_signal(client)
+    client._prices["EURUSDm"] = 1.0521
+
+    manage_taken_signals(client)
+
+    sig.refresh_from_db()
+    assert sig.status == "tp1_hit"
+    assert not NotificationEvent.objects.filter(kind="tp_hit").exists()
+    assert not NotificationEvent.objects.filter(kind="sl_moved").exists()
 
 
 def test_reconcile_taken_signals_leaves_an_open_position_alone():

@@ -89,6 +89,20 @@ def test_scheduled_event_trigger_acts_when_in_profit():
     assert NotificationEvent.objects.filter(kind="news_exit", symbol="XAUUSDm").exists()
 
 
+def test_news_exit_notification_respects_its_toggle():
+    set_setting("sig_alert_news_exit", False)
+    client = connected_client()
+    trade, _position = make_trade(client, open_price=2650.0, sl=2600.0)
+    make_calendar_event(minutes_from_now=5)
+    client._prices["XAUUSDm"] = 2680.0
+
+    check_news_exits(client)
+
+    trade.refresh_from_db()
+    assert trade.news_exit_triggered_at is not None  # the action itself still happens
+    assert not NotificationEvent.objects.filter(kind="news_exit").exists()
+
+
 def test_breaking_news_against_the_trade_triggers():
     client = connected_client()
     trade, _position = make_trade(client)  # buy -> bearish news is against it

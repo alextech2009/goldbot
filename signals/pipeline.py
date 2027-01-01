@@ -22,6 +22,7 @@ from news.symbols import canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from risk.context_builder import load_settings as load_risk_settings
 from risk.engine import risk_budget_usd
+from signals.alerts import notify_signal_event
 from signals.combined_risk import (
     active_signal_count,
     apply_combined_risk_check,
@@ -189,4 +190,10 @@ def publish_signal_from_pipeline(
     SignalEvent.objects.create(
         signal=created, event_type="created", detail=f"Published with risk status {verdict}.",
     )
+    if status == "active":
+        notify_signal_event(
+            "new_signal",
+            f"New {created.get_direction_display()} signal on {created.symbol} ({verdict}).",
+            symbol=created.symbol,
+        )
     return created

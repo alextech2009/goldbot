@@ -3,6 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from core.models import NotificationEvent
 from core.settings_store import set_setting
 from journal.models import Trade
 from marketdata.models import CandleBar
@@ -79,6 +80,25 @@ def test_takes_a_non_red_signal_and_links_the_trade():
     assert sig.status == "entry_triggered"
     assert sig.entry_triggered_at is not None
     assert SignalEvent.objects.filter(signal=sig, event_type="entry_triggered").exists()
+
+
+def test_taking_a_signal_notifies_by_default():
+    client = connected_client()
+    sig = published_signal(client)
+
+    take_signal_trade(client, sig, confirmed_amber=True)
+
+    assert NotificationEvent.objects.filter(kind="trade_opened", symbol=sig.symbol).exists()
+
+
+def test_taking_a_signal_respects_the_entry_triggered_toggle():
+    set_setting("sig_alert_entry_triggered", False)
+    client = connected_client()
+    sig = published_signal(client)
+
+    take_signal_trade(client, sig, confirmed_amber=True)
+
+    assert not NotificationEvent.objects.filter(kind="trade_opened").exists()
 
 
 def test_rejected_status_signal_cannot_be_taken():

@@ -14,7 +14,7 @@ fight over the same position's SL.
 
 from django.utils import timezone
 
-from core.notifications import notify
+from signals.alerts import notify_signal_event
 from signals.models import Signal, SignalEvent
 from signals.resolution import compute_result_r_and_usd
 
@@ -55,7 +55,7 @@ def _manage_one(mt5_client, sig: Signal, position, current_price: float, now) ->
     SignalEvent.objects.create(
         signal=sig, event_type=sig.status, detail=f"Target {next_target.target_index} reached.", price=next_target.price,
     )
-    notify(
+    notify_signal_event(
         "tp_hit", f"{sig.symbol} {sig.direction.upper()} hit target {next_target.target_index} at {next_target.price:.5g}.",
         symbol=sig.symbol,
     )
@@ -81,7 +81,7 @@ def _manage_one(mt5_client, sig: Signal, position, current_price: float, now) ->
         modify_result = mt5_client.order_modify(position.ticket, sl=new_sl)
         if modify_result.success:
             sig.current_sl = new_sl
-            notify("sl_moved", f"{sig.symbol} stop loss moved to {new_sl:.5g} (signal).", symbol=sig.symbol)
+            notify_signal_event("sl_moved", f"{sig.symbol} stop loss moved to {new_sl:.5g} (signal).", symbol=sig.symbol)
 
     sig.save(update_fields=["status", "current_sl"])
 
@@ -134,4 +134,8 @@ def reconcile_taken_signals(mt5_client) -> None:
         sig.save(update_fields=["status", "resolved_at", "result_r", "result_usd"])
         SignalEvent.objects.create(
             signal=sig, event_type=terminal, detail=f"Resolved at {trade.close_price:.5g}.", price=trade.close_price,
+        )
+        notify_signal_event(
+            "sl_hit", f"{sig.symbol} signal {terminal} at {trade.close_price:.5g} ({sig.result_r:+.2f}R).",
+            symbol=sig.symbol,
         )

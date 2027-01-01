@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from core.models import AccountSnapshot, Tick
+from core.models import AccountSnapshot, NotificationEvent, Tick
 from core.settings_store import set_setting
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.mock_client import MockMT5Client
@@ -191,6 +191,7 @@ def test_combined_risk_softens_a_clean_verdict_to_amber_without_blocking_creatio
     assert created.risk_status == "AMBER"
     assert "combined risk" in created.risk_reason.lower()
     assert created.status == "active"
+    assert NotificationEvent.objects.filter(kind="new_signal", symbol=created.symbol).exists()
 
 
 def test_combined_risk_never_overrides_an_existing_red_verdict():
@@ -202,6 +203,7 @@ def test_combined_risk_never_overrides_an_existing_red_verdict():
     assert created is not None
     assert created.risk_status == "RED"
     assert created.status == "rejected"
+    assert not NotificationEvent.objects.filter(kind="new_signal").exists()
 
 
 def test_sizing_failure_skips_cleanly():

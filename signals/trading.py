@@ -153,8 +153,10 @@ def take_signal_trade(mt5_client, signal: Signal, *, confirmed_amber: bool = Fal
         detail="Taken manually." + (" Price had moved since publish; re-checked." if price_moved else ""),
         price=current_entry,
     )
-    notify(
-        "trade_opened", f"{signal.direction.upper()} {signal.symbol} opened at {current_entry:.5g} (signal #{signal.pk}).",
-        symbol=signal.symbol,
-    )
+    if get_setting("sig_alert_entry_triggered"):
+        notify(
+            "trade_opened",
+            f"{signal.direction.upper()} {signal.symbol} opened at {current_entry:.5g} (signal #{signal.pk}).",
+            symbol=signal.symbol,
+        )
     return trade

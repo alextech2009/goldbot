@@ -1,6 +1,14 @@
 {% extends "dashboard/base.html" %}
+{% load static %}
 {% block title %}Instruments — GoldBot{% endblock %}
 {% block content %}
+  <style>
+    .instrument-tab-btn { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border, #3a3a3a); background: transparent; color: inherit; cursor: pointer; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; }
+    .instrument-tab-btn.active { background: var(--accent, #2563eb); border-color: transparent; color: #fff; }
+    .instrument-panel { display: none; }
+    .instrument-panel.active { display: block; }
+  </style>
+
   <div class="card" style="margin-bottom:16px;">
     <h1 style="margin-top:0;">Instruments</h1>
     <p class="text-muted" style="font-size:0.85rem;">
@@ -9,12 +17,26 @@
       <strong>Signals only</strong> never places a real order for this symbol,
       no matter what the global trading mode is; <strong>Off</strong> skips the
       symbol entirely. USD/JPY and BTC/USD start in Signals only until you
-      switch them here.
+      switch them here. Pick a symbol below to see and edit its own settings —
+      a new symbol added later shows up here the same way, with nothing else
+      to change.
     </p>
+
+    <div class="tab-bar" style="flex-wrap:wrap;">
+      {% for row in instruments %}
+        <button type="button" class="instrument-tab-btn" data-symbol="{{ row.settings.symbol }}">
+          {{ row.settings.symbol }}
+          <span class="badge {% if row.settings.mode == 'auto' %}badge-buy{% elif row.settings.mode == 'signals_only' %}badge-fair{% else %}badge-sell{% endif %}">
+            {{ row.settings.get_mode_display }}
+          </span>
+          {% if not row.settings.enabled %}<span class="badge badge-sell">Off</span>{% endif %}
+        </button>
+      {% endfor %}
+    </div>
 
     {% for row in instruments %}
       {% with instrument=row.settings %}
-      <div class="card" style="margin:14px 0;">
+      <div class="instrument-panel" data-symbol="{{ instrument.symbol }}" style="margin-top:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <div>
             <strong>{{ instrument.symbol }}</strong>
@@ -78,4 +100,6 @@
       {% endwith %}
     {% endfor %}
   </div>
+
+  <script src="{% static 'dashboard/js/instruments-tabs.js' %}" defer></script>
 {% endblock %}

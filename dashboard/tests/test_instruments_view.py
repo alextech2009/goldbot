@@ -29,6 +29,14 @@ class InstrumentsViewTests(TestCase):
             self.assertContains(response, symbol)
         self.assertEqual(InstrumentSettings.objects.count(), len(CANONICAL_SYMBOLS))
 
+    def test_page_has_one_select_button_and_one_panel_per_symbol(self):
+        response = self.client.get(reverse("dashboard:instruments"))
+        content = response.content.decode()
+        for symbol in CANONICAL_SYMBOLS:
+            self.assertIn(f'data-symbol="{symbol}"', content)
+        self.assertEqual(content.count('class="instrument-tab-btn"'), len(CANONICAL_SYMBOLS))
+        self.assertEqual(content.count('class="instrument-panel"'), len(CANONICAL_SYMBOLS))
+
     def test_page_shows_the_new_symbols_as_signals_only_by_default(self):
         response = self.client.get(reverse("dashboard:instruments"))
         btc = InstrumentSettings.for_symbol("BTCUSD")

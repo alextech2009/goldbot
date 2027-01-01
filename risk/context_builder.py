@@ -19,6 +19,7 @@ from journal.stats import (
 )
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
+from news.symbols import canonical_symbol
 from risk.engine import OpenPosition, RiskContext
 
 _SETTING_KEYS = [
@@ -104,5 +105,6 @@ def build_context(
         live_trading_enabled=get_setting("live_trading_enabled"),
         news_blackout_active=news_blackout_active,
         kill_switch_locked=get_setting("risk_kill_switch_locked"),
+        is_24_7=canonical_symbol(symbol) == "BTCUSD",
         settings=load_settings(),
     )

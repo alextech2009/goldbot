@@ -24,9 +24,10 @@ the final, authoritative gate.
 """
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from marketdata.indicators import adx, atr, atr_series, ema, percentile_rank, rsi
+from news.symbols import canonical_symbol
 from strategy.pa_filters import apply_sluggish_cap, build_pa_context, check_direction_filters
 from strategy.sltp import resolve_sl_tp
 
@@ -55,6 +56,40 @@ def _session_window_for_today(now, settings):
     window_end = now.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
     max_run_until = window_start + timedelta(minutes=max_run_minutes) if max_run_minutes else window_end
     return window_start, window_end, min(max_run_until, window_end)
+
+
+def _market_closed_for_the_weekend(utc_now) -> bool:
+    """Real forex/gold weekend hours, evaluated in UTC — the standard
+    reference for forex sessions (matches risk.engine.check_risk_16's own
+    convention): closed all day Saturday, closed from Friday 21:00 UTC,
+    and still closed until Sunday 21:00 UTC.
+    """
+    weekday = utc_now.weekday()  # Monday=0 ... Sunday=6
+    if weekday == 5:
+        return True
+    if weekday == 4 and utc_now.hour >= 21:
+        return True
+    return weekday == 6 and utc_now.hour < 21
+
+
+def check_strat_00_market_hours(ctx):
+    """Real market-open detection, ahead of the session-window's
+    time-of-day filter, which has no day-of-week awareness at all on its
+    own. BTC/USD trades 24/7 (with an optional weekend toggle, since it's
+    one of the few symbols that genuinely never closes); every other
+    symbol is treated as closed for the weekend the same way real
+    forex/gold markets are, regardless of the configured session window.
+    """
+    if ctx.settings.get("ignore_session_window"):
+        return True, "Session window override is on — trading at any time.", {}
+
+    if canonical_symbol(ctx.symbol) == "BTCUSD" and ctx.settings.get("allow_btc_weekend_trading", True):
+        return True, "BTC/USD trades 24/7.", {}
+
+    utc_now = ctx.now.astimezone(UTC)
+    if _market_closed_for_the_weekend(utc_now):
+        return False, "The market is closed for the weekend.", {}
+    return True, "Market is open.", {}
 
 
 def check_strat_01_session_filter(ctx):
@@ -192,7 +227,11 @@ def check_strat_07_spread_filter(ctx):
 
 
 def evaluate_signal(ctx) -> SignalResult:
-    for check in (check_strat_01_session_filter, check_strat_02_news_blackout, check_strat_03_regime_filter):
+    checks = (
+        check_strat_00_market_hours, check_strat_01_session_filter,
+        check_strat_02_news_blackout, check_strat_03_regime_filter,
+    )
+    for check in checks:
         passed, reason, _ = check(ctx)
         if not passed:
             return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)

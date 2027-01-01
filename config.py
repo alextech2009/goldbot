@@ -86,6 +86,10 @@ DEFAULTS = {
     "strategy_pa_filter_sluggish_day": True,
     "strategy_pa_filter_choppy_day": True,
     "strategy_pa_strong_day_min_conf": 75.0,
+    # BTC/USD is one of the few symbols that genuinely never closes; every
+    # other symbol is treated as closed for the weekend regardless of the
+    # session window's time-of-day (see check_strat_00_market_hours).
+    "strategy_allow_btc_weekend_trading": True,
     # --- Execution (FR-EXEC)
     "exec_magic_number": 20260001,  # FR-EXEC-02
     "exec_breakeven_r": 1.0,  # FR-EXEC-03

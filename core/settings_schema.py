@@ -81,6 +81,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("strategy_news_confidence_min_pct", "Min AI confidence to follow news bias", "Required AI confidence before news bias can tilt the strategy.", "float", min=0.0, max=100.0),
         SettingField("strategy_news_blackout_minutes_before", "News blackout before (minutes)", "Pause new trades this many minutes before a high-impact event.", "int", min=0),
         SettingField("strategy_news_blackout_minutes_after", "News blackout after (minutes)", "Pause new trades this many minutes after a high-impact event.", "int", min=0),
+        SettingField("strategy_allow_btc_weekend_trading", "Allow BTC/USD weekend trading", "BTC/USD trades 24/7 by default. Turn off to also treat it as closed over the weekend, the same as forex and gold.", "bool"),
     ]),
     SettingGroup("Execution", "How open trades are managed (FR-EXEC).", [
         SettingField("exec_breakeven_r", "Move to breakeven at (R)", "Move the stop to breakeven once a trade reaches this many R.", "float", min=0.1, max=5.0),

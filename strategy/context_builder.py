@@ -20,6 +20,7 @@ _SETTING_KEYS = [
     "tp_reward_mult", "tp_min_r", "news_confidence_min_pct", "sltp_mode",
     "python_only", "pa_filter_strong_day", "pa_filter_reversal_day",
     "pa_filter_sluggish_day", "pa_filter_choppy_day", "pa_strong_day_min_conf",
+    "allow_btc_weekend_trading",
 ]
 
 

@@ -54,6 +54,20 @@ def test_build_context_raises_for_unknown_symbol():
         build_context(client, "NOPE", "buy", 0.1, 1.0)
 
 
+def test_build_context_flags_btc_as_24_7():
+    client = connected_client()
+    seed_candles(symbol="BTCUSDm")
+    ctx = build_context(client, "BTCUSDm", "buy", 0.1, 45000.0)
+    assert ctx.is_24_7 is True
+
+
+def test_build_context_does_not_flag_forex_as_24_7():
+    client = connected_client()
+    seed_candles()
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+    assert ctx.is_24_7 is False
+
+
 def test_build_context_computes_atr_from_candlebar_rows():
     client = connected_client()
     rows = seed_candles()

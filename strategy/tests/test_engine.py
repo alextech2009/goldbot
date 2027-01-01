@@ -9,6 +9,12 @@ WEDNESDAY_IN_SESSION = datetime(2026, 1, 7, 14, 30, tzinfo=UTC)
 WEDNESDAY_BEFORE_SESSION = datetime(2026, 1, 7, 10, 0, tzinfo=UTC)
 WEDNESDAY_PAST_MAX_RUN = datetime(2026, 1, 7, 16, 30, tzinfo=UTC)
 
+FRIDAY_BEFORE_CLOSE = datetime(2026, 1, 2, 20, 0, tzinfo=UTC)
+FRIDAY_AFTER_CLOSE = datetime(2026, 1, 2, 21, 30, tzinfo=UTC)
+SATURDAY = datetime(2026, 1, 3, 12, 0, tzinfo=UTC)
+SUNDAY_BEFORE_OPEN = datetime(2026, 1, 4, 20, 0, tzinfo=UTC)
+SUNDAY_AFTER_OPEN = datetime(2026, 1, 4, 22, 0, tzinfo=UTC)
+
 
 def _candle(close, high=None, low=None, open_=None, time=0):
     return Candle(
@@ -57,6 +63,60 @@ def make_ctx(**overrides):
     }
     base.update(overrides)
     return StrategyContext(**base)
+
+
+# --- check_strat_00_market_hours: real weekend/24-7 detection -------------
+
+def test_market_hours_passes_on_a_weekday_for_forex():
+    assert engine.check_strat_00_market_hours(make_ctx(now=FRIDAY_BEFORE_CLOSE))[0]
+
+
+def test_market_hours_fails_after_the_friday_close_for_forex():
+    ctx = make_ctx(now=FRIDAY_AFTER_CLOSE)
+    assert not engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_market_hours_fails_on_saturday_for_forex():
+    ctx = make_ctx(now=SATURDAY)
+    assert not engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_market_hours_fails_before_the_sunday_open_for_forex():
+    ctx = make_ctx(now=SUNDAY_BEFORE_OPEN)
+    assert not engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_market_hours_passes_after_the_sunday_open_for_forex():
+    assert engine.check_strat_00_market_hours(make_ctx(now=SUNDAY_AFTER_OPEN))[0]
+
+
+def test_market_hours_passes_for_gold_on_saturday_is_still_false():
+    ctx = make_ctx(symbol="XAUUSDm", now=SATURDAY)
+    assert not engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_market_hours_passes_for_btc_on_saturday_by_default():
+    ctx = make_ctx(symbol="BTCUSDm", now=SATURDAY)
+    assert engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_market_hours_fails_for_btc_on_saturday_when_weekend_toggle_is_off():
+    settings = dict(DEFAULT_SETTINGS, allow_btc_weekend_trading=False)
+    ctx = make_ctx(symbol="BTCUSDm", now=SATURDAY, settings=settings)
+    assert not engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_market_hours_session_override_bypasses_the_weekend_check():
+    settings = dict(DEFAULT_SETTINGS, ignore_session_window=True)
+    ctx = make_ctx(now=SATURDAY, settings=settings)
+    assert engine.check_strat_00_market_hours(ctx)[0]
+
+
+def test_evaluate_signal_rejects_a_weekend_forex_trade():
+    ctx = make_ctx(now=SATURDAY)
+    result = engine.evaluate_signal(ctx)
+    assert not result.took_trade
+    assert "weekend" in result.reason.lower()
 
 
 # --- FR-STRAT-01: session filter -------------------------------------------

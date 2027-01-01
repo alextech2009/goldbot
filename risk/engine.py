@@ -87,6 +87,7 @@ class RiskContext:
     live_trading_enabled: bool = False
     news_blackout_active: bool = False
     kill_switch_locked: bool = False
+    is_24_7: bool = False  # BTC/USD: never closes, so FR-RISK-16's weekend-edge guard doesn't apply
     settings: dict = field(default_factory=dict)
 
 
@@ -470,6 +471,9 @@ def check_risk_16_weekend_edges(request: TradeRequest, ctx: RiskContext) -> Rule
     right after the Sunday open, when spreads and gaps are unpredictable.
     Times are evaluated in UTC, the standard reference for forex sessions.
     """
+    if ctx.is_24_7:
+        return RuleResult("FR-RISK-16", True, "BTC/USD trades 24/7 — no weekend edge to avoid.")
+
     now = ctx.now
     if now.tzinfo is not None:
         now = now.astimezone(UTC)

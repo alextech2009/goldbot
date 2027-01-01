@@ -486,6 +486,13 @@ def test_fr_risk_16_passes_later_on_sunday():
     assert result.passed
 
 
+def test_fr_risk_16_is_24_7_never_rejects_even_near_the_friday_close():
+    friday_late = datetime(2026, 1, 9, 21, 30, tzinfo=UTC)
+    ctx = make_context(now=friday_late, is_24_7=True)
+    result = engine.check_risk_16_weekend_edges(make_request(), ctx)
+    assert result.passed
+
+
 # --- FR-RISK-17: balance floor ---------------------------------------------------
 
 def test_fr_risk_17_passes_above_floor():

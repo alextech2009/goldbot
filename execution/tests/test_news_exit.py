@@ -324,6 +324,73 @@ def test_close_all_on_a_signal_linked_trade_resolves_the_signal():
     assert sig.result_r is not None
 
 
+# --- STRAT-JPY-01: intervention-risk spike feeds the same news-exit logic ---
+
+def seed_jpy_intervention_candles():
+    """An H1 uptrend for USD/JPY, then a sharp M15 drop against it inside
+    the current 2-hour pause window — the BoJ-style intervention signal.
+    """
+    h1_bars = []
+    price = 148.0
+    for i in range(250):
+        h1_bars.append(CandleBar(
+            symbol="USDJPYm", timeframe="H1", time=i * 3600,
+            open=price, high=price + 0.05, low=price - 0.05, close=price, volume=10,
+        ))
+        price += 0.01
+    CandleBar.objects.bulk_create(h1_bars)
+
+    base_time = 250 * 3600
+    m15_bars = [
+        CandleBar(
+            symbol="USDJPYm", timeframe="M15", time=base_time + i * 900,
+            open=150.0, high=150.1, low=149.9, close=150.0, volume=5,
+        )
+        for i in range(7)
+    ]
+    m15_bars.append(CandleBar(
+        symbol="USDJPYm", timeframe="M15", time=base_time + 7 * 900,
+        open=150.0, high=150.1, low=140.0, close=140.0, volume=5,  # sharp drop against the uptrend
+    ))
+    CandleBar.objects.bulk_create(m15_bars)
+
+
+def test_jpy_intervention_spike_triggers_news_exit_on_an_open_usdjpy_trade():
+    client = connected_client()
+    trade, _position = make_trade(client, symbol="USDJPYm", open_price=150.000, sl=149.000, volume=0.1)
+    seed_jpy_intervention_candles()
+    client._prices["USDJPYm"] = 150.600  # enough profit to clear nx_min_profit_r
+
+    check_news_exits(client)
+
+    trade.refresh_from_db()
+    assert trade.news_exit_triggered_at is not None
+    assert NewsExitEvent.objects.get(trade=trade).trigger_type == "intervention"
+
+
+def test_no_intervention_spike_does_not_trigger_on_an_open_usdjpy_trade():
+    client = connected_client()
+    trade, _position = make_trade(client, symbol="USDJPYm", open_price=150.000, sl=149.000, volume=0.1)
+    client._prices["USDJPYm"] = 150.500
+
+    check_news_exits(client)
+
+    trade.refresh_from_db()
+    assert trade.news_exit_triggered_at is None
+
+
+def test_jpy_intervention_does_not_affect_other_symbols():
+    client = connected_client()
+    trade, _position = make_trade(client)  # XAUUSDm
+    seed_jpy_intervention_candles()
+    client._prices["XAUUSDm"] = 2650.0  # flat — no other trigger either
+
+    check_news_exits(client)
+
+    trade.refresh_from_db()
+    assert trade.news_exit_triggered_at is None
+
+
 # --- NX-07: proof simulation --------------------------------------------------
 
 def test_simulate_without_news_exit_returns_none_with_no_cached_candles():

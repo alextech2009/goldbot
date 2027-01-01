@@ -229,6 +229,78 @@ def test_strat_04_fails_when_h1_is_flat():
     assert not engine.check_strat_04_trend_agreement(ctx)[0]
 
 
+# --- STRAT-JPY-01: USD/JPY intervention-risk pause --------------------------
+
+JPY_INTERVENTION_SETTINGS = {"jpy_intervention_atr_mult": 2.0, "jpy_intervention_pause_hours": 2.0}
+
+
+def _m15_bars(*moves, base=150.0, time_start=0):
+    """One bar per (open, close) pair in `moves`, each a (delta_open,
+    delta_close) offset from `base` so the bar's own close-open move is
+    exactly what the test wants, independent of _trend_candles' open==close
+    convention.
+    """
+    bars = []
+    for i, (open_, close) in enumerate(moves):
+        bars.append(_candle(close + base, open_=open_ + base, time=time_start + i))
+    return bars
+
+
+def test_jpy_intervention_detects_a_sharp_move_against_an_uptrend():
+    h1_candles = _trend_candles(250, start=100.0, step=1.0)  # H1 uptrend
+    m15_candles = _m15_bars(*([(0, 0)] * 7 + [(0, -10.0)]))  # last bar: sharp drop
+    spike = engine.detect_jpy_intervention_move(h1_candles, m15_candles, JPY_INTERVENTION_SETTINGS)
+    assert spike is not None
+
+
+def test_jpy_intervention_ignores_a_small_move():
+    h1_candles = _trend_candles(250, start=100.0, step=1.0)
+    m15_candles = _m15_bars(*([(0, 0)] * 7 + [(0, -0.3)]))  # well under 2x ATR(H1)
+    assert engine.detect_jpy_intervention_move(h1_candles, m15_candles, JPY_INTERVENTION_SETTINGS) is None
+
+
+def test_jpy_intervention_ignores_a_sharp_move_with_the_trend():
+    h1_candles = _trend_candles(250, start=100.0, step=1.0)  # H1 uptrend
+    m15_candles = _m15_bars(*([(0, 0)] * 7 + [(0, 10.0)]))  # sharp rise, same direction as trend
+    assert engine.detect_jpy_intervention_move(h1_candles, m15_candles, JPY_INTERVENTION_SETTINGS) is None
+
+
+def test_jpy_intervention_ignores_a_flat_h1_trend():
+    flat_h1 = [_candle(100.0, time=i) for i in range(250)]
+    m15_candles = _m15_bars(*([(0, 0)] * 7 + [(0, -10.0)]))
+    assert engine.detect_jpy_intervention_move(flat_h1, m15_candles, JPY_INTERVENTION_SETTINGS) is None
+
+
+def test_jpy_intervention_spike_rolls_out_of_the_pause_window():
+    h1_candles = _trend_candles(250, start=100.0, step=1.0)
+    # 9 bars total; the spike is the oldest one, outside the last 8
+    # (2 hours x 4 M15 bars/hour) the pause window actually scans.
+    m15_candles = _m15_bars(*([(0, -10.0)] + [(0, 0)] * 8))
+    assert engine.detect_jpy_intervention_move(h1_candles, m15_candles, JPY_INTERVENTION_SETTINGS) is None
+
+
+def test_strat_jpy_intervention_pause_fails_on_a_spike():
+    h1_candles = _trend_candles(250, start=100.0, step=1.0)
+    m15_candles = _m15_bars(*([(0, 0)] * 7 + [(0, -10.0)]))
+    settings = dict(DEFAULT_SETTINGS, **JPY_INTERVENTION_SETTINGS)
+    ctx = make_ctx(symbol="USDJPYm", h1_candles=h1_candles, m15_candles=m15_candles, settings=settings)
+    assert not engine.check_strat_jpy_intervention_pause(ctx)[0]
+
+
+def test_strat_jpy_intervention_pause_passes_without_a_spike():
+    h1_candles = _trend_candles(250, start=100.0, step=1.0)
+    m15_candles = _m15_bars(*([(0, 0)] * 8))
+    settings = dict(DEFAULT_SETTINGS, **JPY_INTERVENTION_SETTINGS)
+    ctx = make_ctx(symbol="USDJPYm", h1_candles=h1_candles, m15_candles=m15_candles, settings=settings)
+    assert engine.check_strat_jpy_intervention_pause(ctx)[0]
+
+
+def test_strat_jpy_intervention_pause_does_not_apply_to_other_symbols():
+    settings = dict(DEFAULT_SETTINGS, **JPY_INTERVENTION_SETTINGS)
+    ctx = make_ctx(symbol="EURUSDm", settings=settings)
+    assert engine.check_strat_jpy_intervention_pause(ctx)[0]
+
+
 # --- FR-STRAT-05: news/AI agreement -----------------------------------------
 
 def test_strat_05_auto_passes_with_no_news_bias():

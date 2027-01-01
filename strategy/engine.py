@@ -92,6 +92,66 @@ def check_strat_00_market_hours(ctx):
     return True, "Market is open.", {}
 
 
+def _h1_trend_direction(h1_candles):
+    """The H1-only half of check_strat_04_trend_agreement's EMA50/EMA200
+    trend read (that check also requires M15 agreement; this one doesn't
+    need it), factored out so the JPY intervention check below — and
+    execution's news-exit logic — can reuse it without its own copy.
+    """
+    h1_ema50 = ema(h1_candles, 50)
+    h1_ema200 = ema(h1_candles, 200)
+    if h1_ema50 is None or h1_ema200 is None:
+        return None
+    h1_close = h1_candles[-1].close
+    if h1_ema50 > h1_ema200 and h1_close > h1_ema50:
+        return "buy"
+    if h1_ema50 < h1_ema200 and h1_close < h1_ema50:
+        return "sell"
+    return None
+
+
+def detect_jpy_intervention_move(h1_candles, m15_candles, settings):
+    """STRAT-JPY-01 (a new, narrowly-scoped rule — not in the canonical
+    FR-STRAT list, the same reasoning as risk.engine's RISK-MULTI-01):
+    USD/JPY snapping more than `jpy_intervention_atr_mult` x ATR(H1)
+    against the prevailing H1 trend inside a single M15 bar (15 minutes)
+    is the BoJ-style intervention-risk signal this addon asked for.
+
+    Scans the last `jpy_intervention_pause_hours` worth of M15 bars
+    rather than storing a "paused until" timestamp anywhere — once the
+    spike bar rolls out of that rolling window, the pause lifts on its
+    own, with no separate expiry job needed. Returns the triggering
+    candle, or None.
+    """
+    trend = _h1_trend_direction(h1_candles)
+    if trend is None:
+        return None
+    atr_h1 = atr(h1_candles, period=14)
+    if atr_h1 <= 0:
+        return None
+    atr_mult = settings.get("jpy_intervention_atr_mult", 2.0)
+    pause_hours = settings.get("jpy_intervention_pause_hours", 2.0)
+    bars_in_window = max(1, int(pause_hours * 4))  # 4 M15 bars per hour
+    for candle in m15_candles[-bars_in_window:]:
+        move = candle.close - candle.open
+        against_trend = (trend == "buy" and move < 0) or (trend == "sell" and move > 0)
+        if against_trend and abs(move) > atr_mult * atr_h1:
+            return candle
+    return None
+
+
+def check_strat_jpy_intervention_pause(ctx):
+    """STRAT-JPY-01: pause new USD/JPY trades for a while after a
+    BoJ-style intervention spike (see detect_jpy_intervention_move).
+    Every other symbol auto-passes.
+    """
+    if canonical_symbol(ctx.symbol) != "USDJPY":
+        return True, "Not USD/JPY — the intervention pause doesn't apply.", {}
+    if detect_jpy_intervention_move(ctx.h1_candles, ctx.m15_candles, ctx.settings) is not None:
+        return False, "USD/JPY moved sharply against the trend — pausing new trades for intervention risk.", {}
+    return True, "No intervention-risk spike detected.", {}
+
+
 def check_strat_01_session_filter(ctx):
     """FR-STRAT-01: only consider new trades inside the session window, and
     only within its first `max_run_minutes` — unless the Overview page's
@@ -228,8 +288,9 @@ def check_strat_07_spread_filter(ctx):
 
 def evaluate_signal(ctx) -> SignalResult:
     checks = (
-        check_strat_00_market_hours, check_strat_01_session_filter,
-        check_strat_02_news_blackout, check_strat_03_regime_filter,
+        check_strat_00_market_hours, check_strat_jpy_intervention_pause,
+        check_strat_01_session_filter, check_strat_02_news_blackout,
+        check_strat_03_regime_filter,
     )
     for check in checks:
         passed, reason, _ = check(ctx)

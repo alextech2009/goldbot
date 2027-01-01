@@ -27,6 +27,7 @@ from news.symbols import canonical_symbol
 from signals.alerts import notify_signal_event
 from signals.models import SignalEvent
 from signals.resolution import compute_result_r_and_usd
+from strategy.engine import detect_jpy_intervention_move
 
 _OPPOSING_DIRECTION = {"buy": "bearish", "sell": "bullish"}
 
@@ -77,9 +78,34 @@ def _sentiment_flip_trigger(canonical, direction, now, settings):
     return None
 
 
+def _jpy_intervention_trigger(canonical, symbol):
+    """STRAT-JPY-01's pause also applies here (NX's own extension, not a
+    canonical NX-* item): a USD/JPY intervention-risk spike feeds into the
+    same news-exit handling as any other trigger, on whichever open
+    USD/JPY trade(s) exist, regardless of their direction.
+    """
+    if canonical != "USDJPY":
+        return None
+    jpy_settings = {
+        "jpy_intervention_atr_mult": get_setting("strategy_jpy_intervention_atr_mult"),
+        "jpy_intervention_pause_hours": get_setting("strategy_jpy_intervention_pause_hours"),
+    }
+    h1_candles = list(CandleBar.objects.filter(symbol=symbol, timeframe="H1").order_by("-time")[:250])
+    h1_candles.reverse()
+    m15_candles = list(CandleBar.objects.filter(symbol=symbol, timeframe="M15").order_by("-time")[:50])
+    m15_candles.reverse()
+    if not h1_candles or not m15_candles:
+        return None
+    spike = detect_jpy_intervention_move(h1_candles, m15_candles, jpy_settings)
+    if spike is None:
+        return None
+    return "intervention", "USD/JPY moved sharply against the trend — BoJ-style intervention risk."
+
+
 def find_trigger(symbol: str, direction: str, now, settings: dict):
     """Returns (trigger_type, detail) for the first matching trigger, or
-    None — scheduled events checked first (NX-04).
+    None — scheduled events checked first (NX-04), then the USD/JPY
+    intervention-risk spike (which isn't part of NX-04's own ordering).
     """
     canonical = canonical_symbol(symbol)
     if canonical is None:
@@ -88,6 +114,7 @@ def find_trigger(symbol: str, direction: str, now, settings: dict):
         (_scheduled_event_trigger, (canonical, now, settings)),
         (_breaking_news_trigger, (canonical, direction, settings)),
         (_sentiment_flip_trigger, (canonical, direction, now, settings)),
+        (_jpy_intervention_trigger, (canonical, symbol)),
     ):
         result = finder(*args)
         if result:

@@ -21,6 +21,7 @@ _SETTING_KEYS = [
     "python_only", "pa_filter_strong_day", "pa_filter_reversal_day",
     "pa_filter_sluggish_day", "pa_filter_choppy_day", "pa_strong_day_min_conf",
     "allow_btc_weekend_trading",
+    "jpy_intervention_atr_mult", "jpy_intervention_pause_hours",
 ]
 
 

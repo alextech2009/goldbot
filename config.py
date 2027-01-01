@@ -93,6 +93,10 @@ DEFAULTS = {
     # other symbol is treated as closed for the weekend regardless of the
     # session window's time-of-day (see check_strat_00_market_hours).
     "strategy_allow_btc_weekend_trading": True,
+    # STRAT-JPY-01: BoJ-style intervention-risk pause for USD/JPY only
+    # (see check_strat_jpy_intervention_pause / detect_jpy_intervention_move).
+    "strategy_jpy_intervention_atr_mult": 2.0,
+    "strategy_jpy_intervention_pause_hours": 2.0,
     # --- Execution (FR-EXEC)
     "exec_magic_number": 20260001,  # FR-EXEC-02
     "exec_breakeven_r": 1.0,  # FR-EXEC-03

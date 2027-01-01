@@ -83,6 +83,8 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("strategy_news_blackout_minutes_before", "News blackout before (minutes)", "Pause new trades this many minutes before a high-impact event.", "int", min=0),
         SettingField("strategy_news_blackout_minutes_after", "News blackout after (minutes)", "Pause new trades this many minutes after a high-impact event.", "int", min=0),
         SettingField("strategy_allow_btc_weekend_trading", "Allow BTC/USD weekend trading", "BTC/USD trades 24/7 by default. Turn off to also treat it as closed over the weekend, the same as forex and gold.", "bool"),
+        SettingField("strategy_jpy_intervention_atr_mult", "USD/JPY intervention-risk ATR multiple", "A USD/JPY move bigger than this many x ATR(H1), against the trend, inside one 15-minute bar is treated as BoJ-style intervention risk.", "float", min=0.5, max=10.0),
+        SettingField("strategy_jpy_intervention_pause_hours", "USD/JPY intervention-risk pause (hours)", "How long new USD/JPY trades stay paused after an intervention-risk spike.", "float", min=0.25, max=24.0),
     ]),
     SettingGroup("Execution", "How open trades are managed (FR-EXEC).", [
         SettingField("exec_breakeven_r", "Move to breakeven at (R)", "Move the stop to breakeven once a trade reaches this many R.", "float", min=0.1, max=5.0),

@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -649,3 +650,107 @@ def test_evaluate_signal_skips_when_sluggish_target_is_too_close():
 
     assert result.direction is None
     assert result.pa_context["filter_blocked"] == "sluggish_day"
+
+
+# --- _trend_agreement_for_direction: explicit-side trend check -------------
+
+def test_trend_agreement_for_direction_passes_for_the_agreed_side():
+    ctx = make_ctx(h1_candles=_trend_candles(250), m15_candles=_trend_candles(60))
+    passed, reason, data = engine._trend_agreement_for_direction(ctx, "buy")
+    assert passed, reason
+    assert data["h1_direction"] == "buy"
+
+
+def test_trend_agreement_for_direction_fails_for_the_opposite_side():
+    ctx = make_ctx(h1_candles=_trend_candles(250), m15_candles=_trend_candles(60))
+    passed, reason, _data = engine._trend_agreement_for_direction(ctx, "sell")
+    assert not passed
+    assert "buy" in reason and "sell" in reason
+
+
+def test_trend_agreement_for_direction_fails_both_sides_when_trend_disagrees():
+    ctx = make_ctx(
+        h1_candles=_trend_candles(250, start=300.0, step=-1.0),  # H1 downtrend
+        m15_candles=_trend_candles(60, start=100.0, step=1.0),  # M15 uptrend
+    )
+    buy_passed, _r1, _d1 = engine._trend_agreement_for_direction(ctx, "buy")
+    sell_passed, _r2, _d2 = engine._trend_agreement_for_direction(ctx, "sell")
+    assert not buy_passed
+    assert not sell_passed
+
+
+def test_trend_agreement_for_direction_fails_with_insufficient_history():
+    ctx = make_ctx(h1_candles=_trend_candles(10), m15_candles=_trend_candles(10))
+    passed, reason, _data = engine._trend_agreement_for_direction(ctx, "buy")
+    assert not passed
+    assert "not enough" in reason.lower()
+
+
+# --- evaluate_direction_verbose: every check runs, nothing short-circuits --
+
+def _all_checks_passing_patches():
+    return (
+        patch.object(engine, "check_strat_00_market_hours", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_jpy_intervention_pause", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_01_session_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_02_news_blackout", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_03_regime_filter", return_value=(True, "ok", {})),
+        patch.object(engine, "_trend_agreement_for_direction", return_value=(True, "ok", {"h1_direction": "buy"})),
+        patch.object(engine, "check_strat_recent_momentum", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_05_news_agreement", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_06_entry_trigger", return_value=(True, "ok", {})),
+        patch.object(engine, "check_strat_07_spread_filter", return_value=(True, "ok", {})),
+    )
+
+
+def test_evaluate_direction_verbose_runs_every_check_even_after_a_failure():
+    patches = _all_checks_passing_patches()
+    with (
+        patches[0], patches[1],
+        patch.object(engine, "check_strat_01_session_filter", return_value=(False, "outside session", {})),
+        patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9],
+    ):
+        ctx = make_ctx(m15_candles=_pullback_m15_candles())
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+
+    by_id = {r.rule_id: r for r in results}
+    assert not by_id["STRAT-01"].passed
+    # Every later check still ran and passed — no short-circuit.
+    assert by_id["STRAT-07"].passed
+    assert by_id["STRAT-06"].passed
+    assert "STRAT-RR" in by_id
+
+
+def test_evaluate_direction_verbose_includes_a_reward_risk_item():
+    with ExitStack() as stack:
+        for p in _all_checks_passing_patches():
+            stack.enter_context(p)
+        ctx = make_ctx(m15_candles=_pullback_m15_candles())
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    rr = next(r for r in results if r.rule_id == "STRAT-RR")
+    assert rr.passed
+    assert rr.data["r_multiple"] >= rr.data["min_r"]
+
+
+def test_evaluate_direction_verbose_reward_risk_fails_below_the_minimum():
+    with ExitStack() as stack:
+        for p in _all_checks_passing_patches():
+            stack.enter_context(p)
+        ctx = make_ctx(
+            m15_candles=_pullback_m15_candles(),
+            settings={**DEFAULT_SETTINGS, "tp_reward_mult": 1.0, "tp_min_r": 1.5},
+        )
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    rr = next(r for r in results if r.rule_id == "STRAT-RR")
+    assert not rr.passed
+
+
+def test_evaluate_direction_verbose_reward_risk_fails_without_enough_atr_history():
+    with ExitStack() as stack:
+        for p in _all_checks_passing_patches():
+            stack.enter_context(p)
+        ctx = make_ctx(m15_candles=[])
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    rr = next(r for r in results if r.rule_id == "STRAT-RR")
+    assert not rr.passed
+    assert "stop loss" in rr.reason.lower()

@@ -184,7 +184,10 @@ def check_strat_03_regime_filter(ctx):
     adx_value = adx(ctx.m15_candles, period=14)
     adx_min = ctx.settings.get("adx_min", 20.0)
     if adx_value < adx_min:
-        return False, f"ADX {adx_value:.1f} is below the {adx_min:.0f} trend-strength minimum.", {}
+        return (
+            False, f"ADX {adx_value:.1f} is below the {adx_min:.0f} trend-strength minimum.",
+            {"adx": adx_value, "adx_min": adx_min},
+        )
 
     series = atr_series(ctx.m15_candles, period=14)
     if not series:
@@ -195,7 +198,10 @@ def check_strat_03_regime_filter(ctx):
     lo = ctx.settings.get("atr_percentile_min", 20.0)
     hi = ctx.settings.get("atr_percentile_max", 90.0)
     if not (lo <= pct <= hi):
-        return False, f"ATR is at the {pct:.0f}th percentile of its last 100 bars, outside {lo:.0f}-{hi:.0f}%.", {}
+        return (
+            False, f"ATR is at the {pct:.0f}th percentile of its last 100 bars, outside {lo:.0f}-{hi:.0f}%.",
+            {"adx": adx_value, "atr_percentile": pct, "atr_percentile_min": lo, "atr_percentile_max": hi},
+        )
 
     return True, "Market regime OK.", {"adx": adx_value, "atr_percentile": pct}
 
@@ -229,6 +235,44 @@ def check_strat_04_trend_agreement(ctx):
     return True, f"H1 and M15 trend agree: {h1_direction}.", {"direction": h1_direction}
 
 
+def _trend_agreement_for_direction(ctx, direction: str):
+    """The same H1/M15 EMA read as check_strat_04_trend_agreement, but
+    checked against an explicit `direction` rather than letting the trend
+    pick one — needed to preview/explain a *specific* side (the opposite
+    side, or whichever side a manual trade tried) without touching that
+    function's own return shape, which the real automated path still
+    relies on untouched.
+    """
+    h1_ema50 = ema(ctx.h1_candles, 50)
+    h1_ema200 = ema(ctx.h1_candles, 200)
+    m15_ema20 = ema(ctx.m15_candles, 20)
+    m15_ema50 = ema(ctx.m15_candles, 50)
+    if None in (h1_ema50, h1_ema200, m15_ema20, m15_ema50):
+        return False, "Not enough candle history to determine trend.", {}
+
+    h1_close = ctx.h1_candles[-1].close
+    if h1_ema50 > h1_ema200 and h1_close > h1_ema50:
+        h1_direction = "buy"
+    elif h1_ema50 < h1_ema200 and h1_close < h1_ema50:
+        h1_direction = "sell"
+    else:
+        h1_direction = None
+
+    if m15_ema20 > m15_ema50:
+        m15_direction = "buy"
+    elif m15_ema20 < m15_ema50:
+        m15_direction = "sell"
+    else:
+        m15_direction = None
+
+    data = {"h1_direction": h1_direction, "m15_direction": m15_direction}
+    if h1_direction is None or h1_direction != m15_direction:
+        return False, "H1 and M15 trend don't agree.", data
+    if h1_direction != direction:
+        return False, f"H1 and M15 trend agree on {h1_direction}, not {direction}.", data
+    return True, f"H1 and M15 trend agree: {h1_direction}.", data
+
+
 def check_strat_recent_momentum(ctx, direction):
     """Optional, off by default (`recent_momentum_check_enabled`): catches a
     sharp move in the last 10 minutes (the last two M5 candles) against the
@@ -249,12 +293,13 @@ def check_strat_recent_momentum(ctx, direction):
 
     recent_move = ctx.m5_candles[-1].close - ctx.m5_candles[-3].close
     threshold = ctx.settings.get("recent_momentum_atr_mult", 0.5) * atr_m5
+    data = {"recent_move": recent_move, "threshold": threshold, "atr_m5": atr_m5}
 
     if direction == "buy" and recent_move < -threshold:
-        return False, "The last 10 minutes moved sharply against this buy.", {}
+        return False, "The last 10 minutes moved sharply against this buy.", data
     if direction == "sell" and recent_move > threshold:
-        return False, "The last 10 minutes moved sharply against this sell.", {}
-    return True, "Recent 10-minute momentum doesn't contradict the trend.", {}
+        return False, "The last 10 minutes moved sharply against this sell.", data
+    return True, "Recent 10-minute momentum doesn't contradict the trend.", data
 
 
 def check_strat_05_news_agreement(ctx, direction):
@@ -266,9 +311,13 @@ def check_strat_05_news_agreement(ctx, direction):
     if ctx.news_bias != direction:
         return False, "News/AI bias disagrees with the trend.", {}
     min_confidence = ctx.settings.get("news_confidence_min_pct", 60.0)
-    if (ctx.news_confidence_pct or 0.0) < min_confidence:
-        return False, "News/AI confidence is below the minimum.", {}
-    return True, "News/AI agrees with the trend.", {}
+    confidence = ctx.news_confidence_pct or 0.0
+    if confidence < min_confidence:
+        return (
+            False, f"News/AI confidence {confidence:.0f}% is below the {min_confidence:.0f}% minimum.",
+            {"confidence_pct": confidence, "min_confidence_pct": min_confidence},
+        )
+    return True, "News/AI agrees with the trend.", {"confidence_pct": confidence, "min_confidence_pct": min_confidence}
 
 
 def check_strat_06_entry_trigger(ctx, direction):
@@ -287,14 +336,18 @@ def check_strat_06_entry_trigger(ctx, direction):
     overbought = ctx.settings.get("rsi_overbought", 75.0)
     oversold = ctx.settings.get("rsi_oversold", 25.0)
     if direction == "buy" and rsi_m15 > overbought:
-        return False, f"RSI {rsi_m15:.0f} is overbought.", {}
+        return False, f"RSI {rsi_m15:.0f} is overbought.", {"rsi": rsi_m15, "rsi_limit": overbought}
     if direction == "sell" and rsi_m15 < oversold:
-        return False, f"RSI {rsi_m15:.0f} is oversold.", {}
+        return False, f"RSI {rsi_m15:.0f} is oversold.", {"rsi": rsi_m15, "rsi_limit": oversold}
 
     last_m15 = ctx.m15_candles[-1]
     touch_distance = ctx.settings.get("pullback_atr_mult", 0.3) * atr_m15
-    if abs(last_m15.close - m15_ema20) > touch_distance:
-        return False, "Price hasn't pulled back to the M15 EMA20 yet.", {}
+    distance = abs(last_m15.close - m15_ema20)
+    if distance > touch_distance:
+        return (
+            False, "Price hasn't pulled back to the M15 EMA20 yet.",
+            {"distance": distance, "touch_distance": touch_distance},
+        )
 
     if not ctx.m5_candles:
         return False, "Not enough M5 history to confirm the entry candle.", {}
@@ -310,8 +363,62 @@ def check_strat_07_spread_filter(ctx):
     """FR-STRAT-07: no entry if the spread is above the per-symbol maximum."""
     max_points = ctx.settings.get("spread_max_points", {}).get(ctx.symbol)
     if max_points is not None and ctx.spread_points > max_points:
-        return False, f"Spread {ctx.spread_points:.0f} points exceeds the {max_points}-point limit.", {}
-    return True, "Spread within limit.", {}
+        return (
+            False, f"Spread {ctx.spread_points:.0f} points exceeds the {max_points}-point limit.",
+            {"spread_points": ctx.spread_points, "max_points": max_points},
+        )
+    return True, "Spread within limit.", {"spread_points": ctx.spread_points, "max_points": max_points}
+
+
+@dataclass
+class CheckResult:
+    """One line of "why," for explanation/scoring use only — never part of
+    the real gating path, which keeps short-circuiting exactly as before.
+    """
+
+    rule_id: str
+    label: str
+    passed: bool
+    reason: str
+    data: dict
+
+
+def evaluate_direction_verbose(ctx, direction: str) -> list[CheckResult]:
+    """Runs every strategy check for an explicit `direction`, without
+    stopping at the first failure — for "why wasn't this published,"
+    "check both sides," the Trader-checklist score, and near-miss
+    detection. Never used to decide whether to actually place a trade;
+    `evaluate_signal` (the real, short-circuiting gate) is untouched.
+    """
+    results = [
+        CheckResult("STRAT-00", "Market hours", *check_strat_00_market_hours(ctx)),
+        CheckResult("STRAT-JPY", "Intervention-risk pause", *check_strat_jpy_intervention_pause(ctx)),
+        CheckResult("STRAT-01", "Trading session", *check_strat_01_session_filter(ctx)),
+        CheckResult("STRAT-02", "News blackout", *check_strat_02_news_blackout(ctx)),
+        CheckResult("STRAT-03", "Market regime (ADX/ATR)", *check_strat_03_regime_filter(ctx)),
+        CheckResult("STRAT-04", "H1/M15 trend agreement", *_trend_agreement_for_direction(ctx, direction)),
+        CheckResult("STRAT-MOM", "Recent momentum", *check_strat_recent_momentum(ctx, direction)),
+        CheckResult("STRAT-05", "News/AI agreement", *check_strat_05_news_agreement(ctx, direction)),
+        CheckResult("STRAT-06", "Entry trigger (pullback)", *check_strat_06_entry_trigger(ctx, direction)),
+        CheckResult("STRAT-07", "Spread", *check_strat_07_spread_filter(ctx)),
+    ]
+    pa_passed, pa_reason, pa_blocked_by = check_direction_filters(ctx, direction)
+    results.append(CheckResult("STRAT-PA", "Price-action day filter", pa_passed, pa_reason, {"blocked_by": pa_blocked_by}))
+
+    entry_price = ctx.ask if direction == "buy" else ctx.bid
+    sl, tp, _note = resolve_sl_tp(ctx, direction, entry_price)
+    if sl is None:
+        results.append(CheckResult("STRAT-RR", "Reward:risk", False, "Not enough ATR history to size a stop loss.", {}))
+    else:
+        risk = abs(entry_price - sl)
+        reward = abs(tp - entry_price)
+        r_multiple = reward / risk if risk > 0 else 0.0
+        min_r = ctx.settings.get("tp_min_r", 1.5)
+        passed = r_multiple >= min_r
+        reason = f"Reward:risk {r_multiple:.2f} {'meets' if passed else 'is below'} the {min_r:.1f} minimum."
+        results.append(CheckResult("STRAT-RR", "Reward:risk", passed, reason, {"r_multiple": r_multiple, "min_r": min_r}))
+
+    return results
 
 
 def evaluate_signal(ctx) -> SignalResult:

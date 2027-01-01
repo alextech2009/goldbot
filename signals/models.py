@@ -29,6 +29,18 @@ MODE_CHOICES = [
     ("both", "Both"),
 ]
 
+# Where a Signal row came from, for separate tracking (the "suggestion"
+# feature's win-rate-by-source breakdown). "pipeline" is the default —
+# every row created before this field existed reads as "pipeline" too,
+# preserving today's stats unchanged.
+SOURCE_CHOICES = [
+    ("pipeline", "Automatic pipeline"),
+    ("manual_generate", "Manual Generate signal"),
+    ("block_suggestion", "Block suggestion"),
+    ("momentum_filter_block", "Momentum filter block"),
+    ("manual_override", "Manual override (Place anyway)"),
+]
+
 
 class Signal(models.Model):
     """A published trading idea (SIG-03/04/05) — distinct from
@@ -88,6 +100,24 @@ class Signal(models.Model):
     result_usd = models.FloatField(null=True, blank=True)
     max_favorable_price = models.FloatField(null=True, blank=True)
     max_adverse_price = models.FloatField(null=True, blank=True)
+
+    # Suggestion feature (message-2 scoring): which mechanism created this
+    # row, and a snapshot of the four 0-100% scores plus their overall
+    # weighted average at creation time — never re-evaluated live, the
+    # same "snapshot, not live" convention risk_status already follows.
+    # `checklist_score_pct`/`news_score_pct` are always computable;
+    # `maths_score_pct` is None until this feature's own history has at
+    # least 30 matching past signals (see signals/history_score.py).
+    source = models.CharField(max_length=25, choices=SOURCE_CHOICES, default="pipeline", db_index=True)
+    checklist_score_pct = models.FloatField(null=True, blank=True)
+    maths_score_pct = models.FloatField(null=True, blank=True)
+    news_score_pct = models.FloatField(null=True, blank=True)
+    overall_score_pct = models.FloatField(null=True, blank=True)
+    # The maths-score bucket key (session/ADX band), captured at creation
+    # time so later signals can be matched against it without recomputing
+    # history from scratch each time.
+    adx_at_creation = models.FloatField(null=True, blank=True)
+    session_label = models.CharField(max_length=30, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

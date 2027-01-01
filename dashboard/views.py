@@ -802,7 +802,7 @@ class SettingsView(LoginRequiredMixin, View):
         "Analysis & backtesting": "general",
         "Broker connection": "broker", "Session & security": "broker",
         "Strategy": "strategy", "Execution": "strategy", "Risk": "strategy",
-        "Signals": "strategy", "News exit": "strategy", "Signal alerts": "strategy",
+        "Signals": "strategy", "Signal scoring": "strategy", "News exit": "strategy", "Signal alerts": "strategy",
         "News & AI": "ai_news", "Claude Code (personal)": "ai_news",
         "AI routing, budget & web search": "ai_news",
         "Updates & diagnostics": "system",

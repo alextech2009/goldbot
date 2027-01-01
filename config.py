@@ -134,6 +134,10 @@ DEFAULTS = {
     "sig_min_reward_risk_blended": 1.5,  # section 11
     "sig_watchlist_for_low_confidence": False,  # section 11
     "sig_price_moved_atr_mult": 0.3,  # SIG-25: re-check "Take this trade" if price moved this many ATR
+    "sig_score_ai_weight": 30.0,
+    "sig_score_maths_weight": 30.0,
+    "sig_score_checklist_weight": 25.0,
+    "sig_score_news_weight": 15.0,
     # --- News exit (NX). Protects open profit from adverse news; every
     # close/SL change still goes through the normal order path (NX-06).
     "nx_enabled": True,  # NX section 9

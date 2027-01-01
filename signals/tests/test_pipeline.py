@@ -11,9 +11,27 @@ from mt5.mock_client import MockMT5Client
 from priceaction.models import PriceActionSnapshot
 from signals.models import Signal, SignalEvent, SignalTarget
 from signals.pipeline import publish_signal_from_pipeline
+from strategy.context import StrategyContext
 from strategy.engine import SignalResult
 
 pytestmark = pytest.mark.django_db
+
+_CTX_SETTINGS = {
+    "session_start": "00:00", "session_end": "23:59", "max_run_minutes": 1440,
+    "adx_min": 20.0, "atr_percentile_min": 20.0, "atr_percentile_max": 90.0,
+    "pullback_atr_mult": 0.3, "rsi_overbought": 75.0, "rsi_oversold": 25.0,
+    "news_confidence_min_pct": 60.0, "spread_max_points": {},
+    "tp_min_r": 1.5, "recent_momentum_check_enabled": False,
+}
+
+
+def _ctx(symbol="EURUSDm", now=None):
+    now = now or timezone.now()
+    return StrategyContext(
+        symbol=symbol, now=now, bid=1.0500, ask=1.0501, spread_points=10.0, point=0.00001,
+        h1_candles=[], m15_candles=[], m5_candles=[],
+        news_blackout_active=False, news_bias=None, news_confidence_pct=None, settings=_CTX_SETTINGS,
+    )
 
 
 class BiggerBalanceClient(MockMT5Client):
@@ -293,3 +311,38 @@ def test_too_small_to_split_collapses_to_single_target_and_says_so():
     assert created is not None
     assert SignalTarget.objects.filter(signal=created).count() == 1
     assert "single target" in created.reason
+
+
+def test_source_defaults_to_pipeline_and_can_be_overridden():
+    client = connected_client()
+    seed_analysis_cache()
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created.source == "pipeline"
+
+    seed_analysis_cache(symbol="XAUUSDm")
+    second = buy_signal(symbol="XAUUSDm", entry_price=2650.0, sl_price=2640.0, tp_price=2670.0)
+    created_override = publish_signal_from_pipeline(
+        client, second, 75.0, "gemini", mode="signals_only", source="manual_generate",
+    )
+    assert created_override.source == "manual_generate"
+
+
+def test_scores_are_unavailable_without_a_context():
+    client = connected_client()
+    seed_analysis_cache()
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created.checklist_score_pct is None
+    assert created.adx_at_creation is None
+    assert created.session_label != ""
+
+
+def test_checklist_score_is_computed_when_a_context_is_given():
+    client = connected_client()
+    seed_analysis_cache()
+    created = publish_signal_from_pipeline(
+        client, buy_signal(), 75.0, "gemini", mode="signals_only", ctx=_ctx(),
+    )
+    assert created.checklist_score_pct is not None
+    assert 0.0 <= created.checklist_score_pct <= 100.0
+    assert created.adx_at_creation is not None
+    assert created.overall_score_pct is not None

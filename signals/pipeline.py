@@ -28,9 +28,17 @@ from signals.combined_risk import (
     has_conflicting_active_signal,
     signals_published_today_count,
 )
+from signals.history_score import adx_band, maths_score, session_label
 from signals.models import Signal, SignalEvent, SignalTarget
+from signals.scoring import overall_score
+from signals.stats import _confidence_band_label
 from signals.targets import pick_target_prices, split_volume
+from strategy.engine import evaluate_direction_verbose
 from strategy.models import Signal as StrategyDecisionLog
+
+_SCORE_WEIGHT_KEYS = (
+    "sig_score_ai_weight", "sig_score_maths_weight", "sig_score_checklist_weight", "sig_score_news_weight",
+)
 
 _TARGET_SETTINGS_KEYS = (
     "sig_max_targets", "sig_target2_min_r", "sig_target3_min_r", "sig_min_net_r_after_spread",
@@ -66,11 +74,49 @@ def _already_published_recently(symbol: str, direction: str, *, now, window_minu
     return Signal.objects.filter(symbol=symbol, direction=direction, created_at__gte=window_start).exists()
 
 
+def _compute_scores(ctx, signal, *, confidence, news_score, now):
+    """The four 0-100% scores (message-2 item 3) plus the weighted
+    overall, snapshotted at publish time. Never gates publishing —
+    scoring runs after every real pass/fail decision above, purely to
+    describe what was found. `ctx` is optional: without it (a caller that
+    doesn't have a StrategyContext handy) the checklist/maths scores are
+    left unavailable rather than guessed, and the overall score is still
+    computed from whichever of the four are available.
+    """
+    checklist_pct = None
+    adx_value = None
+    if ctx is not None:
+        checklist_results = evaluate_direction_verbose(ctx, signal.direction)
+        checklist_pct = sum(1 for c in checklist_results if c.passed) / len(checklist_results) * 100.0
+        adx_value = next((c.data.get("adx") for c in checklist_results if c.rule_id == "STRAT-03"), None)
+
+    session = session_label(now)
+    confidence_band = _confidence_band_label(confidence)
+    prev_day_type = (signal.pa_context or {}).get("prev_day_type")
+    maths_pct = maths_score(
+        signal.symbol, signal.direction, session=session, adx_band_label=adx_band(adx_value),
+        confidence_band_label=confidence_band, prev_day_type=prev_day_type, now=now,
+    )
+    news_pct = (news_score + 100) / 2 if news_score is not None else None
+
+    weights = {key: get_setting(key) for key in _SCORE_WEIGHT_KEYS}
+    overall_pct = overall_score(
+        ai_pct=confidence, maths_pct=maths_pct, checklist_pct=checklist_pct, news_pct=news_pct, weights=weights,
+    )
+    return {
+        "checklist_score_pct": checklist_pct, "maths_score_pct": maths_pct, "news_score_pct": news_pct,
+        "overall_score_pct": overall_pct, "adx_at_creation": adx_value, "session_label": session,
+    }
+
+
 def publish_signal_from_pipeline(
-    mt5_client, signal, confidence, provider, *, mode: str, trade=None, now=None, news_blackout_active=False,
+    mt5_client, signal, confidence, provider, *, mode: str, ctx=None, trade=None, now=None,
+    news_blackout_active=False, source: str = "pipeline",
 ):
     """`signal` is a strategy.engine.SignalResult that already took a
-    trade (`signal.took_trade` is True). Returns the created Signal, or
+    trade (`signal.took_trade` is True). `ctx` is the StrategyContext it
+    was built from — reused (never rebuilt) to score the checklist
+    without a second cache/MT5 lookup. Returns the created Signal, or
     None if nothing was published (every skip reason is still logged to
     the existing strategy decision log, same as a real order's skip
     reasons are).
@@ -185,6 +231,7 @@ def publish_signal_from_pipeline(
     if collapse_note:
         target_prices = target_prices[:1]
     reason = signal.reason + (f" {collapse_note}" if collapse_note else "")
+    scores = _compute_scores(ctx, signal, confidence=confidence, news_score=news_score, now=now)
 
     created = Signal.objects.create(
         symbol=signal.symbol, direction=signal.direction, entry_price=signal.entry_price, sl_price=signal.sl_price,
@@ -192,7 +239,7 @@ def publish_signal_from_pipeline(
         pa_context=signal.pa_context, risk_status=verdict, risk_reason=verdict_reason,
         risk_checks=[{"rule_id": c.rule_id, "passed": c.passed, "message": c.message} for c in result.risk_checks],
         money=result.money, suggested_volume=volume, status=status,
-        expires_at=now + timedelta(minutes=window_minutes), mode=mode, trade=trade,
+        expires_at=now + timedelta(minutes=window_minutes), mode=mode, trade=trade, source=source, **scores,
     )
     for index, (price, lot) in enumerate(zip(target_prices, lots, strict=True), start=1):
         close_pct = (lot / volume * 100.0) if volume else 0.0

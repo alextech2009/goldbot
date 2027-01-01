@@ -204,7 +204,7 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
         trade = _execute_signal(mt5_client, signal, is_manual=is_manual, now=now, news_blackout_active=blackout)
     if not is_manual and mode in ("signals_only", "both"):
         publish_signal_from_pipeline(
-            mt5_client, signal, confidence, provider, mode=mode, trade=trade, now=now,
+            mt5_client, signal, confidence, provider, mode=mode, ctx=strategy_ctx, trade=trade, now=now,
             news_blackout_active=blackout,
         )
     return trade
@@ -265,6 +265,6 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
         entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
     )
     return publish_signal_from_pipeline(
-        mt5_client, signal, confidence, provider, mode="signals_only", trade=None, now=now,
-        news_blackout_active=blackout,
+        mt5_client, signal, confidence, provider, mode="signals_only", ctx=strategy_ctx, trade=None, now=now,
+        news_blackout_active=blackout, source="manual_generate",
     )

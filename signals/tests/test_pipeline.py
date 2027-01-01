@@ -1,9 +1,11 @@
+from datetime import timedelta
+
 import pytest
 from django.utils import timezone
 
 from core.models import AccountSnapshot, Tick
 from core.settings_store import set_setting
-from marketdata.models import SymbolSpec
+from marketdata.models import CandleBar, SymbolSpec
 from mt5.mock_client import MockMT5Client
 from priceaction.models import PriceActionSnapshot
 from signals.models import Signal, SignalEvent, SignalTarget
@@ -48,6 +50,23 @@ def seed_analysis_cache(symbol="EURUSDm"):
         },
     )
     Tick.objects.create(symbol=symbol, bid=1.0500, ask=1.0501)
+
+
+def seed_small_atr_candles(symbol="EURUSDm", timeframe="M15", count=20):
+    """Mirrors execution.tests.test_pipeline's helper — without any cached
+    candles, FR-RISK-05 ("not enough price history to compute ATR") always
+    fails closed, which would make every verdict RED regardless of the
+    scenario under test.
+    """
+    base_time = 1_700_000_000
+    rows = [
+        CandleBar(
+            symbol=symbol, timeframe=timeframe, time=base_time + i * 900,
+            open=1.05, high=1.0505, low=1.0495, close=1.0502, volume=10,
+        )
+        for i in range(count)
+    ]
+    CandleBar.objects.bulk_create(rows)
 
 
 def buy_signal(**overrides):
@@ -97,14 +116,92 @@ def test_duplicate_same_symbol_and_direction_within_window_is_skipped():
     assert Signal.objects.count() == 1
 
 
-def test_different_direction_is_not_blocked_by_the_duplicate_guard():
+def test_different_direction_on_same_symbol_is_blocked_as_hedging():
+    # SIG-14 superseded the old duplicate-only guard: while an active signal
+    # exists for a symbol, an opposite-direction signal on that symbol is
+    # now blocked as hedging, not just as a same-direction duplicate.
     client = connected_client()
     seed_analysis_cache()
-    publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    Signal.objects.create(
+        symbol="EURUSDm", direction="buy", entry_price=1.0500, sl_price=1.0490,
+        risk_status="GREEN", risk_reason="", status="active", suggested_volume=0.01,
+        expires_at=timezone.now() + timedelta(minutes=60), mode="signals_only",
+    )
     sell = buy_signal(direction="sell", entry_price=1.0500, sl_price=1.0510, tp_price=1.0485)
+    second = publish_signal_from_pipeline(client, sell, 75.0, "gemini", mode="signals_only")
+    assert second is None
+    assert Signal.objects.count() == 1
+
+
+def test_different_direction_on_a_different_symbol_is_not_blocked():
+    client = connected_client()
+    seed_analysis_cache("EURUSDm")
+    seed_analysis_cache("XAUUSDm")
+    publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    sell = buy_signal(symbol="XAUUSDm", direction="sell", entry_price=2650.0, sl_price=2655.0, tp_price=2640.0)
     second = publish_signal_from_pipeline(client, sell, 75.0, "gemini", mode="signals_only")
     assert second is not None
     assert Signal.objects.count() == 2
+
+
+def _make_active_signal(symbol, direction):
+    Signal.objects.create(
+        symbol=symbol, direction=direction, entry_price=1.0, sl_price=0.99,
+        risk_status="GREEN", risk_reason="", status="active", suggested_volume=0.01,
+        expires_at=timezone.now() + timedelta(minutes=60), mode="signals_only",
+    )
+
+
+# --- several-signals-at-once (SIG-13/14/15) ---------------------------------
+
+def test_max_active_signals_cap_blocks_a_new_publish():
+    client = connected_client()
+    seed_analysis_cache()
+    set_setting("sig_max_active", 1)
+    _make_active_signal("XAUUSDm", "buy")
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created is None
+    assert Signal.objects.count() == 1
+
+
+def test_max_per_day_cap_blocks_a_new_publish():
+    client = connected_client()
+    seed_analysis_cache()
+    set_setting("sig_max_per_day", 1)
+    publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    sell = buy_signal(symbol="XAUUSDm", direction="sell", entry_price=2650.0, sl_price=2655.0, tp_price=2640.0)
+    second = publish_signal_from_pipeline(client, sell, 75.0, "gemini", mode="signals_only")
+    assert second is None
+    assert Signal.objects.count() == 1
+
+
+def test_combined_risk_softens_a_clean_verdict_to_amber_without_blocking_creation():
+    client = connected_client()
+    seed_analysis_cache()
+    seed_small_atr_candles()
+    # A smaller risk-per-trade % keeps the sized volume's margin usage
+    # comfortably under FR-RISK-13's ceiling, so the only thing standing
+    # between this signal and a clean verdict is the combined-risk check.
+    set_setting("risk_max_risk_pct", 1.0)
+    # A tiny combined-risk multiplier makes even a single signal's own $
+    # risk exceed the combined limit, forcing the AMBER override.
+    set_setting("sig_combined_risk_mult", 0.0)
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created is not None
+    assert created.risk_status == "AMBER"
+    assert "combined risk" in created.risk_reason.lower()
+    assert created.status == "active"
+
+
+def test_combined_risk_never_overrides_an_existing_red_verdict():
+    client = connected_client()
+    seed_analysis_cache()
+    set_setting("risk_kill_switch_locked", True)
+    set_setting("sig_combined_risk_mult", 0.0)
+    created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only")
+    assert created is not None
+    assert created.risk_status == "RED"
+    assert created.status == "rejected"
 
 
 def test_sizing_failure_skips_cleanly():

@@ -22,6 +22,12 @@ from news.symbols import canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from risk.context_builder import load_settings as load_risk_settings
 from risk.engine import risk_budget_usd
+from signals.combined_risk import (
+    active_signal_count,
+    apply_combined_risk_check,
+    has_conflicting_active_signal,
+    signals_published_today_count,
+)
 from signals.models import Signal, SignalEvent, SignalTarget
 from signals.targets import pick_target_prices, split_volume
 from strategy.models import Signal as StrategyDecisionLog
@@ -83,6 +89,29 @@ def publish_signal_from_pipeline(
     if _already_published_recently(signal.symbol, signal.direction, now=now, window_minutes=window_minutes):
         return None
 
+    # SIG-13/14: caps and hedging guard, checked before sizing even runs —
+    # cheap, and no point pricing a signal that'll be blocked anyway.
+    max_active = get_setting("sig_max_active")
+    if active_signal_count() >= max_active:
+        _log_skip(
+            signal.symbol, f"Already at the max of {max_active} active signals.",
+            direction=signal.direction, pa_context=signal.pa_context,
+        )
+        return None
+
+    max_per_day = get_setting("sig_max_per_day")
+    if signals_published_today_count(now=now) >= max_per_day:
+        _log_skip(
+            signal.symbol, f"Already published the max of {max_per_day} signals today.",
+            direction=signal.direction, pa_context=signal.pa_context,
+        )
+        return None
+
+    conflict_reason = has_conflicting_active_signal(signal.symbol, signal.direction)
+    if conflict_reason:
+        _log_skip(signal.symbol, conflict_reason, direction=signal.direction, pa_context=signal.pa_context)
+        return None
+
     symbol_info = next((s for s in mt5_client.symbols_get() if s.name == signal.symbol), None)
     account = mt5_client.account_info()
     if symbol_info is None:
@@ -114,7 +143,16 @@ def publish_signal_from_pipeline(
         compute_news_score(canonical, now=now, half_life_hours=get_setting("news_score_half_life_hours"))
         if canonical else None
     )
-    status = "active" if result.verdict != "RED" else "rejected"
+
+    # SIG-15: combined risk across all active signals can soften a clean
+    # verdict to AMBER, but never overrides an individual RED.
+    verdict, verdict_reason = apply_combined_risk_check(
+        result.verdict, result.verdict_reason, (result.money or {}).get("loss_at_sl_usd", 0.0),
+        balance=account.balance, equity=account.equity, per_trade_budget_usd=budget,
+        settings={"sig_combined_risk_mult": get_setting("sig_combined_risk_mult"),
+                  "daily_loss_pct": get_setting("risk_daily_loss_pct")},
+    )
+    status = "active" if verdict != "RED" else "rejected"
 
     # SIG-06/07: TP1 stays signal.tp_price (the already-resolved,
     # risk-clamped level) unchanged; TP2/TP3 are additional real key
@@ -137,7 +175,7 @@ def publish_signal_from_pipeline(
     created = Signal.objects.create(
         symbol=signal.symbol, direction=signal.direction, entry_price=signal.entry_price, sl_price=signal.sl_price,
         confidence_pct=confidence, provider=provider, reason=reason, news_score=news_score,
-        pa_context=signal.pa_context, risk_status=result.verdict, risk_reason=result.verdict_reason,
+        pa_context=signal.pa_context, risk_status=verdict, risk_reason=verdict_reason,
         risk_checks=[{"rule_id": c.rule_id, "passed": c.passed, "message": c.message} for c in result.risk_checks],
         money=result.money, suggested_volume=volume, status=status,
         expires_at=now + timedelta(minutes=window_minutes), mode=mode, trade=trade,
@@ -149,6 +187,6 @@ def publish_signal_from_pipeline(
             signal=created, target_index=index, price=price, close_pct=close_pct, r_multiple=r_multiple, lot=lot,
         )
     SignalEvent.objects.create(
-        signal=created, event_type="created", detail=f"Published with risk status {result.verdict}.",
+        signal=created, event_type="created", detail=f"Published with risk status {verdict}.",
     )
     return created

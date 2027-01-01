@@ -36,6 +36,13 @@
   </div>
   <p class="text-muted" style="font-size:0.72rem;margin:0 0 6px;">Estimates, not guarantees.</p>
 
+  {% if card.ai_risk_view_text %}
+    <p class="text-muted" style="font-size:0.8rem;margin:6px 0;">
+      <strong>AI risk view{% if card.ai_risk_view_age_minutes is not None %} ({{ card.ai_risk_view_age_minutes|floatformat:0 }} min old){% endif %}:</strong>
+      {{ card.ai_risk_view_text }}
+    </p>
+  {% endif %}
+
   {% if card.checklist %}
     <details>
       <summary style="cursor:pointer;font-size:0.82rem;">Trader checklist</summary>

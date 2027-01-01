@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from journal.analytics import trade_csv_rows, trade_summary
+from journal.analytics import per_symbol_summary, today_pnl_by_symbol, trade_csv_rows, trade_summary
 from journal.models import Trade
 
 
@@ -82,3 +82,49 @@ def test_trade_csv_rows_includes_a_header_then_one_row_per_trade():
     assert rows[0][0] == "opened_at"
     assert len(rows) == 2
     assert rows[1][2] == "XAUUSDm"
+
+
+@pytest.mark.django_db
+def test_avg_r_multiple_is_the_mean_of_closed_trades_with_an_r():
+    _trade(r_multiple=1.0)
+    _trade(r_multiple=2.0)
+    _trade(r_multiple=None)  # no R yet — excluded, not treated as 0
+    result = trade_summary(Trade.objects.all())
+    assert result["avg_r_multiple"] == pytest.approx(1.5)
+
+
+@pytest.mark.django_db
+def test_avg_r_multiple_is_none_with_no_closed_trades():
+    result = trade_summary(Trade.objects.none())
+    assert result["avg_r_multiple"] is None
+
+
+@pytest.mark.django_db
+def test_per_symbol_summary_isolates_each_symbols_own_metrics():
+    _trade(symbol="XAUUSDm", pnl=100.0, r_multiple=2.0)
+    _trade(symbol="XAUUSDm", pnl=-50.0, r_multiple=-1.0)
+    _trade(symbol="EURUSDm", pnl=30.0, r_multiple=1.0)
+
+    result = per_symbol_summary(Trade.objects.all(), ["XAUUSDm", "EURUSDm", "USDJPYm"])
+
+    assert result["XAUUSDm"]["count"] == 2
+    assert result["XAUUSDm"]["win_rate_pct"] == pytest.approx(50.0)
+    assert result["EURUSDm"]["count"] == 1
+    assert result["EURUSDm"]["avg_r_multiple"] == pytest.approx(1.0)
+    assert result["USDJPYm"]["count"] == 0  # no trades yet — the empty summary, not a missing key
+
+
+@pytest.mark.django_db
+def test_today_pnl_by_symbol_only_counts_trades_closed_today():
+    today = timezone.localtime().date()
+    _trade(symbol="XAUUSDm", pnl=40.0)
+    t2 = _trade(symbol="XAUUSDm", pnl=10.0)
+    t2.closed_at = t2.closed_at - timedelta(days=1)
+    t2.save(update_fields=["closed_at"])
+    _trade(symbol="EURUSDm", pnl=5.0)
+
+    result = today_pnl_by_symbol(Trade.objects.all(), ["XAUUSDm", "EURUSDm", "USDJPYm"], today=today)
+
+    assert result["XAUUSDm"] == pytest.approx(40.0)  # yesterday's trade excluded
+    assert result["EURUSDm"] == pytest.approx(5.0)
+    assert result["USDJPYm"] == 0.0

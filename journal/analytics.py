@@ -15,6 +15,7 @@ EMPTY_SUMMARY = {
     "avg_loss_usd": None,
     "profit_factor": None,
     "expectancy_usd": None,
+    "avg_r_multiple": None,
     "max_drawdown_usd": None,
     "equity_curve": [],
     "pnl_by_symbol": {},
@@ -66,6 +67,8 @@ def trade_summary(trades) -> dict:
             bucket = round(trade.r_multiple * 2) / 2  # nearest 0.5R
             r_multiple_histogram[bucket] += 1
 
+    r_values = [t.r_multiple for t in closed if t.r_multiple is not None]
+
     return {
         "count": len(closed),
         "win_rate_pct": len(wins) / len(closed) * 100,
@@ -73,6 +76,7 @@ def trade_summary(trades) -> dict:
         "avg_loss_usd": (sum(t.pnl for t in losses) / len(losses)) if losses else 0.0,
         "profit_factor": profit_factor,
         "expectancy_usd": sum(t.pnl for t in closed) / len(closed),
+        "avg_r_multiple": (sum(r_values) / len(r_values)) if r_values else None,
         "max_drawdown_usd": max_drawdown,
         "equity_curve": equity_curve,
         "pnl_by_symbol": dict(pnl_by_symbol),
@@ -80,6 +84,31 @@ def trade_summary(trades) -> dict:
         "pnl_by_weekday": dict(pnl_by_weekday),
         "r_multiple_histogram": dict(sorted(r_multiple_histogram.items())),
     }
+
+
+def per_symbol_summary(trades, symbols) -> dict:
+    """The same trade_summary() metrics (win rate, expectancy, avg R,
+    profit factor, max drawdown), broken out one symbol at a time, for
+    the History page's per-symbol table. `trades` is filtered to each
+    symbol in turn, so it needs to support `.filter(symbol=...)` (a
+    QuerySet), not just any iterable.
+    """
+    return {symbol: trade_summary(trades.filter(symbol=symbol)) for symbol in symbols}
+
+
+def today_pnl_by_symbol(trades, symbols, *, today) -> dict:
+    """Today's (local-date `today`) closed-trade P/L per symbol, for the
+    Instruments page's live stats — 0.0 for a symbol with no trades
+    closed today, never None, so the page can always show a $ figure.
+    """
+    totals = dict.fromkeys(symbols, 0.0)
+    for trade in trades:
+        if (
+            trade.symbol in totals and trade.pnl is not None and trade.closed_at is not None
+            and timezone.localtime(trade.closed_at).date() == today
+        ):
+            totals[trade.symbol] += trade.pnl
+    return totals
 
 
 CSV_COLUMNS = ["opened_at", "closed_at", "symbol", "direction", "volume", "open_price", "close_price", "sl", "tp", "pnl", "r_multiple", "is_demo"]

@@ -50,6 +50,30 @@
         {% endfor %}
       </div>
 
+      <h3>Per-symbol performance</h3>
+      <table class="data-table">
+        <thead>
+          <tr><th>Symbol</th><th>Trades</th><th>Win rate</th><th>Avg R</th><th>Profit factor</th><th>Expectancy</th><th>Max drawdown</th></tr>
+        </thead>
+        <tbody>
+          {% for symbol, s in per_symbol_stats.items %}
+            <tr>
+              <td>{{ symbol }}</td>
+              <td>{{ s.count }}</td>
+              {% if s.count > 0 %}
+                <td>{{ s.win_rate_pct|floatformat:1 }}%</td>
+                <td>{{ s.avg_r_multiple|floatformat:2|default:"—" }}</td>
+                <td>{{ s.profit_factor|floatformat:2 }}</td>
+                <td>${{ s.expectancy_usd|floatformat:2 }}</td>
+                <td class="text-red">${{ s.max_drawdown_usd|floatformat:2 }}</td>
+              {% else %}
+                <td colspan="5" class="text-muted">No closed trades yet.</td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
       <h3>R-multiple distribution</h3>
       <div class="bar-chart">
         {% for bar in r_multiple_bars %}

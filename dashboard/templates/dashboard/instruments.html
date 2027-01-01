@@ -12,7 +12,8 @@
       switch them here.
     </p>
 
-    {% for instrument in instruments %}
+    {% for row in instruments %}
+      {% with instrument=row.settings %}
       <div class="card" style="margin:14px 0;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <div>
@@ -21,6 +22,18 @@
               {{ instrument.get_mode_display }}
             </span>
             {% if not instrument.enabled %}<span class="badge badge-sell">Disabled</span>{% endif %}
+            {% if row.session_open %}<span class="badge badge-buy">Session open</span>{% else %}<span class="badge badge-fair">Session closed</span>{% endif %}
+          </div>
+        </div>
+
+        <div class="stat-grid" style="margin-top:12px;">
+          <div class="stat-tile">
+            <div class="stat-tile-label">Current spread</div>
+            <div class="stat-tile-value">{% if row.spread_points is not None %}{{ row.spread_points|floatformat:1 }} pts{% else %}—{% endif %}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-tile-label">Today's P/L</div>
+            <div class="stat-tile-value {% if row.today_pnl > 0 %}text-green{% elif row.today_pnl < 0 %}text-red{% endif %}">${{ row.today_pnl|floatformat:2 }}</div>
           </div>
         </div>
 
@@ -62,6 +75,7 @@
           <button type="submit" class="btn btn-secondary">Save {{ instrument.symbol }}</button>
         </form>
       </div>
+      {% endwith %}
     {% endfor %}
   </div>
 {% endblock %}

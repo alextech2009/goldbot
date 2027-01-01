@@ -46,6 +46,16 @@ class HistoryViewTests(TestCase):
         response = self.client.get(self.url, {"symbol": "XAUUSDm"})
         assert response.context["summary"]["count"] == 1
 
+    def test_per_symbol_stats_isolates_each_active_symbol(self):
+        _closed_trade(symbol="XAUUSDm", pnl=50.0)
+        _closed_trade(symbol="EURUSDm", pnl=-20.0)
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        stats = response.context["per_symbol_stats"]
+        self.assertEqual(stats["XAUUSDm"]["count"], 1)
+        self.assertEqual(stats["EURUSDm"]["count"], 1)
+        self.assertContains(response, "Per-symbol performance")
+
     def test_csv_export_returns_a_header_and_one_row(self):
         _closed_trade(pnl=25.0)
         self.client.force_login(self.user)

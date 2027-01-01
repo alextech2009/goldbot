@@ -68,7 +68,7 @@ from dashboard.reauth import password_confirmed
 from execution.accounts import set_account_password
 from execution.news_exit import news_exit_savings_stats
 from execution.sizing import calculate_volume
-from journal.analytics import trade_csv_rows, trade_summary
+from journal.analytics import per_symbol_summary, today_pnl_by_symbol, trade_csv_rows, trade_summary
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.eabridge.ea_install import install_ea
@@ -76,7 +76,7 @@ from mt5.eabridge.terminal_launch import launch_mt5_terminal
 from mt5.eabridge_client import get_or_create_bridge_token
 from news.calendar_meaning import meaning_for_event
 from news.models import CalendarEvent, Headline, NewsScoreSnapshot
-from news.symbols import CANONICAL_SYMBOLS
+from news.symbols import CANONICAL_SYMBOLS, canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
@@ -86,7 +86,7 @@ from signals.stats import signal_csv_rows, signal_stats
 from signals.trading import copy_signal_text
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
-from strategy.engine import _session_window_for_today
+from strategy.engine import _session_window_for_today, check_strat_00_market_hours
 from strategy.models import Signal
 from strategy.sltp import compute_sl_tp
 
@@ -513,13 +513,15 @@ class HistoryView(LoginRequiredMixin, View):
             return response
 
         summary = trade_summary(trades)
+        active_symbols = get_setting("active_symbols")
         context = {
-            "active_symbols": get_setting("active_symbols"),
+            "active_symbols": active_symbols,
             "filter_symbol": request.GET.get("symbol", ""),
             "filter_direction": request.GET.get("direction", ""),
             "filter_account_type": request.GET.get("account_type", ""),
             "trades": trades.order_by("-opened_at")[:200],
             "summary": summary,
+            "per_symbol_stats": per_symbol_summary(trades, active_symbols),
             "pnl_by_symbol_bars": _bar_chart_data(summary["pnl_by_symbol"]),
             "r_multiple_bars": _bar_chart_data(
                 {f"{r}R": count for r, count in summary["r_multiple_histogram"].items()}
@@ -669,8 +671,46 @@ class InstrumentsView(LoginRequiredMixin, View):
     template_name = "dashboard/instruments.html"
 
     def get(self, request):
+        active_symbols = get_setting("active_symbols")
+        strategy_settings = load_strategy_settings()
+        now_local = timezone.localtime()
+        window_start, window_end, _max_run_until = _session_window_for_today(now_local, strategy_settings)
+        in_session_window = bool(strategy_settings.get("ignore_session_window")) or (window_start <= now_local < window_end)
+
+        today = now_local.date()
+        today_trades = Trade.objects.filter(closed_at__date=today, symbol__in=active_symbols)
+        pnl_today = today_pnl_by_symbol(today_trades, active_symbols, today=today)
+
+        instruments = []
+        for symbol in CANONICAL_SYMBOLS:
+            broker_symbol = next((s for s in active_symbols if canonical_symbol(s) == symbol), None)
+            spread_points = None
+            if broker_symbol:
+                tick = Tick.objects.filter(symbol=broker_symbol).order_by("-created_at").first()
+                spec = SymbolSpec.objects.filter(symbol=broker_symbol).first()
+                if tick is not None and spec is not None and spec.point:
+                    spread_points = (tick.ask - tick.bid) / spec.point
+
+            # BTC/USD's 24/7 weekend exception lives only in the
+            # weekday/weekend half of this check — the time-of-day session
+            # window below still applies to every symbol alike (matches
+            # evaluate_signal's own check order: check_strat_00 then
+            # check_strat_01, both unconditional).
+            ctx = StrategyContext(
+                symbol=broker_symbol or symbol, now=timezone.now(),
+                bid=0.0, ask=0.0, spread_points=0.0, point=1.0, settings=strategy_settings,
+            )
+            market_open, _reason, _data = check_strat_00_market_hours(ctx)
+            instruments.append({
+                "settings": InstrumentSettings.for_symbol(symbol),
+                "broker_symbol": broker_symbol,
+                "spread_points": spread_points,
+                "session_open": market_open and in_session_window,
+                "today_pnl": pnl_today.get(broker_symbol, 0.0) if broker_symbol else 0.0,
+            })
+
         context = {
-            "instruments": [InstrumentSettings.for_symbol(symbol) for symbol in CANONICAL_SYMBOLS],
+            "instruments": instruments,
             "global_max_risk_pct": get_setting("risk_max_risk_pct"),
         }
         return render(request, self.template_name, context)

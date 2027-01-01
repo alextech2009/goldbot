@@ -1,8 +1,12 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from core.models import AuditLog, InstrumentSettings
+from core.models import AuditLog, InstrumentSettings, Tick
+from core.settings_store import set_setting
+from journal.models import Trade
+from marketdata.models import SymbolSpec
 from news.symbols import CANONICAL_SYMBOLS
 
 
@@ -58,6 +62,30 @@ class InstrumentsViewTests(TestCase):
         })
         instrument.refresh_from_db()
         self.assertIsNone(instrument.max_risk_pct)
+
+    def test_current_spread_is_shown_from_the_latest_tick(self):
+        SymbolSpec.objects.create(
+            symbol="XAUUSDm", point=0.01, contract_size=100.0, tick_value=1.0, trade_stops_level=50,
+            volume_min=0.01, volume_max=50.0, volume_step=0.01,
+        )
+        Tick.objects.create(symbol="XAUUSDm", bid=2650.00, ask=2650.30)  # 30 points
+        response = self.client.get(reverse("dashboard:instruments"))
+        self.assertContains(response, "30.0 pts")
+
+    def test_session_status_reflects_the_override_setting(self):
+        set_setting("strategy_ignore_session_window", True)
+        response = self.client.get(reverse("dashboard:instruments"))
+        self.assertContains(response, "Session open")
+        self.assertNotContains(response, "Session closed")
+
+    def test_todays_pnl_sums_only_trades_closed_today(self):
+        now = timezone.now()
+        Trade.objects.create(
+            symbol="XAUUSDm", direction="buy", volume=0.01, open_price=2650.0, close_price=2660.0,
+            opened_at=now, closed_at=now, pnl=42.0,
+        )
+        response = self.client.get(reverse("dashboard:instruments"))
+        self.assertContains(response, "$42.00")
 
     def test_unchecking_enabled_disables_the_symbol(self):
         InstrumentSettings.for_symbol("USDJPY")

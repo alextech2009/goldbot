@@ -1,0 +1,39 @@
+name: Build Windows installer
+
+# Manual only (workflow_dispatch): this actually builds and uploads a
+# real installable .exe/.zip, unlike tests.yml's test-windows job (which
+# only runs the test suite on windows-latest). Triggered by hand from the
+# Actions tab, or `gh workflow run build-windows.yml`, when someone wants
+# an installable Windows build without owning a Windows machine — CI's
+# windows-latest runner is the only Windows environment this project
+# actually has access to build on.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build (PyInstaller + portable ZIP + Inno Setup installer)
+        run: python build.py
+
+      - name: Upload the installer and portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldbot-windows-build
+          path: |
+            installer_output/*.exe
+            dist/*.zip
+          if-no-files-found: error

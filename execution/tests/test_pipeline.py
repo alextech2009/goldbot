@@ -10,7 +10,12 @@ from django.utils import timezone
 from ai.models import TradePlan
 from core.models import AccountSnapshot, NotificationEvent, Tick
 from core.settings_store import set_setting
-from execution.pipeline import _news_ai_inputs, consider_new_trade, execute_manual_trade
+from execution.pipeline import (
+    _news_ai_inputs,
+    consider_new_trade,
+    execute_manual_trade,
+    generate_manual_signal,
+)
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import RETCODE_NO_MONEY
@@ -256,6 +261,42 @@ def test_manual_trade_with_no_atr_history_logs_and_skips():
     trade = execute_manual_trade(client, "EURUSDm", "buy")
     assert trade is None
     assert Signal.objects.filter(reason__icontains="ATR history").exists()
+
+
+# --- generate_manual_signal() — Signals page "Generate signal" button ------
+
+def test_generate_manual_signal_publishes_a_signal_without_opening_a_trade():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+
+    created = generate_manual_signal(client, "EURUSDm", "buy")
+
+    assert created is not None
+    assert created.direction == "buy"
+    assert created.mode == "signals_only"
+    assert created.trade is None
+    assert Trade.objects.count() == 0
+
+
+def test_generate_manual_signal_with_no_atr_history_logs_and_skips():
+    client = connected_client()  # no candles seeded at all
+    created = generate_manual_signal(client, "EURUSDm", "buy")
+    assert created is None
+    assert Signal.objects.filter(reason__icontains="ATR history").exists()
+
+
+def test_generate_manual_signal_still_goes_through_the_risk_status():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    set_setting("risk_kill_switch_locked", True)
+
+    created = generate_manual_signal(client, "EURUSDm", "buy")
+
+    assert created is not None
+    assert created.risk_status == "RED"
+    assert created.status == "rejected"
 
 
 # --- _news_ai_inputs() — feeds FR-STRAT-02/05/10 and FR-RISK-15 -------------

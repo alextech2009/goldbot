@@ -10,6 +10,29 @@
 
   {% if tab == "active" %}
     <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Generate a signal</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Pick a symbol and direction and run the full pipeline — sizing, the
+        risk engine, and the news/AI-aware risk status — the same as an
+        automatic signal, just with the direction chosen by you instead of
+        the strategy. Queued for run_bot to act on, same as "Take this trade".
+      </p>
+      <form method="post" class="filters-bar">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="generate">
+        <select name="symbol" required>
+          {% for symbol in active_symbols %}
+            <option value="{{ symbol }}">{{ symbol }}</option>
+          {% endfor %}
+        </select>
+        <select name="direction" required>
+          <option value="buy">Buy</option>
+          <option value="sell">Sell</option>
+        </select>
+        <button type="submit" class="btn btn-primary">Generate signal</button>
+      </form>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
       <h2 style="margin-top:0;">Active signals</h2>
       <p class="text-muted" style="font-size:0.85rem;">
         Published when the strategy finds a trade-worthy setup while trading
@@ -40,7 +63,7 @@
                 <td style="white-space:nowrap;">
                   <form method="post" style="display:inline;"
                     {% if sig.risk_status == "AMBER" %}
-                      onsubmit="return confirm('This signal is AMBER — passes every risk rule, but confidence is low, expected value is negative or uncertain, or news is against it. Take it anyway?');"
+                      data-confirm="This signal is AMBER — passes every risk rule, but confidence is low, expected value is negative or uncertain, or news is against it. Take it anyway?"
                     {% endif %}>
                     {% csrf_token %}
                     <input type="hidden" name="signal_id" value="{{ sig.id }}">

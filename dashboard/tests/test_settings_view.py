@@ -28,6 +28,27 @@ class SettingsViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Settings")
 
+    def test_settings_page_has_a_tab_bar(self):
+        from django.utils.html import escape
+        response = self.client.get(reverse("dashboard:settings"))
+        for _key, label in self.view_tabs():
+            self.assertContains(response, escape(label))
+        self.assertContains(response, 'data-tab="general"')
+        self.assertContains(response, 'data-tab="broker"')
+
+    def test_risk_group_renders_under_the_strategy_tab(self):
+        response = self.client.get(reverse("dashboard:settings"))
+        content = response.content.decode()
+        strategy_panel_start = content.index('<div class="tab-panel" data-tab="strategy">')
+        risk_heading_index = content.index("<h2>Risk</h2>")
+        ai_panel_start = content.index('<div class="tab-panel" data-tab="ai_news">')
+        self.assertTrue(strategy_panel_start < risk_heading_index < ai_panel_start)
+
+    @staticmethod
+    def view_tabs():
+        from dashboard.views import SettingsView
+        return SettingsView.TABS
+
     def test_save_updates_a_plain_setting(self):
         response = self.client.post(reverse("dashboard:settings"), {
             "notifications_sound_enabled": ["off", "on"],

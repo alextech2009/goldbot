@@ -60,6 +60,10 @@ DEFAULTS = {
     "strategy_session_start": "14:00",  # Africa/Lagos, FR-STRAT-01
     "strategy_session_end": "18:00",  # Africa/Lagos, FR-STRAT-01
     "strategy_max_run_minutes": 60,  # FR-STRAT-01
+    # Overview page toggle: bypasses FR-STRAT-01 entirely so the bot looks
+    # for trades any time, for testing/demoing outside the session above
+    # without changing the configured start/end times. Off by default.
+    "strategy_ignore_session_window": False,
     "strategy_news_blackout_minutes_before": 30,  # FR-STRAT-02
     "strategy_news_blackout_minutes_after": 30,  # FR-STRAT-02
     "strategy_news_confidence_min_pct": 60.0,  # FR-STRAT-05

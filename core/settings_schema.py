@@ -40,6 +40,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("strategy_session_start", "Trading session start", "Local time (Africa/Lagos) the bot starts looking for trades, e.g. 14:00.", "str"),
         SettingField("strategy_session_end", "Trading session end", "Local time (Africa/Lagos) the bot stops looking for new trades, e.g. 18:00.", "str"),
         SettingField("strategy_max_run_minutes", "Max run per session (minutes)", "Safety cap on how long a single session can keep running.", "int", min=15, max=600),
+        SettingField("strategy_ignore_session_window", "Ignore the session window", "Let the bot look for trades any time, overriding the start/end times above — also toggleable from the Overview page. For testing/demoing outside normal hours; turn it back off for real use so the session window above applies again.", "bool"),
     ]),
     SettingGroup("Risk", "The non-bypassable limits every trade is checked against (FR-RISK).", [
         SettingField("risk_max_risk_pct", "Max risk per trade (%)", "Never risk more than this share of your balance on one trade.", "float", min=0.1, max=10.0, is_risk=True),

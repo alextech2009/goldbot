@@ -85,6 +85,7 @@ from signals.stats import signal_csv_rows, signal_stats
 from signals.trading import copy_signal_text
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
+from strategy.engine import _session_window_for_today
 from strategy.models import Signal
 from strategy.sltp import compute_sl_tp
 
@@ -109,7 +110,28 @@ class OverviewView(LoginRequiredMixin, TemplateView):
             for snap in [PriceActionSnapshot.objects.filter(symbol=symbol).first()]
             if snap is not None
         ]
+
+        strategy_settings = load_strategy_settings()
+        context["session_window_override"] = bool(strategy_settings.get("ignore_session_window"))
+        context["session_start"] = strategy_settings.get("session_start")
+        context["session_end"] = strategy_settings.get("session_end")
+        # Reuses check_strat_01_session_filter's own window math (via its
+        # private helper) so this badge can never say "open" while the
+        # real strategy pipeline still says "outside the window", or vice
+        # versa — both read the exact same settings the exact same way.
+        window_start, window_end, _max_run_until = _session_window_for_today(timezone.localtime(), strategy_settings)
+        context["in_session_window"] = window_start <= timezone.localtime() < window_end
         return context
+
+    def post(self, request):
+        if request.POST.get("action") == "toggle_session_override":
+            turning_on = not get_setting("strategy_ignore_session_window")
+            set_setting("strategy_ignore_session_window", turning_on, user=request.user)
+            if turning_on:
+                messages.success(request, "Session window override is on — the bot will look for trades any time.")
+            else:
+                messages.success(request, "Session window override is off — the configured session times apply again.")
+        return redirect(reverse("dashboard:overview"))
 
 
 def _day_mini_candles(days: list) -> list:
@@ -361,6 +383,24 @@ class SignalsView(LoginRequiredMixin, View):
 
     def post(self, request):
         action = request.POST.get("action", "cancel")
+
+        if action == "generate":
+            symbol = request.POST.get("symbol", "").strip()
+            direction = request.POST.get("direction", "").strip()
+            if symbol not in get_setting("active_symbols"):
+                messages.error(request, "Pick one of the active symbols.")
+            elif direction not in ("buy", "sell"):
+                messages.error(request, "Pick Buy or Sell.")
+            else:
+                # The dashboard process has no MT5 connection (only run_bot
+                # does) — queue a Command the same way "Take this trade"
+                # already does, and let run_bot's loop act on it.
+                Command.objects.create(
+                    created_by=request.user, action="generate_signal", symbol=symbol, direction=direction,
+                )
+                messages.success(request, f"Queued generating a {direction} signal for {symbol}.")
+            return redirect(reverse("dashboard:signals"))
+
         signal_id = request.POST.get("signal_id")
         sig = get_object_or_404(SignalsSignal, id=signal_id, status="active")
 
@@ -620,6 +660,31 @@ class SettingsView(LoginRequiredMixin, View):
 
     template_name = "dashboard/settings.html"
 
+    # Which tab each schema group's fields render under — purely a
+    # presentation grouping (one long page was hard to scan), not a
+    # change to what's saved or how: every group still lives in one
+    # <form>, just split into CSS-hidden/shown panels client-side
+    # (settings-tabs.js), so Save/Reset still submit every field at once
+    # regardless of which tab happens to be open.
+    TABS = [
+        ("general", "General"),
+        ("broker", "Broker & Session"),
+        ("strategy", "Strategy & Risk"),
+        ("ai_news", "AI & News"),
+        ("live", "Live Trading & Safety"),
+        ("system", "System"),
+    ]
+    _GROUP_TAB = {
+        "Display": "general", "Notifications": "general", "Active symbols": "general",
+        "Analysis & backtesting": "general",
+        "Broker connection": "broker", "Session & security": "broker",
+        "Strategy": "strategy", "Execution": "strategy", "Risk": "strategy",
+        "Signals": "strategy", "News exit": "strategy", "Signal alerts": "strategy",
+        "News & AI": "ai_news", "Claude Code (personal)": "ai_news",
+        "AI routing, budget & web search": "ai_news",
+        "Updates & diagnostics": "system",
+    }
+
     @staticmethod
     def _visible_schema_groups():
         """CC-14: the Claude Code (personal) group is entirely absent from
@@ -630,10 +695,18 @@ class SettingsView(LoginRequiredMixin, View):
             return SETTINGS_SCHEMA
         return [g for g in SETTINGS_SCHEMA if not g.hide_in_customer_build]
 
+    def _grouped_by_tab(self, groups):
+        by_tab = {key: [] for key, _label in self.TABS}
+        for group in groups:
+            by_tab[self._GROUP_TAB.get(group.title, "general")].append(group)
+        return by_tab
+
     def get(self, request):
         groups = self._visible_schema_groups()
         context = {
             "groups": groups,
+            "tabs": self.TABS,
+            "grouped_by_tab": self._grouped_by_tab(groups),
             "values": {f.key: get_setting(f.key) for f in (field for group in groups for field in group.fields)},
             "live_trading_enabled": get_setting("live_trading_enabled"),
             "kill_switch_locked": get_setting("risk_kill_switch_locked"),

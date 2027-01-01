@@ -199,14 +199,18 @@ class Command(models.Model):
         ("buy", "Buy"), ("sell", "Sell"), ("close_all", "Close all"),
         ("pause", "Pause"), ("resume", "Resume"), ("generate_briefing", "Generate briefing"),
         ("test_account", "Test account connection"), ("switch_account", "Switch active account"),
-        ("take_signal", "Take signal"),
+        ("take_signal", "Take signal"), ("generate_signal", "Generate signal"),
     ]
+    DIRECTION_CHOICES = [("buy", "Buy"), ("sell", "Sell")]
     STATUS_CHOICES = [("pending", "Pending"), ("done", "Done"), ("failed", "Failed")]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     action = models.CharField(max_length=20, choices=ACTION_CHOICES)
     symbol = models.CharField(max_length=20, blank=True)
+    # "Generate signal" (SIG Signals-page manual trigger): which way to
+    # analyze, since that action has no buy/sell encoded in `action` itself.
+    direction = models.CharField(max_length=4, choices=DIRECTION_CHOICES, blank=True)
     account = models.ForeignKey(BrokerAccount, null=True, blank=True, on_delete=models.CASCADE)
     # SIG-25: "Take this trade" — which signal, and whether the user already
     # clicked through the AMBER extra-confirmation step.

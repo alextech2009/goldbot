@@ -82,6 +82,32 @@ class SignalsViewTests(TestCase):
         sig.refresh_from_db()
         self.assertEqual(sig.status, "active")  # untouched — run_bot processes the Command
 
+    def test_generate_action_queues_a_command_instead_of_acting_directly(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(self.url, {"action": "generate", "symbol": "EURUSDm", "direction": "buy"})
+
+        self.assertRedirects(response, self.url)
+        command = Command.objects.get(action="generate_signal")
+        self.assertEqual(command.symbol, "EURUSDm")
+        self.assertEqual(command.direction, "buy")
+
+    def test_generate_action_rejects_a_symbol_outside_active_symbols(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(self.url, {"action": "generate", "symbol": "NOTREAL", "direction": "buy"}, follow=True)
+
+        self.assertFalse(Command.objects.filter(action="generate_signal").exists())
+        self.assertContains(response, "Pick one of the active symbols.")
+
+    def test_generate_action_rejects_an_invalid_direction(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(self.url, {"action": "generate", "symbol": "EURUSDm", "direction": "sideways"}, follow=True)
+
+        self.assertFalse(Command.objects.filter(action="generate_signal").exists())
+        self.assertContains(response, "Pick Buy or Sell.")
+
     def test_active_tab_signals_carry_their_own_copy_text(self):
         _make_signal(status="active")
         self.client.force_login(self.user)

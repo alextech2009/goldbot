@@ -1,7 +1,16 @@
 {% extends "dashboard/base.html" %}
+{% load static %}
 {% load dashboard_extras %}
 {% block title %}Settings — GoldBot{% endblock %}
 {% block content %}
+  <style>
+    .tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tab-bar button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border, #3a3a3a); background: transparent; color: inherit; cursor: pointer; font-size: 0.85rem; }
+    .tab-bar button.active { background: var(--accent, #2563eb); border-color: transparent; color: #fff; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+  </style>
+
   <div class="card" style="margin-bottom:16px;">
     <h1 style="margin-top:0;">Settings</h1>
     <p class="text-muted" style="font-size:0.85rem;">
@@ -10,301 +19,340 @@
       that tightens a limit applies immediately; one that loosens a limit
       only takes effect from the next trading day (FR-RISK-19).
     </p>
+    <div class="tab-bar">
+      {% for tab_key, tab_label in tabs %}
+        <button type="button" data-tab="{{ tab_key }}">{{ tab_label }}</button>
+      {% endfor %}
+    </div>
+
     <form method="post">
       {% csrf_token %}
-      {% for group in groups %}
-        <h2>{{ group.title }}</h2>
-        <p class="text-muted" style="font-size:0.82rem;margin-top:-8px;">{{ group.description }}</p>
-        {% for field in group.fields %}
-          <div class="field-group">
-            <label for="id_{{ field.key }}">
-              {{ field.label }}{% if field.is_risk %} <span class="badge badge-pending">risk</span>{% endif %}
-            </label>
-            <p class="text-muted" style="font-size:0.78rem;margin:2px 0 6px;">{{ field.help_text }}</p>
-            {% if field.kind == "bool" %}
-              <input type="hidden" name="{{ field.key }}" value="off">
-              <input type="checkbox" id="id_{{ field.key }}" name="{{ field.key }}" value="on"
-                {% if values|get_item:field.key %}checked{% endif %}>
-            {% elif field.kind == "choice" %}
-              <select id="id_{{ field.key }}" name="{{ field.key }}" style="width:100%;padding:8px;">
-                {% for value, display in field.choices %}
-                  <option value="{{ value }}" {% if value == values|get_item:field.key %}selected{% endif %}>{{ display }}</option>
-                {% endfor %}
-              </select>
-            {% elif field.kind == "symbol_list" %}
-              <input type="text" id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key|join:", " }}" style="width:100%;padding:8px;">
-            {% else %}
-              <input type="{% if field.kind == 'int' or field.kind == 'float' %}number{% else %}text{% endif %}"
-                {% if field.kind == 'float' %}step="any"{% endif %}
-                {% if field.min is not None %}min="{{ field.min }}"{% endif %}
-                {% if field.max is not None %}max="{{ field.max }}"{% endif %}
-                id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key }}" style="width:100%;padding:8px;">
-            {% endif %}
-          </div>
-        {% endfor %}
+      {% for tab_key, tab_label in tabs %}
+        <div class="tab-panel" data-tab="{{ tab_key }}">
+          {% for group in grouped_by_tab|get_item:tab_key %}
+            <h2>{{ group.title }}</h2>
+            <p class="text-muted" style="font-size:0.82rem;margin-top:-8px;">{{ group.description }}</p>
+            {% for field in group.fields %}
+              <div class="field-group">
+                <label for="id_{{ field.key }}">
+                  {{ field.label }}{% if field.is_risk %} <span class="badge badge-pending">risk</span>{% endif %}
+                </label>
+                <p class="text-muted" style="font-size:0.78rem;margin:2px 0 6px;">{{ field.help_text }}</p>
+                {% if field.kind == "bool" %}
+                  <input type="hidden" name="{{ field.key }}" value="off">
+                  <input type="checkbox" id="id_{{ field.key }}" name="{{ field.key }}" value="on"
+                    {% if values|get_item:field.key %}checked{% endif %}>
+                {% elif field.kind == "choice" %}
+                  <select id="id_{{ field.key }}" name="{{ field.key }}" style="width:100%;padding:8px;">
+                    {% for value, display in field.choices %}
+                      <option value="{{ value }}" {% if value == values|get_item:field.key %}selected{% endif %}>{{ display }}</option>
+                    {% endfor %}
+                  </select>
+                {% elif field.kind == "symbol_list" %}
+                  <input type="text" id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key|join:", " }}" style="width:100%;padding:8px;">
+                {% else %}
+                  <input type="{% if field.kind == 'int' or field.kind == 'float' %}number{% else %}text{% endif %}"
+                    {% if field.kind == 'float' %}step="any"{% endif %}
+                    {% if field.min is not None %}min="{{ field.min }}"{% endif %}
+                    {% if field.max is not None %}max="{{ field.max }}"{% endif %}
+                    id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key }}" style="width:100%;padding:8px;">
+                {% endif %}
+              </div>
+            {% endfor %}
+          {% empty %}
+          {% endfor %}
+
+          {% if tab_key == "broker" and is_macos %}
+            <h2>Mac EA bridge setup (MAC-06, SETUP-05/07)</h2>
+            <p class="text-muted" style="font-size:0.82rem;">
+              GoldBot talks to a real MT5 terminal on Mac through a small Expert
+              Advisor you attach to a chart. The "MT5 adapter" setting above
+              already uses this automatically once it's connected; these two
+              steps get it installed and running. Full instructions, including
+              the one-time "Allow WebRequest" checkbox MT5 needs:
+              mt5/eabridge/README.md.
+            </p>
+            <p style="font-size:0.85rem;">
+              MT5 install:
+              {% if eabridge_data_folder %}
+                <span class="text-green">found</span> ({{ eabridge_data_folder }})
+              {% else %}
+                <span class="text-red">not found</span> — install MetaTrader 5 first.
+              {% endif %}
+              <br>Bridge token (paste into the EA's "InpToken" input): <code>{{ eabridge_bridge_token }}</code>
+            </p>
+          {% endif %}
+
+          {% if tab_key == "strategy" %}
+            <h2>Telegram alerts (SIG-29)</h2>
+            <p class="text-muted" style="font-size:0.82rem;">
+              Mirrors the signal alerts above to a Telegram chat. Off by default. Currently:
+              <span class="{% if has_telegram %}text-green{% else %}text-red{% endif %}">{{ has_telegram|yesno:"configured,not set" }}</span>.
+              {% if telegram_test_result %}
+                <br>Last test: <span class="{% if telegram_test_result.success %}text-green{% else %}text-red{% endif %}">{{ telegram_test_result.detail }}</span>
+              {% endif %}
+              Set the bot token/chat id on the AI &amp; News tab's API keys card.
+            </p>
+          {% endif %}
+        </div>
       {% endfor %}
       <button type="submit" class="btn btn-buy">Save settings</button>
     </form>
-    <form method="post" style="margin-top:14px;" onsubmit="return confirm('Reset every setting to its default value?');">
+    <form method="post" style="margin-top:14px;" data-confirm="Reset every setting to its default value?">
       {% csrf_token %}
       <input type="hidden" name="action" value="reset_defaults">
       <button type="submit" class="btn btn-secondary">Reset to defaults</button>
     </form>
   </div>
 
-  <div class="card" style="margin-bottom:16px;">
-    <h2 style="margin-top:0;">API keys</h2>
-    <p class="text-muted" style="font-size:0.82rem;">
-      Never shown again after saving (NFR-SEC-02). Finnhub:
-      <span class="{% if has_finnhub_key %}text-green{% else %}text-red{% endif %}">{{ has_finnhub_key|yesno:"configured,not set" }}</span>
-      · Gemini:
-      <span class="{% if has_gemini_key %}text-green{% else %}text-red{% endif %}">{{ has_gemini_key|yesno:"configured,not set" }}</span>
-      · Claude API:
-      <span class="{% if has_claude_api_key %}text-green{% else %}text-red{% endif %}">{{ has_claude_api_key|yesno:"configured,not set" }}</span>
-    </p>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="save_keys">
-      <div class="field-group">
-        <label>Finnhub API key (<a href="https://finnhub.io/register" target="_blank" rel="noopener">get a free key</a>)</label>
-        <input type="password" name="news_finnhub_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
-      </div>
-      <div class="field-group">
-        <label>Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">get a free key</a>)</label>
-        <input type="password" name="ai_gemini_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
-      </div>
-      <div class="field-group">
-        <label>Claude API key (<a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">get one from the Anthropic console</a>){% if claude_code_detection %} — a key-based account, separate from the personal login above{% endif %}</label>
-        <input type="password" name="ai_claude_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
-      </div>
-      <div class="field-group">
-        <label>Telegram bot token (<a href="https://core.telegram.org/bots#how-do-i-create-a-bot" target="_blank" rel="noopener">create one with @BotFather</a>)</label>
-        <input type="password" name="telegram_bot_token" placeholder="••••••••" style="width:100%;padding:8px;">
-      </div>
-      <div class="field-group">
-        <label>Telegram chat id</label>
-        <input type="password" name="telegram_chat_id" placeholder="••••••••" style="width:100%;padding:8px;">
-      </div>
-      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
-      <button type="submit" class="btn btn-secondary">Save keys</button>
-    </form>
-  </div>
-
-  <div class="card" style="margin-bottom:16px;">
-    <h2 style="margin-top:0;">Telegram alerts (SIG-29)</h2>
-    <p class="text-muted" style="font-size:0.82rem;">
-      Mirrors the same signal alerts above to a Telegram chat. Off by default. Currently:
-      <span class="{% if has_telegram %}text-green{% else %}text-red{% endif %}">{{ has_telegram|yesno:"configured,not set" }}</span>.
-      {% if telegram_test_result %}
-        <br>Last test: <span class="{% if telegram_test_result.success %}text-green{% else %}text-red{% endif %}">{{ telegram_test_result.detail }}</span>
-      {% endif %}
-    </p>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="test_telegram">
-      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
-      <button type="submit" class="btn btn-secondary">Send test message</button>
-    </form>
-  </div>
-
-  {% if is_macos %}
+  <div class="tab-panel" data-tab="strategy">
     <div class="card" style="margin-bottom:16px;">
-      <h2 style="margin-top:0;">Mac EA bridge setup (MAC-06, SETUP-05/07)</h2>
-      <p class="text-muted" style="font-size:0.82rem;">
-        GoldBot talks to a real MT5 terminal on Mac through a small Expert
-        Advisor you attach to a chart. The "MT5 adapter" setting above
-        already uses this automatically once it's connected; these two
-        steps get it installed and running. Full instructions, including
-        the one-time "Allow WebRequest" checkbox MT5 needs:
-        mt5/eabridge/README.md.
-      </p>
-      <p style="font-size:0.85rem;">
-        MT5 install:
-        {% if eabridge_data_folder %}
-          <span class="text-green">found</span> ({{ eabridge_data_folder }})
-        {% else %}
-          <span class="text-red">not found</span> — install MetaTrader 5 first.
-        {% endif %}
-        <br>Bridge token (paste into the EA's "InpToken" input): <code>{{ eabridge_bridge_token }}</code>
-      </p>
-      <div class="btn-row">
-        <form method="post" style="display:inline;">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="install_eabridge_ea">
-          <button type="submit" class="btn btn-secondary">1. Install EA file</button>
-        </form>
-        <form method="post" style="display:inline;">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="launch_mt5_terminal">
-          <button type="submit" class="btn btn-secondary">2. Open / bring forward MT5</button>
-        </form>
-      </div>
-      {% if eabridge_ea_install_result %}
-        <p style="margin-top:8px;" class="{% if eabridge_ea_install_result.success %}text-green{% else %}text-red{% endif %}">{{ eabridge_ea_install_result.detail }}</p>
-      {% endif %}
-      {% if eabridge_launch_result %}
-        <p style="margin-top:8px;" class="{% if eabridge_launch_result.success %}text-green{% else %}text-red{% endif %}">{{ eabridge_launch_result.detail }}</p>
-      {% endif %}
-      <p class="text-muted" style="font-size:0.78rem;margin-top:8px;">
-        "Install EA file" only copies the source in — open it in MetaEditor
-        (F7) to compile, then drag the compiled EA onto a chart and tick
-        "Allow Algo Trading" yourself; GoldBot doesn't drive MT5's own UI.
-        "Open / bring forward MT5" never touches your login — the
-        terminal keeps whatever account it's already signed into.
-      </p>
-    </div>
-  {% endif %}
-
-  <div class="card" style="margin-bottom:16px;">
-    <h2 style="margin-top:0;">Live trading</h2>
-    <p class="text-muted" style="font-size:0.85rem;">
-      Currently: <strong class="{% if live_trading_enabled %}text-green{% else %}text-red{% endif %}">{{ live_trading_enabled|yesno:"Enabled,Disabled" }}</strong>.
-      Requires {{ 20 }}+ completed demo trades (FR-RISK-20) and your password to change.
-    </p>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="toggle_live">
-      <div class="field-group"><label><input type="checkbox" name="live_trading_enabled" {% if live_trading_enabled %}checked{% endif %}> Enable live trading</label></div>
-      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
-      <button type="submit" class="btn btn-danger">Update live trading</button>
-    </form>
-  </div>
-
-  {% if kill_switch_locked %}
-    <div class="card" style="margin-bottom:16px;border-color:var(--red);">
-      <h2 style="margin-top:0;color:var(--red);">Kill switch engaged</h2>
-      <p class="text-muted" style="font-size:0.85rem;">
-        Drawdown from peak equity hit the configured limit (FR-RISK-09) — every
-        position was closed and new trades are blocked until this is reset.
-      </p>
+      <h2 style="margin-top:0;">Telegram alerts (SIG-29) — send a test</h2>
       <form method="post">
         {% csrf_token %}
-        <input type="hidden" name="action" value="reset_kill_switch">
+        <input type="hidden" name="action" value="test_telegram">
         <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
-        <button type="submit" class="btn btn-danger">Reset kill switch</button>
+        <button type="submit" class="btn btn-secondary">Send test message</button>
       </form>
     </div>
-  {% endif %}
-
-  {% if claude_code_detection %}
-    <div class="card" style="margin-bottom:16px;">
-      <h2 style="margin-top:0;">Claude Code (personal) — connection &amp; skill (CC-01..08)</h2>
-      <p class="text-muted" style="font-size:0.85rem;">
-        Uses your own signed-in Claude Code login (claude.ai subscription), not an API
-        key. Every call runs from a dedicated, empty sandbox folder with no file, shell
-        or web access — it can only read the market-analyst skill below and the small
-        data package sent to it. This card is for connecting and testing it; it doesn't
-        decide trades yet (that's a later phase).
-      </p>
-      <p>
-        Status:
-        {% if claude_code_detection.found and claude_code_detection.likely_signed_in %}
-          <span class="text-green">Found &amp; likely signed in</span> ({{ claude_code_detection.path }})
-        {% elif claude_code_detection.found %}
-          <span class="text-red">Found, not signed in</span> ({{ claude_code_detection.path }})
-        {% else %}
-          <span class="text-red">Not found</span>
-        {% endif %}
-      </p>
-      {% if claude_code_detection.fix_it %}
-        <p class="text-muted" style="font-size:0.82rem;">{{ claude_code_detection.fix_it }}</p>
-      {% endif %}
-
-      <h3>Skill editor</h3>
-      <p class="text-muted" style="font-size:0.8rem;">
-        The long, stable instructions Claude Code reads (CC-06).
-        {% if claude_code_skill_is_default %}Currently the default template.{% else %}Currently edited from the default template.{% endif %}
-      </p>
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="save_skill">
-        <textarea name="skill_text" rows="14" style="width:100%;padding:8px;font-family:monospace;font-size:0.8rem;">{{ claude_code_skill_text }}</textarea>
-        <div class="btn-row" style="margin-top:8px;">
-          <button type="submit" class="btn btn-secondary">Save skill</button>
-        </div>
-      </form>
-      <form method="post" style="margin-top:8px;" onsubmit="return confirm('Reset the skill to the default template?');">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="reset_skill">
-        <button type="submit" class="btn btn-secondary">Reset to default</button>
-      </form>
-
-      <h3>Test</h3>
-      <p class="text-muted" style="font-size:0.8rem;">Sends a small sample data package and shows the parsed answer — not a real trade decision.</p>
-      <form method="post">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="test_claude_code">
-        <button type="submit" class="btn btn-secondary">Test Claude Code</button>
-      </form>
-      {% if claude_code_test_result %}
-        <div class="card" style="margin-top:12px;background:rgba(255,255,255,0.03);">
-          <p><strong>Bias:</strong> {{ claude_code_test_result.bias }} &middot; <strong>Confidence:</strong> {{ claude_code_test_result.confidence_pct }}%</p>
-          <p>{{ claude_code_test_result.reason }}</p>
-          <p class="text-muted" style="font-size:0.78rem;">
-            Latency {{ claude_code_test_result.latency_ms }}ms
-            {% if claude_code_test_result.cost_usd != None %}&middot; ${{ claude_code_test_result.cost_usd|floatformat:4 }} equivalent API cost, informational only — your Claude Code login is a subscription (metered by usage limits, not per call), so this isn't a real charge{% endif %}
-          </p>
-        </div>
-      {% endif %}
-    </div>
-  {% endif %}
-
-  <div class="card" style="margin-bottom:16px;">
-    <h2 style="margin-top:0;">Backups</h2>
-    <p class="text-muted" style="font-size:0.85rem;">
-      Backup now, restore, and see the automatic daily backups (last 7 kept) on the
-      <a href="{% url 'dashboard:backups' %}">Backups page</a> (FR-SET-08).
-    </p>
   </div>
 
-  <div class="card">
-    <h2 style="margin-top:0;">Updates &amp; diagnostics</h2>
-    <p class="text-muted" style="font-size:0.85rem;">
-      Export diagnostics bundles the log files and your settings (secrets
-      and broker passwords always left out) into one ZIP to attach to a bug
-      report (FR-PKG-08). Checking for updates only reads a manifest URL
-      you configure above — nothing is ever downloaded or installed
-      automatically.
-    </p>
-    <div class="btn-row">
-      <a href="{% url 'dashboard:export_diagnostics' %}" class="btn btn-secondary">Export diagnostics</a>
-      <form method="post" style="display:inline;">
+  <div class="tab-panel" data-tab="ai_news">
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">API keys</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        Never shown again after saving (NFR-SEC-02). Finnhub:
+        <span class="{% if has_finnhub_key %}text-green{% else %}text-red{% endif %}">{{ has_finnhub_key|yesno:"configured,not set" }}</span>
+        · Gemini:
+        <span class="{% if has_gemini_key %}text-green{% else %}text-red{% endif %}">{{ has_gemini_key|yesno:"configured,not set" }}</span>
+        · Claude API:
+        <span class="{% if has_claude_api_key %}text-green{% else %}text-red{% endif %}">{{ has_claude_api_key|yesno:"configured,not set" }}</span>
+        · Telegram:
+        <span class="{% if has_telegram %}text-green{% else %}text-red{% endif %}">{{ has_telegram|yesno:"configured,not set" }}</span>
+      </p>
+      <form method="post">
         {% csrf_token %}
-        <input type="hidden" name="action" value="check_updates">
-        <button type="submit" class="btn btn-secondary">Check for updates</button>
+        <input type="hidden" name="action" value="save_keys">
+        <div class="field-group">
+          <label>Finnhub API key (<a href="https://finnhub.io/register" target="_blank" rel="noopener">get a free key</a>)</label>
+          <input type="password" name="news_finnhub_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
+        </div>
+        <div class="field-group">
+          <label>Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">get a free key</a>)</label>
+          <input type="password" name="ai_gemini_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
+        </div>
+        <div class="field-group">
+          <label>Claude API key (<a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">get one from the Anthropic console</a>){% if claude_code_detection %} — a key-based account, separate from the personal login below{% endif %}</label>
+          <input type="password" name="ai_claude_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
+        </div>
+        <div class="field-group">
+          <label>Telegram bot token (<a href="https://core.telegram.org/bots#how-do-i-create-a-bot" target="_blank" rel="noopener">create one with @BotFather</a>)</label>
+          <input type="password" name="telegram_bot_token" placeholder="••••••••" style="width:100%;padding:8px;">
+        </div>
+        <div class="field-group">
+          <label>Telegram chat id</label>
+          <input type="password" name="telegram_chat_id" placeholder="••••••••" style="width:100%;padding:8px;">
+        </div>
+        <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+        <button type="submit" class="btn btn-secondary">Save keys</button>
       </form>
     </div>
-    {% if update_check_result %}
-      <p style="margin-top:12px;" class="{% if update_check_result.update_available %}text-green{% else %}text-muted{% endif %}">
-        {% if not update_check_result.checked %}
-          {{ update_check_result.reason }}
-        {% elif update_check_result.update_available %}
-          A newer version is available: {{ update_check_result.latest_version }} (you have {{ update_check_result.current_version }}).
-          {% if update_check_result.download_url %}<a href="{{ update_check_result.download_url }}" target="_blank" rel="noopener">Download</a>.{% endif %}
-          {{ update_check_result.notes }}
-        {% else %}
-          You're up to date ({{ update_check_result.current_version }}).
+
+    {% if claude_code_detection %}
+      <div class="card" style="margin-bottom:16px;">
+        <h2 style="margin-top:0;">Claude Code (personal) — connection &amp; skill (CC-01..08)</h2>
+        <p class="text-muted" style="font-size:0.85rem;">
+          Uses your own signed-in Claude Code login (claude.ai subscription), not an API
+          key. Every call runs from a dedicated, empty sandbox folder with no file, shell
+          or web access — it can only read the market-analyst skill below and the small
+          data package sent to it. This card is for connecting and testing it; it doesn't
+          decide trades yet (that's a later phase).
+        </p>
+        <p>
+          Status:
+          {% if claude_code_detection.found and claude_code_detection.likely_signed_in %}
+            <span class="text-green">Found &amp; likely signed in</span> ({{ claude_code_detection.path }})
+          {% elif claude_code_detection.found %}
+            <span class="text-red">Found, not signed in</span> ({{ claude_code_detection.path }})
+          {% else %}
+            <span class="text-red">Not found</span>
+          {% endif %}
+        </p>
+        {% if claude_code_detection.fix_it %}
+          <p class="text-muted" style="font-size:0.82rem;">{{ claude_code_detection.fix_it }}</p>
         {% endif %}
-      </p>
+
+        <h3>Skill editor</h3>
+        <p class="text-muted" style="font-size:0.8rem;">
+          The long, stable instructions Claude Code reads (CC-06).
+          {% if claude_code_skill_is_default %}Currently the default template.{% else %}Currently edited from the default template.{% endif %}
+        </p>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="save_skill">
+          <textarea name="skill_text" rows="14" style="width:100%;padding:8px;font-family:monospace;font-size:0.8rem;">{{ claude_code_skill_text }}</textarea>
+          <div class="btn-row" style="margin-top:8px;">
+            <button type="submit" class="btn btn-secondary">Save skill</button>
+          </div>
+        </form>
+        <form method="post" style="margin-top:8px;" data-confirm="Reset the skill to the default template?">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="reset_skill">
+          <button type="submit" class="btn btn-secondary">Reset to default</button>
+        </form>
+
+        <h3>Test</h3>
+        <p class="text-muted" style="font-size:0.8rem;">Sends a small sample data package and shows the parsed answer — not a real trade decision.</p>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="test_claude_code">
+          <button type="submit" class="btn btn-secondary">Test Claude Code</button>
+        </form>
+        {% if claude_code_test_result %}
+          <div class="card" style="margin-top:12px;background:rgba(255,255,255,0.03);">
+            <p><strong>Bias:</strong> {{ claude_code_test_result.bias }} &middot; <strong>Confidence:</strong> {{ claude_code_test_result.confidence_pct }}%</p>
+            <p>{{ claude_code_test_result.reason }}</p>
+            <p class="text-muted" style="font-size:0.78rem;">
+              Latency {{ claude_code_test_result.latency_ms }}ms
+              {% if claude_code_test_result.cost_usd != None %}&middot; ${{ claude_code_test_result.cost_usd|floatformat:4 }} equivalent API cost, informational only — your Claude Code login is a subscription (metered by usage limits, not per call), so this isn't a real charge{% endif %}
+            </p>
+          </div>
+        {% endif %}
+      </div>
     {% endif %}
   </div>
 
-  <div class="card" style="margin-bottom:16px;">
-    <h2 style="margin-top:0;">Network access</h2>
-    <p class="text-muted" style="font-size:0.85rem;">
-      Currently: <strong class="{% if lan_access_allowed %}text-red{% else %}text-green{% endif %}">
-        {{ lan_access_allowed|yesno:"Other devices on your network can reach GoldBot,Localhost only" }}
-      </strong>. GoldBot binds to 127.0.0.1 by default so only this computer can reach it
-      (NFR-SEC-04). Turning this on lets other devices on your network open the
-      dashboard too — still password-protected, but anyone on the same network
-      could try to log in. A restart is needed after changing this.
-    </p>
-    <form method="post">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="set_lan_access">
-      <div class="field-group"><label><input type="checkbox" name="lan_access_allowed" {% if lan_access_allowed %}checked{% endif %}> Allow access from other devices on my network</label></div>
-      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
-      <button type="submit" class="btn btn-danger">Update network access</button>
-    </form>
+  <div class="tab-panel" data-tab="live">
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Live trading</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Currently: <strong class="{% if live_trading_enabled %}text-green{% else %}text-red{% endif %}">{{ live_trading_enabled|yesno:"Enabled,Disabled" }}</strong>.
+        Requires {{ 20 }}+ completed demo trades (FR-RISK-20) and your password to change.
+      </p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="toggle_live">
+        <div class="field-group"><label><input type="checkbox" name="live_trading_enabled" {% if live_trading_enabled %}checked{% endif %}> Enable live trading</label></div>
+        <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+        <button type="submit" class="btn btn-danger">Update live trading</button>
+      </form>
+    </div>
+
+    {% if kill_switch_locked %}
+      <div class="card" style="margin-bottom:16px;border-color:var(--red);">
+        <h2 style="margin-top:0;color:var(--red);">Kill switch engaged</h2>
+        <p class="text-muted" style="font-size:0.85rem;">
+          Drawdown from peak equity hit the configured limit (FR-RISK-09) — every
+          position was closed and new trades are blocked until this is reset.
+        </p>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="reset_kill_switch">
+          <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+          <button type="submit" class="btn btn-danger">Reset kill switch</button>
+        </form>
+      </div>
+    {% endif %}
   </div>
+
+  <div class="tab-panel" data-tab="system">
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Backups</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Backup now, restore, and see the automatic daily backups (last 7 kept) on the
+        <a href="{% url 'dashboard:backups' %}">Backups page</a> (FR-SET-08).
+      </p>
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Updates &amp; diagnostics</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Export diagnostics bundles the log files and your settings (secrets
+        and broker passwords always left out) into one ZIP to attach to a bug
+        report (FR-PKG-08). Checking for updates only reads the manifest URL
+        configured above — nothing is ever downloaded or installed
+        automatically.
+      </p>
+      <div class="btn-row">
+        <a href="{% url 'dashboard:export_diagnostics' %}" class="btn btn-secondary">Export diagnostics</a>
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="check_updates">
+          <button type="submit" class="btn btn-secondary">Check for updates</button>
+        </form>
+      </div>
+      {% if update_check_result %}
+        <p style="margin-top:12px;" class="{% if update_check_result.update_available %}text-green{% else %}text-muted{% endif %}">
+          {% if not update_check_result.checked %}
+            {{ update_check_result.reason }}
+          {% elif update_check_result.update_available %}
+            A newer version is available: {{ update_check_result.latest_version }} (you have {{ update_check_result.current_version }}).
+            {% if update_check_result.download_url %}<a href="{{ update_check_result.download_url }}" target="_blank" rel="noopener">Download</a>.{% endif %}
+            {{ update_check_result.notes }}
+          {% else %}
+            You're up to date ({{ update_check_result.current_version }}).
+          {% endif %}
+        </p>
+      {% endif %}
+    </div>
+
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Network access</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Currently: <strong class="{% if lan_access_allowed %}text-red{% else %}text-green{% endif %}">
+          {{ lan_access_allowed|yesno:"Other devices on your network can reach GoldBot,Localhost only" }}
+        </strong>. GoldBot binds to 127.0.0.1 by default so only this computer can reach it
+        (NFR-SEC-04). Turning this on lets other devices on your network open the
+        dashboard too — still password-protected, but anyone on the same network
+        could try to log in. A restart is needed after changing this.
+      </p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="set_lan_access">
+        <div class="field-group"><label><input type="checkbox" name="lan_access_allowed" {% if lan_access_allowed %}checked{% endif %}> Allow access from other devices on my network</label></div>
+        <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+        <button type="submit" class="btn btn-danger">Update network access</button>
+      </form>
+    </div>
+  </div>
+
+  {% if eabridge_ea_install_result or eabridge_launch_result %}
+    <div class="tab-panel" data-tab="broker">
+      {% if eabridge_ea_install_result %}
+        <p class="{% if eabridge_ea_install_result.success %}text-green{% else %}text-red{% endif %}">{{ eabridge_ea_install_result.detail }}</p>
+      {% endif %}
+      {% if eabridge_launch_result %}
+        <p class="{% if eabridge_launch_result.success %}text-green{% else %}text-red{% endif %}">{{ eabridge_launch_result.detail }}</p>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if is_macos %}
+    <div class="tab-panel" data-tab="broker">
+      <div class="card" style="margin-bottom:16px;">
+        <h2 style="margin-top:0;">Mac EA bridge setup — actions</h2>
+        <div class="btn-row">
+          <form method="post" style="display:inline;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="install_eabridge_ea">
+            <button type="submit" class="btn btn-secondary">1. Install EA file</button>
+          </form>
+          <form method="post" style="display:inline;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="launch_mt5_terminal">
+            <button type="submit" class="btn btn-secondary">2. Open / bring forward MT5</button>
+          </form>
+        </div>
+        <p class="text-muted" style="font-size:0.78rem;margin-top:8px;">
+          "Install EA file" only copies the source in — open it in MetaEditor
+          (F7) to compile, then drag the compiled EA onto a chart and tick
+          "Allow Algo Trading" yourself; GoldBot doesn't drive MT5's own UI.
+          "Open / bring forward MT5" never touches your login — the
+          terminal keeps whatever account it's already signed into.
+        </p>
+      </div>
+    </div>
+  {% endif %}
+
+  <script src="{% static 'dashboard/js/settings-tabs.js' %}" defer></script>
 {% endblock %}

@@ -6,7 +6,7 @@ from django.utils import timezone
 from core.models import Command
 from core.settings_store import get_setting, set_setting
 from execution.commands import process_pending_commands
-from execution.tests.test_pipeline import BiggerBalanceClient
+from execution.tests.test_pipeline import BiggerBalanceClient, seed_analysis_cache
 from journal.models import Trade
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
@@ -60,6 +60,31 @@ def test_buy_command_with_no_valid_trade_marks_done_with_detail():
     command.refresh_from_db()
     assert command.status == "done"
     assert "No trade opened" in command.result_detail
+
+
+def test_generate_signal_command_publishes_a_signal_and_marks_done():
+    client = connected_client_with_a_real_balance()
+    seed_candles()
+    seed_analysis_cache()
+    command = Command.objects.create(action="generate_signal", symbol="EURUSDm", direction="buy")
+
+    process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "done"
+    assert "Signal #" in command.result_detail
+    assert "published" in command.result_detail
+
+
+def test_generate_signal_command_with_no_valid_signal_marks_done_with_detail():
+    client = connected_client()  # no candles seeded -> ATR unavailable
+    command = Command.objects.create(action="generate_signal", symbol="EURUSDm", direction="buy")
+
+    process_pending_commands(client)
+
+    command.refresh_from_db()
+    assert command.status == "done"
+    assert "No signal published" in command.result_detail
 
 
 def test_close_all_command_marks_done():

@@ -12,7 +12,7 @@ from ai.jobs import generate_briefing_now
 from core.models import Command
 from execution.accounts import check_account_connection, switch_active_account
 from execution.controls import close_all, set_bot_paused
-from execution.pipeline import execute_manual_trade
+from execution.pipeline import execute_manual_trade, generate_manual_signal
 from signals.trading import TakeSignalError, take_signal_trade
 
 # NFR-SEC-07: a command is tied to the user who queued it and timestamped
@@ -33,7 +33,7 @@ def _is_duplicate(command) -> bool:
     window_start = command.created_at - timedelta(seconds=DUPLICATE_WINDOW_SECONDS)
     earlier = Command.objects.filter(
         created_by=command.created_by, action=command.action,
-        symbol=command.symbol, account=command.account, signal=command.signal,
+        symbol=command.symbol, account=command.account, signal=command.signal, direction=command.direction,
         created_at__gte=window_start, created_at__lt=command.created_at,
     ).exclude(pk=command.pk)
     return earlier.exists()
@@ -84,6 +84,12 @@ def process_pending_commands(mt5_client) -> None:
                     command.result_detail = f"Trade opened (#{trade.id}) from signal #{command.signal_id}."
                 except TakeSignalError as exc:
                     command.result_detail = str(exc)
+            elif command.action == "generate_signal":
+                created = generate_manual_signal(mt5_client, command.symbol, command.direction)
+                command.result_detail = (
+                    f"Signal #{created.id} published ({created.risk_status})." if created
+                    else "No signal published — see the signal log for why."
+                )
             else:
                 command.status = "failed"
                 command.result_detail = f"Unknown action {command.action!r}."

@@ -150,7 +150,15 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
         _log_signal(symbol, "Bot is paused — not considering new trades.")
         return None
 
-    now = now or timezone.now()
+    # FR-STRAT-01's session_start/session_end are documented and entered
+    # as Africa/Lagos local time, so `now` here has to carry that tzinfo
+    # too for check_strat_01_session_filter's hour comparison to mean
+    # what the Settings page says it means — timezone.now() (UTC) would
+    # silently enforce the window an hour later than configured. The
+    # actual instant is unaffected either way (news blackout/staleness
+    # checks below are pure duration comparisons), only which wall-clock
+    # hour it's compared against.
+    now = now or timezone.localtime()
     blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
     strategy_ctx = build_strategy_context(
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
@@ -198,3 +206,36 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None):
         entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
     )
     return _execute_signal(mt5_client, signal, is_manual=True, now=now, news_blackout_active=blackout)
+
+
+def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None):
+    """The Signals page's "Generate signal" button: like `execute_manual_trade`,
+    this skips the strategy layers and lets the user pick the direction
+    directly, but publishes a `signals.Signal` for review (via the same
+    `publish_signal_from_pipeline` the automatic pipeline uses — so it
+    still runs full sizing, the risk engine and `analyze_trade`'s
+    GREEN/AMBER/RED verdict) instead of placing a real order. Always
+    published with mode="signals_only": it's a row to review and
+    optionally "Take this trade" on, never an immediate trade.
+    """
+    now = now or timezone.now()
+    blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
+    strategy_ctx = build_strategy_context(
+        mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
+        news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
+    )
+    entry_price = strategy_ctx.ask if direction == "buy" else strategy_ctx.bid
+    sl, tp, note = resolve_sl_tp(strategy_ctx, direction, entry_price)
+    pa_context = build_pa_context(strategy_ctx, None)
+    if sl is None:
+        _log_signal(symbol, "Not enough ATR history to size a stop loss.", direction=direction, pa_context=pa_context)
+        return None
+
+    signal = SignalResult(
+        symbol=symbol, direction=direction, reason="Manually generated signal." + (f" {note}" if note else ""),
+        entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
+    )
+    return publish_signal_from_pipeline(
+        mt5_client, signal, confidence, provider, mode="signals_only", trade=None, now=now,
+        news_blackout_active=blackout,
+    )

@@ -59,8 +59,12 @@ def _session_window_for_today(now, settings):
 
 def check_strat_01_session_filter(ctx):
     """FR-STRAT-01: only consider new trades inside the session window, and
-    only within its first `max_run_minutes`.
+    only within its first `max_run_minutes` — unless the Overview page's
+    session-window override is on, for testing/demoing outside normal
+    hours without having to change the configured start/end times.
     """
+    if ctx.settings.get("ignore_session_window"):
+        return True, "Session window override is on — trading at any time.", {}
     window_start, window_end, max_run_until = _session_window_for_today(ctx.now, ctx.settings)
     if not (window_start <= ctx.now < window_end):
         return False, "Outside the configured trading session window.", {}

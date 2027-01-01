@@ -13,7 +13,7 @@ from priceaction.models import PriceActionSnapshot
 from strategy.context import StrategyContext
 
 _SETTING_KEYS = [
-    "session_start", "session_end", "max_run_minutes",
+    "session_start", "session_end", "max_run_minutes", "ignore_session_window",
     "adx_min", "atr_percentile_min", "atr_percentile_max",
     "pullback_atr_mult", "rsi_overbought", "rsi_oversold",
     "sl_swing_buffer_atr_mult", "sl_min_atr_mult", "sl_max_atr_mult", "sl_fallback_atr_mult",

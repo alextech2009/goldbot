@@ -75,6 +75,21 @@ def test_strat_01_fails_past_max_run_time():
     assert not engine.check_strat_01_session_filter(ctx)[0]
 
 
+def test_strat_01_override_passes_outside_session():
+    ctx = make_ctx(now=WEDNESDAY_BEFORE_SESSION, settings={**DEFAULT_SETTINGS, "ignore_session_window": True})
+    assert engine.check_strat_01_session_filter(ctx)[0]
+
+
+def test_strat_01_override_passes_past_max_run_time():
+    ctx = make_ctx(now=WEDNESDAY_PAST_MAX_RUN, settings={**DEFAULT_SETTINGS, "ignore_session_window": True})
+    assert engine.check_strat_01_session_filter(ctx)[0]
+
+
+def test_strat_01_override_off_still_enforces_the_window():
+    ctx = make_ctx(now=WEDNESDAY_BEFORE_SESSION, settings={**DEFAULT_SETTINGS, "ignore_session_window": False})
+    assert not engine.check_strat_01_session_filter(ctx)[0]
+
+
 # --- FR-STRAT-02: news blackout (stubbed) -----------------------------------
 
 def test_strat_02_passes_with_no_blackout():

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 from django.utils import timezone
 
+from ai.models import RiskView
 from analysis.trade_impact import analyze_trade
 from core.models import AccountSnapshot, Tick
 from core.settings_store import get_setting
@@ -65,6 +66,8 @@ class SignalCard:
     checklist_score_pct: float | None = None
     news_score_pct: float | None = None
     overall_score_pct: float | None = None
+    ai_risk_view_text: str | None = None
+    ai_risk_view_age_minutes: float | None = None
 
 
 def _recent_candles(symbol: str, timeframe: str, count: int):
@@ -195,6 +198,18 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
     risk = abs(entry_price - sl)
     r_multiple = abs(tp - entry_price) / risk if risk > 0 else None
 
+    ai_risk_view_text = None
+    ai_risk_view_age_minutes = None
+    if canonical:
+        # Never a fresh AI call from here (this runs in the dashboard
+        # process too) — the same cached-read pattern as
+        # analysis.human_view, refreshed on its own interval by
+        # ai.jobs.refresh_risk_views from run_bot's loop instead.
+        latest_view = RiskView.objects.filter(symbol=canonical, direction=direction).order_by("-created_at").first()
+        if latest_view is not None:
+            ai_risk_view_text = latest_view.text
+            ai_risk_view_age_minutes = (now - latest_view.created_at).total_seconds() / 60
+
     return SignalCard(
         symbol=symbol, direction=direction, status=status, status_reason=status_reason,
         entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume, r_multiple=r_multiple,
@@ -202,4 +217,5 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         ev_usd=impact.ev.get("ev_per_trade_usd") if impact.available else None, risk_rejections=risk_rejections,
         ai_score_pct=confidence, maths_score_pct=maths_pct, checklist_score_pct=checklist_pct,
         news_score_pct=news_pct, overall_score_pct=overall_pct,
+        ai_risk_view_text=ai_risk_view_text, ai_risk_view_age_minutes=ai_risk_view_age_minutes,
     )

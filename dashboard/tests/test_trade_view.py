@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -11,6 +12,10 @@ from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from strategy.engine import CheckResult
 from strategy.models import Signal as StrategyDecisionLog
+
+# A fixed, ordinary Wednesday — never near FR-RISK-16's Friday-close/weekend
+# edge, so this doesn't flip RED depending on what day it's actually run.
+_NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
 
 
 class TradeViewTests(TestCase):
@@ -79,15 +84,17 @@ class TradeViewTests(TestCase):
         ]
         self.client.force_login(self.user)
         with (
+            patch.object(card_module, "timezone") as mock_timezone,
             patch.object(card_module, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
             patch.object(card_module, "evaluate_direction_verbose", return_value=passing_checklist),
-            patch.object(card_module, "resolve_sl_tp", return_value=(1990.0, 2020.0, "")),
+            patch.object(card_module, "resolve_sl_tp", return_value=(1998.0, 2006.0, "")),
         ):
+            mock_timezone.now.return_value = _NOW
             response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Current signal, every symbol")
         self.assertContains(response, "XAUUSDm")
-        self.assertContains(response, "GREEN")
+        self.assertContains(response, 'verdict-badge verdict-green">GREEN<')
 
     def test_buy_queues_a_command(self):
         self.client.force_login(self.user)

@@ -1,4 +1,4 @@
-from ai.schemas import validate_briefing, validate_headline_batch, validate_trade_plan
+from ai.schemas import validate_briefing, validate_headline_batch, validate_risk_view, validate_trade_plan
 from news.symbols import CANONICAL_SYMBOLS
 
 VALID_HEADLINE_ITEM = {
@@ -104,3 +104,23 @@ def test_briefing_bad_key_level_fails():
 
 def test_briefing_not_a_dict_fails():
     assert not validate_briefing(["not", "a", "dict"])
+
+
+def test_valid_risk_view_passes():
+    assert validate_risk_view({"view": "This trade looks reasonable but ADX is just under the floor."})
+
+
+def test_risk_view_too_short_fails():
+    assert not validate_risk_view({"view": "short"})
+
+
+def test_risk_view_too_long_fails():
+    assert not validate_risk_view({"view": "x" * 1501})
+
+
+def test_risk_view_missing_text_fails():
+    assert not validate_risk_view({})
+
+
+def test_risk_view_not_a_dict_fails():
+    assert not validate_risk_view("a string, not a dict")

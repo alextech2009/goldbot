@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from django.core.management.base import BaseCommand
 
-from ai.jobs import evaluate_ai_accuracy, refresh_trade_plans_and_briefings
+from ai.jobs import evaluate_ai_accuracy, refresh_risk_views, refresh_trade_plans_and_briefings
 from analysis.jobs import refresh_historical_stats
 from backtest.jobs import process_pending_backtests
 from core.backups import run_daily_backup_if_due
@@ -159,6 +159,7 @@ class Command(BaseCommand):
         last_news_refresh = 0.0
         last_calendar_refresh = 0.0
         last_ai_refresh = 0.0
+        last_ai_risk_view_refresh = 0.0
         last_symbol_spec_refresh = 0.0
         last_ai_accuracy_refresh = 0.0
         last_analysis_stats_refresh = 0.0
@@ -284,6 +285,10 @@ class Command(BaseCommand):
                 if loop_start - last_ai_refresh >= ai_refresh_seconds:
                     refresh_trade_plans_and_briefings(client)
                     last_ai_refresh = loop_start
+
+                if loop_start - last_ai_risk_view_refresh >= ai_refresh_seconds:  # message-2 item 4
+                    refresh_risk_views()
+                    last_ai_risk_view_refresh = loop_start
 
                 if loop_start - last_symbol_spec_refresh >= SYMBOL_SPEC_REFRESH_SECONDS:  # FR-ANL money/distance math
                     refresh_symbol_specs(client, symbols)

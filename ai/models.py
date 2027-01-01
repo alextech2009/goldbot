@@ -12,6 +12,7 @@ class AiCallLog(models.Model):
         ("headline_analysis", "Headline analysis"),
         ("trade_plan", "Trade plan"),
         ("briefing", "Market briefing"),
+        ("risk_view", "AI risk view"),
         ("claude_code_test", "Claude Code skill test"),
         ("headline_web_search", "Headline web-search cross-check"),
         ("briefing_web_search", "Briefing web-search cross-check"),
@@ -93,6 +94,28 @@ class Briefing(models.Model):
     price_at_call = models.FloatField(null=True, blank=True)  # for scenario-outcome tracking (FR-AI-07)
     provider = models.CharField(max_length=30, default="gemini")  # CC-09, see TradePlan.provider
     web_search_sources = models.JSONField(default=list)  # CC-12/13: [{"title", "url"}], empty unless searched
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class RiskView(models.Model):
+    """The latest AI risk view per symbol+direction (message-2 item 4):
+    2-4 plain-English sentences explaining a signals.card.SignalCard's
+    scores/failed checks/news, the way a senior trader would brief a
+    junior one. Advisory text only — never a source of any risk number,
+    level or rule; the card's own fields are computed in code before
+    this ever runs, and nothing here is read back into risk/strategy
+    logic. `status` is snapshotted (not looked up live) so a stale view
+    can visibly disagree with a card that's since changed.
+    """
+
+    symbol = models.CharField(max_length=20, db_index=True)  # canonical: "XAUUSD" / "EURUSD"
+    direction = models.CharField(max_length=4, blank=True)  # "buy" / "sell" / "" (WAIT had none)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    status = models.CharField(max_length=10, blank=True)  # GREEN/AMBER/RED/WAIT at call time
+    text = models.TextField()
+    provider = models.CharField(max_length=30, default="gemini")  # CC-09, see TradePlan.provider
 
     class Meta:
         ordering = ["-created_at"]

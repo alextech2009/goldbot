@@ -100,3 +100,14 @@ def validate_briefing(data) -> bool:
         if not isinstance(level, dict) or not isinstance(level.get("label"), str) or not _is_number(level.get("price")):
             return False
     return True
+
+
+def validate_risk_view(data) -> bool:
+    """message-2 item 4: advisory text only — nothing here is a number or
+    a rule, so the only thing worth checking is that it's a real,
+    reasonably-sized block of prose, not empty or absurdly long.
+    """
+    if not isinstance(data, dict):
+        return False
+    text = data.get("view")
+    return isinstance(text, str) and 10 <= len(text.strip()) <= 1500

@@ -3,13 +3,30 @@ from unittest.mock import Mock, patch
 import pytest
 from django.utils import timezone
 
-from ai.jobs import evaluate_ai_accuracy, generate_briefing_now, refresh_trade_plans_and_briefings
-from ai.models import Briefing, PredictionOutcome, TradePlan
+from ai.jobs import (
+    evaluate_ai_accuracy,
+    generate_briefing_now,
+    refresh_risk_views,
+    refresh_trade_plans_and_briefings,
+)
+from ai.models import Briefing, PredictionOutcome, RiskView, TradePlan
 from core.settings_store import set_setting
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
+from signals.card import SignalCard
 
 pytestmark = pytest.mark.django_db
+
+
+def _card(**overrides):
+    base = {
+        "symbol": "XAUUSDm", "direction": "buy", "status": "AMBER", "status_reason": "r",
+        "entry_price": 2650.0, "sl_price": 2640.0, "tp_price": 2670.0, "volume": 0.1, "r_multiple": 2.0,
+        "checklist": [], "ai_score_pct": 65.0, "maths_score_pct": None, "checklist_score_pct": 50.0,
+        "news_score_pct": 60.0, "overall_score_pct": 58.0,
+    }
+    base.update(overrides)
+    return SignalCard(**base)
 
 
 def connected_client():
@@ -100,6 +117,59 @@ def test_refresh_skips_a_symbol_that_is_still_fresh(mock_get_client):
     refresh_trade_plans_and_briefings(client)
 
     mock_client.generate_json.assert_not_called()
+
+
+@patch("ai.jobs.build_signal_card")
+def test_refresh_risk_views_does_nothing_without_an_api_key(mock_build_card):
+    mock_build_card.return_value = _card(symbol="XAUUSDm", direction="buy")
+    set_setting("active_symbols", ["XAUUSDm"])
+
+    refresh_risk_views()
+
+    assert RiskView.objects.count() == 0
+
+
+@patch("ai.router.get_configured_client")
+@patch("ai.jobs.build_signal_card")
+def test_refresh_risk_views_creates_a_view_for_a_symbol_with_a_direction(mock_build_card, mock_get_client):
+    mock_build_card.return_value = _card(symbol="XAUUSDm", direction="buy")
+    mock_client = Mock()
+    mock_client.generate_json.return_value = {"view": "A reasonable trade with one soft spot."}
+    mock_get_client.return_value = mock_client
+    set_setting("active_symbols", ["XAUUSDm"])
+
+    refresh_risk_views()
+
+    assert RiskView.objects.filter(symbol="XAUUSD", direction="buy").exists()
+
+
+@patch("ai.router.get_configured_client")
+@patch("ai.jobs.build_signal_card")
+def test_refresh_risk_views_skips_a_wait_card(mock_build_card, mock_get_client):
+    mock_build_card.return_value = _card(symbol="XAUUSDm", direction=None, status="WAIT", status_reason="no trend")
+    mock_client = Mock()
+    mock_get_client.return_value = mock_client
+    set_setting("active_symbols", ["XAUUSDm"])
+
+    refresh_risk_views()
+
+    mock_client.generate_json.assert_not_called()
+    assert RiskView.objects.count() == 0
+
+
+@patch("ai.router.get_configured_client")
+@patch("ai.jobs.build_signal_card")
+def test_refresh_risk_views_skips_a_symbol_that_is_still_fresh(mock_build_card, mock_get_client):
+    mock_build_card.return_value = _card(symbol="XAUUSDm", direction="buy")
+    mock_client = Mock()
+    mock_get_client.return_value = mock_client
+    RiskView.objects.create(symbol="XAUUSD", direction="buy", status="AMBER", text="already explained")
+    set_setting("active_symbols", ["XAUUSDm"])
+
+    refresh_risk_views()
+
+    mock_client.generate_json.assert_not_called()
+    assert RiskView.objects.count() == 1
 
 
 def test_generate_briefing_now_returns_false_without_an_api_key():

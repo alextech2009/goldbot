@@ -195,6 +195,7 @@ DEFAULTS = {
     "ai_route_news_tagging": "gemini",  # CC-09: gemini / claude_api
     "ai_route_trade_decision": "claude_code",  # CC-09: claude_code / claude_api / gemini
     "ai_route_briefing": "claude_code",  # CC-09: claude_code / claude_api
+    "ai_route_risk_view": "claude_code",  # CC-09: claude_code / claude_api / gemini
     "ai_claude_api_model_sonnet": "claude-sonnet-4-5",
     "ai_claude_api_model_haiku": "claude-haiku-4-5",
     "ai_claude_api_rate_limit_per_minute": 10,

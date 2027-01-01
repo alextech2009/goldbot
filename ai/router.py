@@ -32,8 +32,13 @@ from ai.claude_code_client import (
 )
 from ai.gemini_client import AiClientError, get_configured_client
 from ai.headline_analysis import analyze_headlines
-from ai.models import AiCallLog, Briefing, TradePlan
-from ai.schemas import validate_briefing, validate_trade_plan
+from ai.models import AiCallLog, Briefing, RiskView, TradePlan
+from ai.risk_view import (
+    RISK_VIEW_SCHEMA,
+    generate_risk_view,
+)
+from ai.risk_view import build_data_package as build_risk_view_package
+from ai.schemas import validate_briefing, validate_risk_view, validate_trade_plan
 from ai.trade_plan import (
     TRADE_DECISION_SCHEMA,
     generate_trade_plan,
@@ -44,6 +49,7 @@ from core.settings_store import get_setting
 logger = logging.getLogger(__name__)
 
 TRADE_DECISION_CHAIN = ["claude_code", "claude_api_sonnet", "claude_api_haiku", "gemini"]
+RISK_VIEW_CHAIN = ["claude_code", "claude_api_sonnet", "claude_api_haiku", "gemini"]
 # Gemini isn't in the spec's own briefing fallback table, but it's kept as
 # the final fallback here anyway: Gemini was the *only* provider before
 # Phase 14/15, so a Gemini-only setup (no Claude Code/API configured at
@@ -84,6 +90,7 @@ def _ordered_chain(fixed_chain: list[str], primary: str) -> list[str]:
 _CLAUDE_API_PRIMARY_TIER = {
     "trade_decision": "claude_api_sonnet",
     "briefing": "claude_api_sonnet",
+    "risk_view": "claude_api_sonnet",
     "news_tagging": "claude_api_haiku",
 }
 
@@ -204,6 +211,50 @@ def get_briefing(ctx, canonical_symbol: str, *, now=None) -> Briefing | None:
             logger.warning("Claude Code usage-limited for briefing (%s): %s", canonical_symbol, exc)
         except _RETRYABLE as exc:
             logger.warning("%s failed for briefing (%s): %s", provider, canonical_symbol, exc)
+    return None
+
+
+def get_risk_view(card, canonical_symbol: str, *, now=None) -> RiskView | None:
+    """message-2 item 4: the AI risk view for one signals.card.SignalCard.
+    Same routing/fallback pattern as get_trade_plan/get_briefing above —
+    advisory text only, never a source of any risk number (see
+    ai/risk_view.py's module docstring).
+    """
+    now = now or timezone.now()
+    primary = get_setting("ai_route_risk_view")
+    for provider in _ordered_chain(RISK_VIEW_CHAIN, _resolve_primary("risk_view", primary)):
+        try:
+            if provider == "claude_code":
+                client = _claude_code_client()
+                if client is None:
+                    continue
+                package = build_risk_view_package(card, canonical_symbol, now=now)
+                data = client.call(package, purpose="risk_view", json_schema=RISK_VIEW_SCHEMA, validate=validate_risk_view)
+                if data is None:
+                    continue
+                return RiskView.objects.create(
+                    symbol=canonical_symbol, direction=card.direction or "", status=card.status,
+                    text=data["view"].strip()[:1500], provider=f"claude_code:{get_setting('ai_claude_code_model')}",
+                )
+            elif provider in ("claude_api_sonnet", "claude_api_haiku"):
+                tier = "sonnet" if provider == "claude_api_sonnet" else "haiku"
+                client = _claude_api_client(tier)
+                if client is None:
+                    continue
+                view = generate_risk_view(client, card, canonical_symbol, now=now, provider=f"claude_api:{client.model}")
+                if view is not None:
+                    return view
+            elif provider == "gemini":
+                client = get_configured_client()
+                if client is None:
+                    continue
+                view = generate_risk_view(client, card, canonical_symbol, now=now, provider="gemini")
+                if view is not None:
+                    return view
+        except ClaudeCodeUsageLimitedError as exc:
+            logger.warning("Claude Code usage-limited for risk_view (%s): %s", canonical_symbol, exc)
+        except _RETRYABLE as exc:
+            logger.warning("%s failed for risk_view (%s): %s", provider, canonical_symbol, exc)
     return None
 
 

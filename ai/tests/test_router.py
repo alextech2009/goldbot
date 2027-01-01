@@ -3,22 +3,35 @@ from unittest.mock import Mock, patch
 import pytest
 
 from ai.claude_api_client import ClaudeApiError
-from ai.models import AiCallLog, Briefing, TradePlan
+from ai.models import AiCallLog, Briefing, RiskView, TradePlan
 from ai.router import (
     _ordered_chain,
     _resolve_primary,
     analyze_headlines_routed,
     get_briefing,
+    get_risk_view,
     get_trade_plan,
 )
 from core.settings_store import set_setting
 from news.models import Headline, HeadlineSymbolEffect
+from signals.card import SignalCard
 
 pytestmark = pytest.mark.django_db
 
 
 def _ctx():
     return Mock(bid=2650.0, ask=2650.5, m15_candles=[], h1_candles=[], pa=None)
+
+
+def _card(**overrides):
+    base = {
+        "symbol": "XAUUSDm", "direction": "buy", "status": "AMBER", "status_reason": "r",
+        "entry_price": 2650.0, "sl_price": 2640.0, "tp_price": 2670.0, "volume": 0.1, "r_multiple": 2.0,
+        "checklist": [], "ai_score_pct": 65.0, "maths_score_pct": None, "checklist_score_pct": 50.0,
+        "news_score_pct": 60.0, "overall_score_pct": 58.0,
+    }
+    base.update(overrides)
+    return SignalCard(**base)
 
 
 def test_ordered_chain_puts_primary_first_and_keeps_the_rest_in_order():
@@ -143,6 +156,59 @@ def test_get_briefing_returns_none_when_every_provider_fails(
 
     assert get_briefing(_ctx(), "XAUUSD") is None
     assert Briefing.objects.count() == 0
+
+
+@patch("ai.router.get_configured_client")
+@patch("ai.router._claude_api_client")
+@patch("ai.router._claude_code_client")
+def test_get_risk_view_falls_back_to_gemini_by_default(
+    mock_claude_code, mock_claude_api, mock_get_client,
+):
+    set_setting("ai_route_risk_view", "claude_code")
+    mock_claude_code.return_value = None
+    mock_claude_api.return_value = None
+    mock_gemini_client = Mock()
+    mock_gemini_client.generate_json.return_value = {"view": "A reasonable trade with one soft spot."}
+    mock_get_client.return_value = mock_gemini_client
+
+    view = get_risk_view(_card(), "XAUUSD")
+    assert isinstance(view, RiskView)
+    assert view.provider == "gemini"
+    assert view.direction == "buy"
+    assert view.status == "AMBER"
+
+
+@patch("ai.router.get_configured_client")
+@patch("ai.router._claude_api_client")
+@patch("ai.router._claude_code_client")
+def test_get_risk_view_returns_none_when_every_provider_fails(
+    mock_claude_code, mock_claude_api, mock_get_client,
+):
+    set_setting("ai_route_risk_view", "claude_code")
+    mock_claude_code.return_value = None
+    mock_claude_api.return_value = None
+    mock_get_client.return_value = None
+
+    assert get_risk_view(_card(), "XAUUSD") is None
+    assert RiskView.objects.count() == 0
+
+
+@patch("ai.router.get_configured_client")
+@patch("ai.router._claude_api_client")
+def test_get_risk_view_continues_past_a_raised_provider_error(mock_claude_api, mock_get_client):
+    set_setting("ai_route_risk_view", "claude_api")
+
+    def api_side_effect(tier):
+        raise ClaudeApiError("boom")
+
+    mock_claude_api.side_effect = api_side_effect
+    mock_gemini_client = Mock()
+    mock_gemini_client.generate_json.return_value = {"view": "A reasonable trade with one soft spot."}
+    mock_get_client.return_value = mock_gemini_client
+
+    view = get_risk_view(_card(), "XAUUSD")
+    assert isinstance(view, RiskView)
+    assert view.provider == "gemini"
 
 
 def _headline(**kwargs):

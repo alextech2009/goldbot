@@ -178,6 +178,8 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
                          choices=[("claude_code", "Claude Code (personal)"), ("claude_api", "Claude API"), ("gemini", "Gemini")]),
             SettingField("ai_route_briefing", "Briefing provider", "Primary provider for the market briefing; falls back automatically.", "choice",
                          choices=[("claude_code", "Claude Code (personal)"), ("claude_api", "Claude API"), ("gemini", "Gemini")]),
+            SettingField("ai_route_risk_view", "AI risk view provider", "Primary provider for the signal card's plain-English risk explanation; falls back automatically.", "choice",
+                         choices=[("claude_code", "Claude Code (personal)"), ("claude_api", "Claude API"), ("gemini", "Gemini")]),
             SettingField("ai_claude_api_model_sonnet", "Claude API model (Sonnet tier)", "Anthropic model alias used for trade decisions/briefings.", "str"),
             SettingField("ai_claude_api_model_haiku", "Claude API model (Haiku tier)", "Anthropic model alias used for news tagging and as a cheaper fallback.", "str"),
             SettingField("ai_claude_api_rate_limit_per_minute", "Claude API calls per minute", "Rate limit for the key-based Claude API provider.", "int", min=1, max=60),

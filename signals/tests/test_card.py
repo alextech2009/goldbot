@@ -1,7 +1,7 @@
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
-from django.utils import timezone
 
 from ai.models import TradePlan
 from core.models import AccountSnapshot, Tick
@@ -11,6 +11,10 @@ from signals import card
 from strategy.engine import CheckResult
 
 pytestmark = pytest.mark.django_db
+
+# A fixed, ordinary Wednesday — never near FR-RISK-16's Friday-close/weekend
+# edge, so these tests don't flip RED depending on what day it's actually run.
+_NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
 
 
 def seed_analysis_cache(symbol="EURUSDm"):
@@ -62,14 +66,14 @@ def _failing_checklist():
 
 
 def test_returns_none_without_cached_tick_or_spec():
-    assert card.build_signal_card("EURUSDm") is None
+    assert card.build_signal_card("EURUSDm", now=_NOW) is None
 
 
 def test_waits_when_no_trend_and_no_ai_bias():
     seed_analysis_cache()
     seed_m15_candles()
     with patch.object(card, "check_strat_04_trend_agreement", return_value=(False, "no trend", {})):
-        result = card.build_signal_card("EURUSDm")
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.status == "WAIT"
     assert result.direction is None
 
@@ -83,7 +87,7 @@ def test_ai_bias_is_used_as_the_direction_when_present():
         patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
         patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
     ):
-        result = card.build_signal_card("EURUSDm")
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.direction == "buy"
 
 
@@ -95,7 +99,7 @@ def test_green_when_strategy_and_risk_both_pass():
         patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
         patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
     ):
-        result = card.build_signal_card("EURUSDm")
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.status == "GREEN"
     assert result.direction == "buy"
     assert result.entry_price == pytest.approx(1.0501)
@@ -114,7 +118,7 @@ def test_amber_when_a_strategy_check_fails_but_risk_passes():
         patch.object(card, "evaluate_direction_verbose", return_value=_failing_checklist()),
         patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
     ):
-        result = card.build_signal_card("EURUSDm")
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.status == "AMBER"
     assert "ADX" in result.status_reason
     assert result.near_miss is not None
@@ -130,7 +134,7 @@ def test_red_when_a_risk_rule_fails():
         patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
         patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
     ):
-        result = card.build_signal_card("EURUSDm")
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.status == "RED"
     assert "FR-RISK-09" in result.status_reason
     assert any(r["rule_id"] == "FR-RISK-09" for r in result.risk_rejections)
@@ -144,7 +148,7 @@ def test_waits_when_sl_cannot_be_sized():
         patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
         patch.object(card, "resolve_sl_tp", return_value=(None, None, "")),
     ):
-        result = card.build_signal_card("EURUSDm")
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.status == "WAIT"
     assert "ATR" in result.status_reason
 
@@ -157,9 +161,39 @@ def test_four_scores_are_present_on_a_built_card():
         patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
         patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
     ):
-        result = card.build_signal_card("EURUSDm", now=timezone.now())
+        result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.checklist_score_pct == pytest.approx(100.0)
     assert result.ai_score_pct is None  # no fresh TradePlan seeded
     assert result.maths_score_pct is None  # not enough history yet
     assert result.news_score_pct is not None  # compute_news_score never returns None for a known symbol
     assert result.overall_score_pct is not None
+
+
+def test_ai_risk_view_text_is_read_from_the_latest_cached_view():
+    from ai.models import RiskView
+
+    seed_analysis_cache()
+    seed_m15_candles()
+    RiskView.objects.create(
+        symbol="EURUSD", direction="buy", status="GREEN", text="A clean, low-risk setup.",
+    )
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.ai_risk_view_text == "A clean, low-risk setup."
+    assert result.ai_risk_view_age_minutes is not None
+
+
+def test_ai_risk_view_text_is_none_without_a_cached_view():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.ai_risk_view_text is None

@@ -1,6 +1,7 @@
 import csv
 import secrets
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 
 from django.contrib import messages
@@ -71,8 +72,9 @@ from news.symbols import CANONICAL_SYMBOLS
 from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
+from signals.models import STATUS_CHOICES, SignalEvent
 from signals.models import Signal as SignalsSignal
-from signals.models import SignalEvent
+from signals.stats import signal_csv_rows, signal_stats
 from strategy.context import StrategyContext
 from strategy.context_builder import load_strategy_settings
 from strategy.models import Signal
@@ -275,17 +277,75 @@ class TradeView(LoginRequiredMixin, View):
 
 
 class SignalsView(LoginRequiredMixin, View):
-    """SIG-03/04/10/11/12's Active tab: signals.pipeline.publish_signal_from_pipeline
-    writes the rows here; this only reads and offers a manual Cancel escape
-    hatch (also doubles as a way out of the duplicate-guard window).
+    """SIG-20 to SIG-24's four tabs. signals.pipeline.publish_signal_from_pipeline
+    and signals.outcome.resolve_signal_outcomes write the rows here; this
+    only reads, plus a manual Cancel escape hatch on the Active tab (also
+    doubles as a way out of the duplicate-guard window).
     """
 
     template_name = "dashboard/signals.html"
 
+    def _filtered_history(self, request):
+        signals = SignalsSignal.objects.exclude(status="rejected").prefetch_related("targets")
+        symbol = request.GET.get("symbol", "").strip()
+        if symbol:
+            signals = signals.filter(symbol=symbol)
+        direction = request.GET.get("direction", "").strip()
+        if direction in ("buy", "sell"):
+            signals = signals.filter(direction=direction)
+        status = request.GET.get("status", "").strip()
+        if status:
+            signals = signals.filter(status=status)
+        risk_status = request.GET.get("risk_status", "").strip()
+        if risk_status:
+            signals = signals.filter(risk_status=risk_status)
+        date_from = request.GET.get("date_from", "").strip()
+        if date_from:
+            signals = signals.filter(created_at__date__gte=date_from)
+        date_to = request.GET.get("date_to", "").strip()
+        if date_to:
+            signals = signals.filter(created_at__date__lte=date_to)
+        return signals.order_by("-created_at")
+
     def get(self, request):
+        tab = request.GET.get("tab", "active")
+
+        if tab == "history" and request.GET.get("export") == "csv":
+            response = HttpResponse(content_type="text/csv")
+            response["Content-Disposition"] = 'attachment; filename="goldbot_signals.csv"'
+            writer = csv.writer(response)
+            for row in signal_csv_rows(self._filtered_history(request)):
+                writer.writerow(row)
+            return response
+
         context = {
-            "active_signals": SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets"),
+            "tab": tab, "active_symbols": get_setting("active_symbols"),
+            "trading_mode": get_setting("trading_mode"),
         }
+        if tab == "history":
+            context.update({
+                "signals": self._filtered_history(request)[:200],
+                "filter_symbol": request.GET.get("symbol", ""),
+                "filter_direction": request.GET.get("direction", ""),
+                "filter_status": request.GET.get("status", ""),
+                "filter_risk_status": request.GET.get("risk_status", ""),
+                "filter_date_from": request.GET.get("date_from", ""),
+                "filter_date_to": request.GET.get("date_to", ""),
+                "status_choices": STATUS_CHOICES,
+            })
+        elif tab == "rejected":
+            context["signals"] = SignalsSignal.objects.filter(status="rejected").order_by("-created_at")[:200]
+        elif tab == "stats":
+            period_days = int(request.GET.get("days", 30))
+            since = timezone.now() - timedelta(days=period_days)
+            signals = SignalsSignal.objects.filter(created_at__gte=since).prefetch_related("targets")
+            context.update({"stats": signal_stats(signals), "period_days": period_days})
+        else:
+            tab = "active"
+            context["tab"] = "active"
+            context["active_signals"] = (
+                SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets")
+            )
         return render(request, self.template_name, context)
 
     def post(self, request):

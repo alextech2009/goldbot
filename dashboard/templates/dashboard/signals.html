@@ -1,71 +1,270 @@
 {% extends "dashboard/base.html" %}
 {% block title %}Signals — GoldBot{% endblock %}
 {% block content %}
-  <div class="card" style="margin-bottom:16px;">
-    <h2 style="margin-top:0;">Active signals</h2>
-    <p class="text-muted" style="font-size:0.85rem;">
-      Published when the strategy finds a trade-worthy setup while trading
-      mode is "Signals only" or "Both" — sized and risk-checked the same
-      way a real order would be, but nothing is placed on its own.
-    </p>
-    {% if active_signals %}
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Created</th><th>Symbol</th><th>Dir</th><th>Entry</th><th>SL</th><th>TP</th>
-            <th>Volume</th><th>Confidence</th><th>Risk</th><th>Expires</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for sig in active_signals %}
-            <tr>
-              <td>{{ sig.created_at|date:"M j, H:i" }}</td>
-              <td>{{ sig.symbol }}</td>
-              <td><span class="badge badge-{{ sig.direction }}">{{ sig.direction|upper }}</span></td>
-              <td>{{ sig.entry_price }}</td>
-              <td>{{ sig.sl_price }}</td>
-              <td>{% for target in sig.targets.all %}{{ target.price }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
-              <td>{{ sig.suggested_volume }}</td>
-              <td>{% if sig.confidence_pct != None %}{{ sig.confidence_pct|floatformat:0 }}%{% else %}<span class="text-muted">—</span>{% endif %}</td>
-              <td><span class="verdict-badge verdict-{{ sig.risk_status|lower }}">{{ sig.risk_status }}</span></td>
-              <td>{{ sig.expires_at|date:"M j, H:i" }}</td>
-              <td>
-                <form method="post" style="display:inline;">
-                  {% csrf_token %}
-                  <input type="hidden" name="signal_id" value="{{ sig.id }}">
-                  <button type="submit" class="btn btn-secondary" style="padding:2px 10px;font-size:0.78rem;">Cancel</button>
-                </form>
-              </td>
-            </tr>
-            <tr>
-              <td colspan="11" style="border-bottom:1px solid var(--border);">
-                <details class="risk-detail">
-                  <summary>Why {{ sig.risk_status }}? {{ sig.reason }}</summary>
-                  <dl>
-                    <dt>Risk reason</dt>
-                    <dd>{{ sig.risk_reason }}</dd>
-                    <dt>Money</dt>
-                    <dd>
-                      {% if sig.money %}
-                        Loss at SL ${{ sig.money.loss_at_sl_usd|floatformat:2 }}, gain at TP ${{ sig.money.gain_at_tp_usd|floatformat:2 }},
-                        reward:risk {{ sig.money.reward_risk|floatformat:2 }}.
-                      {% else %}
-                        <span class="text-muted">—</span>
-                      {% endif %}
-                    </dd>
-                    {% if sig.news_score != None %}
-                      <dt>News score</dt>
-                      <dd>{{ sig.news_score|floatformat:0 }}</dd>
-                    {% endif %}
-                  </dl>
-                </details>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    {% else %}
-      <p class="text-muted">No active signals right now.</p>
-    {% endif %}
+  <div class="tab-bar">
+    <a href="?tab=active" class="tab-link {% if tab == 'active' %}active{% endif %}">Active</a>
+    <a href="?tab=history" class="tab-link {% if tab == 'history' %}active{% endif %}">History</a>
+    <a href="?tab=rejected" class="tab-link {% if tab == 'rejected' %}active{% endif %}">Rejected</a>
+    <a href="?tab=stats" class="tab-link {% if tab == 'stats' %}active{% endif %}">Stats</a>
   </div>
+
+  {% if tab == "active" %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Active signals</h2>
+      <p class="text-muted" style="font-size:0.85rem;">
+        Published when the strategy finds a trade-worthy setup while trading
+        mode is "Signals only" or "Both" — sized and risk-checked the same
+        way a real order would be, but nothing is placed on its own.
+      </p>
+      {% if active_signals %}
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Created</th><th>Symbol</th><th>Dir</th><th>Entry</th><th>SL</th><th>Targets</th>
+              <th>Volume</th><th>Confidence</th><th>Risk</th><th>Expires</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sig in active_signals %}
+              <tr>
+                <td>{{ sig.created_at|date:"M j, H:i" }}</td>
+                <td>{{ sig.symbol }}</td>
+                <td><span class="badge badge-{{ sig.direction }}">{{ sig.direction|upper }}</span></td>
+                <td>{{ sig.entry_price }}</td>
+                <td>{{ sig.sl_price }}</td>
+                <td>{% for target in sig.targets.all %}TP{{ target.target_index }} {{ target.price }} ({{ target.close_pct|floatformat:0 }}%){% if not forloop.last %}, {% endif %}{% endfor %}</td>
+                <td>{{ sig.suggested_volume }}</td>
+                <td>{% if sig.confidence_pct != None %}{{ sig.confidence_pct|floatformat:0 }}%{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td><span class="verdict-badge verdict-{{ sig.risk_status|lower }}">{{ sig.risk_status }}</span></td>
+                <td>{{ sig.expires_at|date:"M j, H:i" }}</td>
+                <td>
+                  <form method="post" style="display:inline;">
+                    {% csrf_token %}
+                    <input type="hidden" name="signal_id" value="{{ sig.id }}">
+                    <button type="submit" class="btn btn-secondary" style="padding:2px 10px;font-size:0.78rem;">Cancel</button>
+                  </form>
+                </td>
+              </tr>
+              <tr>
+                <td colspan="11" style="border-bottom:1px solid var(--border);">
+                  <details class="risk-detail">
+                    <summary>Why {{ sig.risk_status }}? {{ sig.reason }}</summary>
+                    <dl>
+                      <dt>Risk reason</dt>
+                      <dd>{{ sig.risk_reason }}</dd>
+                      <dt>Money</dt>
+                      <dd>
+                        {% if sig.money %}
+                          Loss at SL ${{ sig.money.loss_at_sl_usd|floatformat:2 }}, gain at TP ${{ sig.money.gain_at_tp_usd|floatformat:2 }},
+                          reward:risk {{ sig.money.reward_risk|floatformat:2 }}.
+                        {% else %}
+                          <span class="text-muted">—</span>
+                        {% endif %}
+                      </dd>
+                      {% if sig.news_score != None %}
+                        <dt>News score</dt>
+                        <dd>{{ sig.news_score|floatformat:0 }}</dd>
+                      {% endif %}
+                    </dl>
+                  </details>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-muted">No active signals right now.</p>
+      {% endif %}
+    </div>
+
+  {% elif tab == "history" %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Filters</h2>
+      <form method="get" class="filters-bar">
+        <input type="hidden" name="tab" value="history">
+        <select name="symbol">
+          <option value="">All symbols</option>
+          {% for symbol in active_symbols %}
+            <option value="{{ symbol }}" {% if symbol == filter_symbol %}selected{% endif %}>{{ symbol }}</option>
+          {% endfor %}
+        </select>
+        <select name="direction">
+          <option value="">Both directions</option>
+          <option value="buy" {% if filter_direction == "buy" %}selected{% endif %}>Buy</option>
+          <option value="sell" {% if filter_direction == "sell" %}selected{% endif %}>Sell</option>
+        </select>
+        <select name="status">
+          <option value="">Any status</option>
+          {% for value, label in status_choices %}
+            <option value="{{ value }}" {% if value == filter_status %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <select name="risk_status">
+          <option value="">Any risk status</option>
+          <option value="GREEN" {% if filter_risk_status == "GREEN" %}selected{% endif %}>Green</option>
+          <option value="AMBER" {% if filter_risk_status == "AMBER" %}selected{% endif %}>Amber</option>
+        </select>
+        <input type="date" name="date_from" value="{{ filter_date_from }}">
+        <input type="date" name="date_to" value="{{ filter_date_to }}">
+        <button type="submit" class="btn btn-secondary">Apply</button>
+        <a href="?tab=history&symbol={{ filter_symbol }}&direction={{ filter_direction }}&status={{ filter_status }}&risk_status={{ filter_risk_status }}&date_from={{ filter_date_from }}&date_to={{ filter_date_to }}&export=csv" class="btn btn-secondary">Export CSV</a>
+      </form>
+    </div>
+    <div class="card">
+      {% if signals %}
+        <table class="data-table">
+          <thead>
+            <tr><th>Created</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Risk</th><th>Resolved</th><th>R</th><th>$</th></tr>
+          </thead>
+          <tbody>
+            {% for sig in signals %}
+              <tr>
+                <td>{{ sig.created_at|date:"M j, H:i" }}</td>
+                <td>{{ sig.symbol }}</td>
+                <td><span class="badge badge-{{ sig.direction }}">{{ sig.direction|upper }}</span></td>
+                <td><span class="badge badge-{{ sig.status }}">{{ sig.get_status_display }}</span></td>
+                <td><span class="verdict-badge verdict-{{ sig.risk_status|lower }}">{{ sig.risk_status }}</span></td>
+                <td>{{ sig.resolved_at|date:"M j, H:i"|default:"—" }}</td>
+                <td>{% if sig.result_r != None %}<span class="{% if sig.result_r > 0 %}text-green{% else %}text-red{% endif %}">{{ sig.result_r|floatformat:2 }}R</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td>{% if sig.result_usd != None %}${{ sig.result_usd|floatformat:2 }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-muted">No signals match these filters.</p>
+      {% endif %}
+    </div>
+
+  {% elif tab == "rejected" %}
+    <div class="card">
+      <h2 style="margin-top:0;">Rejected signals</h2>
+      <p class="text-muted" style="font-size:0.85rem;">RED verdicts — failed a risk rule, never shown on the Active tab.</p>
+      {% if signals %}
+        <table class="data-table">
+          <thead><tr><th>Created</th><th>Symbol</th><th>Dir</th><th>Reason</th></tr></thead>
+          <tbody>
+            {% for sig in signals %}
+              <tr>
+                <td>{{ sig.created_at|date:"M j, H:i" }}</td>
+                <td>{{ sig.symbol }}</td>
+                <td><span class="badge badge-{{ sig.direction }}">{{ sig.direction|upper }}</span></td>
+                <td>
+                  {{ sig.risk_reason }}
+                  {% for check in sig.risk_checks %}
+                    {% if not check.passed %}<div class="text-muted" style="font-size:0.8rem;">{{ check.rule_id }}: {{ check.message }}</div>{% endif %}
+                  {% endfor %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-muted">No rejected signals yet.</p>
+      {% endif %}
+    </div>
+
+  {% elif tab == "stats" %}
+    <div class="card" style="margin-bottom:16px;">
+      <form method="get" class="filters-bar">
+        <input type="hidden" name="tab" value="stats">
+        <select name="days" onchange="this.form.submit()">
+          <option value="7" {% if period_days == 7 %}selected{% endif %}>Last 7 days</option>
+          <option value="30" {% if period_days == 30 %}selected{% endif %}>Last 30 days</option>
+          <option value="90" {% if period_days == 90 %}selected{% endif %}>Last 90 days</option>
+        </select>
+      </form>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0;">Past results, not a guarantee</h2>
+      {% if stats.resolved_count == 0 %}
+        <p class="text-muted">Not enough resolved signals yet in this period.</p>
+      {% else %}
+        <div class="stat-grid">
+          <div class="stat-tile"><div class="stat-tile-label">Signals published</div><div class="stat-tile-value">{{ stats.total_signals }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Resolved</div><div class="stat-tile-value">{{ stats.resolved_count }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Reached TP1</div><div class="stat-tile-value">{{ stats.pct_reaching_tp1|floatformat:0 }}%</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Reached TP2</div><div class="stat-tile-value">{{ stats.pct_reaching_tp2|floatformat:0 }}%</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Reached TP3</div><div class="stat-tile-value">{{ stats.pct_reaching_tp3|floatformat:0 }}%</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Stopped before TP1</div><div class="stat-tile-value">{{ stats.pct_stopped_before_tp1|floatformat:0 }}%</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Average R</div><div class="stat-tile-value">{{ stats.avg_r|floatformat:2 }}R</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Profit factor</div><div class="stat-tile-value">{{ stats.profit_factor|floatformat:2 }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Expectancy</div><div class="stat-tile-value">{% if stats.expectancy_usd != None %}${{ stats.expectancy_usd|floatformat:2 }}{% else %}—{% endif %}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Current streak</div><div class="stat-tile-value">{{ stats.current_streak }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Longest win streak</div><div class="stat-tile-value text-green">{{ stats.longest_win_streak }}</div></div>
+          <div class="stat-tile"><div class="stat-tile-label">Longest loss streak</div><div class="stat-tile-value text-red">{{ stats.longest_loss_streak }}</div></div>
+        </div>
+
+        {% if stats.single_vs_multi_target %}
+          <h3>Single-target vs multi-target (SIG-24)</h3>
+          <p class="text-muted" style="font-size:0.85rem;">
+            Across {{ stats.single_vs_multi_target.count }} multi-target signal(s): multi-target averaged
+            {{ stats.single_vs_multi_target.multi_avg_r|floatformat:2 }}R, vs
+            {{ stats.single_vs_multi_target.single_avg_r|floatformat:2 }}R if only TP1 had been used (simulated).
+          </p>
+        {% endif %}
+
+        <h3>Win rate by symbol</h3>
+        <table class="data-table">
+          <thead><tr><th>Symbol</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_symbol.items %}
+              <tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <h3>Win rate by confidence band</h3>
+        <table class="data-table">
+          <thead><tr><th>Band</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_confidence_band.items %}
+              <tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <h3>Win rate by risk status</h3>
+        <table class="data-table">
+          <thead><tr><th>Risk status</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_risk_status.items %}
+              <tr><td><span class="verdict-badge verdict-{{ key|lower }}">{{ key }}</span></td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <h3>Win rate by session hour</h3>
+        <table class="data-table">
+          <thead><tr><th>Hour</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_session_hour.items %}
+              <tr><td>{{ key }}:00</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <h3>Win rate by previous-day type</h3>
+        <table class="data-table">
+          <thead><tr><th>Previous-day type</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_prev_day_type.items %}
+              <tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <h3>Win rate by AI model</h3>
+        <table class="data-table">
+          <thead><tr><th>Provider</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_provider.items %}
+              <tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% endif %}
+      <p class="text-muted" style="font-size:0.78rem;margin-top:16px;">Past results, not a guarantee.</p>
+    </div>
+  {% endif %}
 {% endblock %}

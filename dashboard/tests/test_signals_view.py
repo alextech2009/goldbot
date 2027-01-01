@@ -64,3 +64,74 @@ class SignalsViewTests(TestCase):
         self.assertEqual(response.status_code, 404)
         sig.refresh_from_db()
         self.assertEqual(sig.status, "expired")
+
+
+class SignalsHistoryTabTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="trader", password="correct-horse-battery")
+        self.client.force_login(self.user)
+        self.url = reverse("dashboard:signals")
+
+    def test_history_excludes_rejected_but_includes_other_statuses(self):
+        resolved = _make_signal(status="tp1_hit", result_r=1.5, resolved_at=timezone.now())
+        _make_signal(status="rejected")
+
+        response = self.client.get(self.url, {"tab": "history"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(resolved, list(response.context["signals"]))
+        self.assertEqual(len(response.context["signals"]), 1)
+
+    def test_history_filters_by_symbol(self):
+        _make_signal(status="tp1_hit", symbol="EURUSDm")
+        _make_signal(status="tp1_hit", symbol="XAUUSDm")
+
+        response = self.client.get(self.url, {"tab": "history", "symbol": "XAUUSDm"})
+
+        symbols = {s.symbol for s in response.context["signals"]}
+        self.assertEqual(symbols, {"XAUUSDm"})
+
+    def test_history_csv_export(self):
+        _make_signal(status="tp1_hit", result_r=1.5)
+
+        response = self.client.get(self.url, {"tab": "history", "export": "csv"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/csv")
+        body = response.content.decode()
+        self.assertIn("created_at", body.splitlines()[0])
+
+
+class SignalsRejectedTabTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="trader", password="correct-horse-battery")
+        self.client.force_login(self.user)
+        self.url = reverse("dashboard:signals")
+
+    def test_rejected_tab_lists_only_rejected_signals(self):
+        rejected = _make_signal(status="rejected", risk_status="RED")
+        _make_signal(status="active")
+
+        response = self.client.get(self.url, {"tab": "rejected"})
+
+        self.assertEqual(list(response.context["signals"]), [rejected])
+
+
+class SignalsStatsTabTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="trader", password="correct-horse-battery")
+        self.client.force_login(self.user)
+        self.url = reverse("dashboard:signals")
+
+    def test_stats_tab_renders_with_no_resolved_signals(self):
+        response = self.client.get(self.url, {"tab": "stats"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Not enough resolved signals")
+
+    def test_stats_tab_shows_computed_figures(self):
+        _make_signal(status="tp1_hit", result_r=1.5, result_usd=15.0, resolved_at=timezone.now())
+
+        response = self.client.get(self.url, {"tab": "stats"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["stats"]["resolved_count"], 1)

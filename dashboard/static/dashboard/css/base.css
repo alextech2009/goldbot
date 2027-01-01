@@ -411,6 +411,33 @@ table.data-table td {
   padding: 6px 10px;
 }
 
+/* --- Page-level tabs (e.g. the Signals page) --- */
+
+.tab-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-link {
+  padding: 8px 14px;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: 0.88rem;
+  border-bottom: 2px solid transparent;
+}
+
+.tab-link:hover {
+  color: var(--text);
+}
+
+.tab-link.active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
 .score-gauges {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

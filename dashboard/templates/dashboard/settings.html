@@ -77,8 +77,33 @@
         <label>Claude API key (<a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">get one from the Anthropic console</a>){% if claude_code_detection %} — a key-based account, separate from the personal login above{% endif %}</label>
         <input type="password" name="ai_claude_api_key" placeholder="••••••••" style="width:100%;padding:8px;">
       </div>
+      <div class="field-group">
+        <label>Telegram bot token (<a href="https://core.telegram.org/bots#how-do-i-create-a-bot" target="_blank" rel="noopener">create one with @BotFather</a>)</label>
+        <input type="password" name="telegram_bot_token" placeholder="••••••••" style="width:100%;padding:8px;">
+      </div>
+      <div class="field-group">
+        <label>Telegram chat id</label>
+        <input type="password" name="telegram_chat_id" placeholder="••••••••" style="width:100%;padding:8px;">
+      </div>
       <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
       <button type="submit" class="btn btn-secondary">Save keys</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Telegram alerts (SIG-29)</h2>
+    <p class="text-muted" style="font-size:0.82rem;">
+      Mirrors the same signal alerts above to a Telegram chat. Off by default. Currently:
+      <span class="{% if has_telegram %}text-green{% else %}text-red{% endif %}">{{ has_telegram|yesno:"configured,not set" }}</span>.
+      {% if telegram_test_result %}
+        <br>Last test: <span class="{% if telegram_test_result.success %}text-green{% else %}text-red{% endif %}">{{ telegram_test_result.detail }}</span>
+      {% endif %}
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="test_telegram">
+      <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
+      <button type="submit" class="btn btn-secondary">Send test message</button>
     </form>
   </div>
 

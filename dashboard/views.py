@@ -59,6 +59,7 @@ from core.paths import get_lan_access_flag_path, is_lan_access_allowed
 from core.secrets_store import get_secret, set_secret
 from core.settings_schema import SETTINGS_SCHEMA
 from core.settings_store import get_setting, set_setting
+from core.telegram import send_telegram_message
 from core.update_check import check_for_updates
 from dashboard.reauth import password_confirmed
 from execution.accounts import set_account_password
@@ -634,6 +635,8 @@ class SettingsView(LoginRequiredMixin, View):
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
             "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
             "has_claude_api_key": bool(get_secret("ai_claude_api_key")),
+            "has_telegram": bool(get_secret("telegram_bot_token")) and bool(get_secret("telegram_chat_id")),
+            "telegram_test_result": request.session.pop("telegram_test_result", None),
             "update_check_result": request.session.pop("update_check_result", None),
             "lan_access_allowed": is_lan_access_allowed(),
         }
@@ -713,6 +716,28 @@ class SettingsView(LoginRequiredMixin, View):
                 set_secret("ai_claude_api_key", claude_api_key, user=request.user)
                 AuditLog.objects.create(user=request.user, action="api_key_changed", detail="ai_claude_api_key")
                 messages.success(request, "Claude API key saved.")
+            telegram_bot_token = request.POST.get("telegram_bot_token", "").strip()
+            telegram_chat_id = request.POST.get("telegram_chat_id", "").strip()
+            if telegram_bot_token:
+                set_secret("telegram_bot_token", telegram_bot_token, user=request.user)
+                AuditLog.objects.create(user=request.user, action="api_key_changed", detail="telegram_bot_token")
+                messages.success(request, "Telegram bot token saved.")
+            if telegram_chat_id:
+                set_secret("telegram_chat_id", telegram_chat_id, user=request.user)
+                AuditLog.objects.create(user=request.user, action="api_key_changed", detail="telegram_chat_id")
+                messages.success(request, "Telegram chat id saved.")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "test_telegram":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to test Telegram.")
+                return redirect(reverse("dashboard:settings"))
+            success, detail = send_telegram_message("GoldBot test message — if you can read this, Telegram alerts are wired up correctly.")
+            request.session["telegram_test_result"] = {"success": success, "detail": detail}
+            if success:
+                messages.success(request, "Test message sent.")
+            else:
+                messages.error(request, f"Telegram test failed: {detail}")
             return redirect(reverse("dashboard:settings"))
 
         if action == "toggle_live":

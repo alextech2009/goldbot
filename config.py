@@ -134,6 +134,12 @@ DEFAULTS = {
     "sig_alert_expired": True,
     "sig_alert_news_exit": True,
     "telegram_enabled": False,  # SIG-29
+    # telegram_bot_token/telegram_chat_id are handled via
+    # core/secrets_store.py (encrypted at rest), same convention as the
+    # Finnhub/Gemini/Claude API keys — "" means not configured, feature
+    # skips quietly.
+    "telegram_bot_token": "",  # SIG-29
+    "telegram_chat_id": "",  # SIG-29
     # --- News & calendar (FR-NEWS). API keys are stored encrypted — see
     # core/secrets_store.py — and default to "" (feature skips quietly,
     # per "External services" in the README, until a key is set).

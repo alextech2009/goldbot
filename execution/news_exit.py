@@ -19,12 +19,12 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from core.notifications import notify
 from core.settings_store import get_setting
 from journal.models import NewsExitEvent, Trade
 from marketdata.models import CandleBar, SymbolSpec
 from news.models import CalendarEvent, Headline, NewsScoreSnapshot
 from news.symbols import canonical_symbol
+from signals.alerts import notify_signal_event
 from signals.models import SignalEvent
 from signals.resolution import compute_result_r_and_usd
 
@@ -197,12 +197,11 @@ def check_news_exits(mt5_client) -> None:
 
         if _profit_r_after_spread(trade, mt5_client) < settings["min_profit_r"]:
             if not trade.news_exit_alert_sent:
-                if get_setting("sig_alert_news_exit"):
-                    notify(
-                        "news_exit_alert",
-                        f"{trade.symbol} {trade.direction.upper()}: {detail} Not yet in enough profit to act automatically.",
-                        symbol=trade.symbol,
-                    )
+                notify_signal_event(
+                    "news_exit_alert",
+                    f"{trade.symbol} {trade.direction.upper()}: {detail} Not yet in enough profit to act automatically.",
+                    symbol=trade.symbol,
+                )
                 trade.news_exit_alert_sent = True
                 trade.save(update_fields=["news_exit_alert_sent"])
             continue
@@ -238,8 +237,7 @@ def check_news_exits(mt5_client) -> None:
             action=action, price=current_price, original_sl=original_sl, original_tp=original_tp,
         )
         _sync_linked_signal(trade, detail=detail, price=current_price, now=now, target1_closed=target1_closed, fully_closed=fully_closed)
-        if get_setting("sig_alert_news_exit"):
-            notify("news_exit", message, symbol=trade.symbol)
+        notify_signal_event("news_exit", message, symbol=trade.symbol)
 
 
 def simulate_without_news_exit(event: NewsExitEvent) -> float | None:

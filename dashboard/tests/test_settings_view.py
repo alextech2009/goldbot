@@ -85,6 +85,41 @@ class SettingsViewTests(TestCase):
         })
         self.assertEqual(get_secret("news_finnhub_api_key"), "abc123")
 
+    def test_save_keys_saves_telegram_bot_token_and_chat_id(self):
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "save_keys", "telegram_bot_token": "abc123", "telegram_chat_id": "999",
+            "confirm_password": "correct-horse-battery",
+        })
+        self.assertEqual(get_secret("telegram_bot_token"), "abc123")
+        self.assertEqual(get_secret("telegram_chat_id"), "999")
+        self.assertTrue(AuditLog.objects.filter(action="api_key_changed", detail="telegram_bot_token").exists())
+
+    def test_test_telegram_requires_password_confirmation(self):
+        response = self.client.post(reverse("dashboard:settings"), {"action": "test_telegram"})
+        self.assertRedirects(response, reverse("dashboard:settings"))
+        self.assertNotIn("telegram_test_result", self.client.session)
+
+    @patch("core.telegram.requests.post")
+    def test_test_telegram_reports_success(self, mock_post):
+        from core.secrets_store import set_secret
+        set_secret("telegram_bot_token", "abc123")
+        set_secret("telegram_chat_id", "999")
+        mock_response = Mock()
+        mock_response.ok = True
+        mock_post.return_value = mock_response
+
+        response = self.client.post(reverse("dashboard:settings"), {
+            "action": "test_telegram", "confirm_password": "correct-horse-battery",
+        }, follow=True)
+
+        self.assertContains(response, "Test message sent.")
+
+    def test_test_telegram_reports_failure_when_not_configured(self):
+        response = self.client.post(reverse("dashboard:settings"), {
+            "action": "test_telegram", "confirm_password": "correct-horse-battery",
+        }, follow=True)
+        self.assertContains(response, "Telegram test failed")
+
     def test_toggle_live_requires_password_confirmation(self):
         self.client.post(reverse("dashboard:settings"), {
             "action": "toggle_live", "live_trading_enabled": "on",

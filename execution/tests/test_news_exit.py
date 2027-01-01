@@ -103,6 +103,28 @@ def test_news_exit_notification_respects_its_toggle():
     assert not NotificationEvent.objects.filter(kind="news_exit").exists()
 
 
+def test_news_exit_action_mirrors_to_telegram_when_enabled():
+    from unittest.mock import Mock, patch
+
+    from core.secrets_store import set_secret
+
+    set_secret("telegram_bot_token", "abc123")
+    set_secret("telegram_chat_id", "999")
+    set_setting("telegram_enabled", True)
+    client = connected_client()
+    make_trade(client, open_price=2650.0, sl=2600.0)
+    make_calendar_event(minutes_from_now=5)
+    client._prices["XAUUSDm"] = 2680.0
+
+    with patch("core.telegram.requests.post") as mock_post:
+        mock_response = Mock()
+        mock_response.ok = True
+        mock_post.return_value = mock_response
+        check_news_exits(client)
+
+    mock_post.assert_called_once()
+
+
 def test_breaking_news_against_the_trade_triggers():
     client = connected_client()
     trade, _position = make_trade(client)  # buy -> bearish news is against it

@@ -1,6 +1,9 @@
+from unittest.mock import patch
+
 import pytest
 
 from core.models import NotificationEvent
+from core.secrets_store import set_secret
 from core.settings_store import set_setting
 from signals.alerts import notify_signal_event
 
@@ -46,3 +49,39 @@ def test_each_lifecycle_event_respects_its_own_toggle(event_type, setting_key):
     set_setting(setting_key, True)
     notify_signal_event(event_type, "message", symbol="EURUSDm")
     assert NotificationEvent.objects.filter(kind=event_type).exists()
+
+
+@patch("core.telegram.requests.post")
+def test_mirrors_to_telegram_when_enabled(mock_post):
+    set_secret("telegram_bot_token", "abc123")
+    set_secret("telegram_chat_id", "999")
+    set_setting("telegram_enabled", True)
+    set_setting("sig_alert_tp_hit", True)
+
+    notify_signal_event("tp_hit", "EURUSDm target 1 reached.", symbol="EURUSDm")
+
+    mock_post.assert_called_once()
+
+
+@patch("core.telegram.requests.post")
+def test_does_not_mirror_to_telegram_when_the_sig_alert_toggle_is_off(mock_post):
+    set_secret("telegram_bot_token", "abc123")
+    set_secret("telegram_chat_id", "999")
+    set_setting("telegram_enabled", True)
+    set_setting("sig_alert_tp_hit", False)
+
+    notify_signal_event("tp_hit", "EURUSDm target 1 reached.", symbol="EURUSDm")
+
+    mock_post.assert_not_called()
+
+
+@patch("core.telegram.requests.post")
+def test_does_not_mirror_to_telegram_when_telegram_itself_is_disabled(mock_post):
+    set_secret("telegram_bot_token", "abc123")
+    set_secret("telegram_chat_id", "999")
+    set_setting("telegram_enabled", False)
+    set_setting("sig_alert_tp_hit", True)
+
+    notify_signal_event("tp_hit", "EURUSDm target 1 reached.", symbol="EURUSDm")
+
+    mock_post.assert_not_called()

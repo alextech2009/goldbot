@@ -99,6 +99,17 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": get_data_dir() / "db.sqlite3",
+        "OPTIONS": {
+            # The dashboard and run_bot are two separate processes sharing
+            # one SQLite file (README architecture). SQLite's default
+            # DELETE journal mode lets a writer block (or fail with
+            # "database is locked") any other connection touching the
+            # file at the same moment — WAL mode lets readers and a
+            # writer coexist, and the timeout is how long a write waits
+            # on a lock before raising, instead of failing immediately.
+            "timeout": 20,
+            "init_command": "PRAGMA journal_mode=wal;",
+        },
     }
 }
 

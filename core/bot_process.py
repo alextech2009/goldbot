@@ -36,6 +36,20 @@ _STOP_GRACE_SECONDS = 10
 
 
 def _is_alive(pid: int) -> bool:
+    # `start_new_session=True` detaches the child from this process's
+    # controlling terminal, but it's still this process's *child* for
+    # wait() purposes — a crashed run_bot would otherwise sit as a
+    # zombie forever, and a zombie's pid still answers os.kill(pid, 0)
+    # as if it were alive. Reap it here first so a dead child is
+    # reported dead, not stuck showing "Starting..." indefinitely.
+    if sys.platform != "win32":
+        try:
+            reaped_pid, _status = os.waitpid(pid, os.WNOHANG)
+            if reaped_pid == pid:
+                return False
+        except ChildProcessError:
+            pass  # not our child (e.g. this process restarted) — fall through
+
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

@@ -1,9 +1,34 @@
+import subprocess
+import sys
+import time
 from unittest.mock import MagicMock, patch
 
 from django.test import TestCase
 
 from core import bot_process
 from core.models import BotHeartbeat, BotProcess
+
+
+class IsAliveReapsZombiesTests(TestCase):
+    """A crashed/exited child left unreaped is a zombie — its pid still
+    answers os.kill(pid, 0) as if alive. `_is_alive` must reap its own
+    child via waitpid first, or Start/Stop would see it as alive forever.
+    """
+
+    def test_a_child_that_has_exited_is_reported_dead_once_reaped(self):
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()  # ensure it has actually exited before checking
+
+        self.assertFalse(bot_process._is_alive(process.pid))
+
+    def test_a_still_running_child_is_reported_alive(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+        try:
+            time.sleep(0.2)
+            self.assertTrue(bot_process._is_alive(process.pid))
+        finally:
+            process.kill()
+            process.wait()
 
 
 class BotProcessTests(TestCase):

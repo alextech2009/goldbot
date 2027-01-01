@@ -86,7 +86,7 @@ from signals.models import Signal as SignalsSignal
 from signals.stats import signal_csv_rows, signal_stats
 from signals.trading import copy_signal_text
 from strategy.context import StrategyContext
-from strategy.context_builder import load_strategy_settings
+from strategy.context_builder import load_strategy_settings, momentum_threshold_preview
 from strategy.engine import _session_window_for_today, check_strat_00_market_hours
 from strategy.models import Signal
 from strategy.sltp import compute_sl_tp
@@ -840,6 +840,9 @@ class SettingsView(LoginRequiredMixin, View):
             "telegram_test_result": request.session.pop("telegram_test_result", None),
             "update_check_result": request.session.pop("update_check_result", None),
             "lan_access_allowed": is_lan_access_allowed(),
+            "momentum_thresholds": [
+                info for info in (momentum_threshold_preview(s) for s in get_setting("active_symbols")) if info
+            ],
         }
         if sys.platform == "darwin":
             data_folder = mt5_detect.find_macos_wine_data_folder()

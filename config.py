@@ -101,7 +101,7 @@ DEFAULTS = {
     # last two M5 candles) moved sharply against the direction the H1/M15
     # trend check just agreed on.
     "strategy_recent_momentum_check_enabled": False,
-    "strategy_recent_momentum_atr_mult": 0.5,
+    "strategy_recent_momentum_atr_mult": 1.0,
     # --- Execution (FR-EXEC)
     "exec_magic_number": 20260001,  # FR-EXEC-02
     "exec_breakeven_r": 1.0,  # FR-EXEC-03

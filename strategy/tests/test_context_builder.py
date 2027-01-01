@@ -1,8 +1,9 @@
 import pytest
 
+from core.settings_store import set_setting
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
-from strategy.context_builder import build_context
+from strategy.context_builder import build_context, momentum_threshold_preview
 
 pytestmark = pytest.mark.django_db
 
@@ -131,3 +132,18 @@ def test_build_context_python_only_blanks_the_news_and_ai_inputs():
     assert ctx.news_confidence_pct is None
     assert ctx.ai_suggested_sl is None
     assert ctx.ai_suggested_tp is None
+
+
+def test_momentum_threshold_preview_returns_atr_and_price_units():
+    seed_candles("XAUUSDm", "M5", 20)
+    set_setting("strategy_recent_momentum_atr_mult", 1.5)
+    info = momentum_threshold_preview("XAUUSDm")
+    assert info["symbol"] == "XAUUSDm"
+    assert info["atr_m5"] > 0
+    assert info["mult"] == 1.5
+    assert info["threshold_price"] == pytest.approx(info["atr_m5"] * 1.5)
+
+
+def test_momentum_threshold_preview_none_without_enough_m5_history():
+    seed_candles("XAUUSDm", "M5", 5)
+    assert momentum_threshold_preview("XAUUSDm") is None

@@ -86,7 +86,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("strategy_jpy_intervention_atr_mult", "USD/JPY intervention-risk ATR multiple", "A USD/JPY move bigger than this many x ATR(H1), against the trend, inside one 15-minute bar is treated as BoJ-style intervention risk.", "float", min=0.5, max=10.0),
         SettingField("strategy_jpy_intervention_pause_hours", "USD/JPY intervention-risk pause (hours)", "How long new USD/JPY trades stay paused after an intervention-risk spike.", "float", min=0.25, max=24.0),
         SettingField("strategy_recent_momentum_check_enabled", "Recent momentum filter (last 10 minutes)", "Off by default. When on, blocks an entry whose last 10 minutes (last two M5 candles) moved sharply against the direction H1/M15 just agreed on.", "bool"),
-        SettingField("strategy_recent_momentum_atr_mult", "Recent momentum threshold (x ATR)", "How sharp a 10-minute move against the trade direction must be, in M5 ATR terms, to block it. Only used when the filter above is on.", "float", min=0.1, max=5.0),
+        SettingField("strategy_recent_momentum_atr_mult", "Recent momentum threshold (x ATR)", "How sharp a 10-minute move against the trade direction must be, in M5 ATR terms, to block it. Default 1.0x ATR(M5) over the last 2 M5 candles, so it scales the same way on XAUUSD, EURUSD, USDJPY and BTCUSD. Only used when the filter above is on. The current ATR and price-unit equivalent per symbol are shown below.", "float", min=0.1, max=5.0),
     ]),
     SettingGroup("Execution", "How open trades are managed (FR-EXEC).", [
         SettingField("exec_breakeven_r", "Move to breakeven at (R)", "Move the stop to breakeven once a trade reaches this many R.", "float", min=0.1, max=5.0),

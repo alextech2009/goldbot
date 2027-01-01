@@ -57,6 +57,13 @@
                     {% if field.max is not None %}max="{{ field.max }}"{% endif %}
                     id="id_{{ field.key }}" name="{{ field.key }}" value="{{ values|get_item:field.key }}" style="width:100%;padding:8px;">
                 {% endif %}
+                {% if field.key == "strategy_recent_momentum_atr_mult" and momentum_thresholds %}
+                  <ul id="momentum-threshold-list" class="text-muted" style="font-size:0.78rem;margin:6px 0 0 18px;padding:0;">
+                    {% for info in momentum_thresholds %}
+                      <li>{{ info.symbol }}: ATR(M5) {{ info.atr_m5|floatformat:info.digits }} → threshold {{ info.threshold_price|floatformat:info.digits }} ({{ info.mult }}&times; ATR)</li>
+                    {% endfor %}
+                  </ul>
+                {% endif %}
               </div>
             {% endfor %}
           {% empty %}

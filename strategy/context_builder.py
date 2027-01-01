@@ -3,10 +3,13 @@ tick, and settings. Like risk/context_builder.py, this is the only place in
 the strategy app that touches MT5 or the database.
 """
 
+import math
+
 from django.utils import timezone
 
 from core.settings_store import get_setting
-from marketdata.models import CandleBar
+from marketdata.indicators import atr
+from marketdata.models import CandleBar, SymbolSpec
 from news.symbols import canonical_symbol
 from priceaction import rules as pa_rules
 from priceaction.models import PriceActionSnapshot
@@ -37,6 +40,30 @@ def _recent_candles(symbol: str, timeframe: str, count: int):
     rows = list(CandleBar.objects.filter(symbol=symbol, timeframe=timeframe).order_by("-time")[:count])
     rows.reverse()
     return rows
+
+
+def momentum_threshold_preview(symbol: str) -> dict | None:
+    """The current M5 ATR and this symbol's price-unit equivalent of the
+    "Recent momentum threshold" setting, for display next to that setting
+    on the Settings page (UI-only — no strategy decision reads this).
+    Returns None if there's not yet enough cached M5 history.
+    """
+    candles = _recent_candles(symbol, "M5", 15)
+    if len(candles) < 15:
+        return None
+    atr_m5 = atr(candles, period=14)
+    if atr_m5 <= 0:
+        return None
+    mult = get_setting("strategy_recent_momentum_atr_mult")
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    digits = max(0, -math.floor(math.log10(spec.point))) if spec and spec.point > 0 else 2
+    return {
+        "symbol": symbol,
+        "atr_m5": atr_m5,
+        "threshold_price": mult * atr_m5,
+        "mult": mult,
+        "digits": digits,
+    }
 
 
 def load_pa_summary(symbol: str, now) -> dict | None:

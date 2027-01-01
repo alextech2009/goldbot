@@ -49,6 +49,24 @@ class SettingsViewTests(TestCase):
         from dashboard.views import SettingsView
         return SettingsView.TABS
 
+    def test_momentum_threshold_shows_atr_and_price_for_symbols_with_enough_history(self):
+        from marketdata.models import CandleBar
+
+        base_time = 1_700_000_000
+        CandleBar.objects.bulk_create([
+            CandleBar(
+                symbol="XAUUSDm", timeframe="M5", time=base_time + i * 300,
+                open=2650.0 + i, high=2651.0 + i, low=2649.0 + i, close=2650.5 + i, volume=10,
+            )
+            for i in range(20)
+        ])
+        response = self.client.get(reverse("dashboard:settings"))
+        self.assertContains(response, "XAUUSDm: ATR(M5)")
+
+    def test_momentum_threshold_list_is_empty_without_enough_candle_history(self):
+        response = self.client.get(reverse("dashboard:settings"))
+        self.assertNotContains(response, 'id="momentum-threshold-list"')
+
     def test_save_updates_a_plain_setting(self):
         response = self.client.post(reverse("dashboard:settings"), {
             "notifications_sound_enabled": ["off", "on"],

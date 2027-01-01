@@ -433,7 +433,13 @@ class NewsView(LoginRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["active_symbols"] = get_setting("active_symbols")
-        context["headlines"] = Headline.objects.filter(analyzed=True).order_by("-impact_score")[:50]
+        context["canonical_symbols"] = CANONICAL_SYMBOLS
+        headlines = list(
+            Headline.objects.filter(analyzed=True).order_by("-impact_score")[:50].prefetch_related("symbol_effects"),
+        )
+        for headline in headlines:
+            headline.affects_csv = ",".join(headline.affecting_symbols())
+        context["headlines"] = headlines
         context["scores"] = {
             symbol: NewsScoreSnapshot.objects.filter(symbol=symbol).order_by("-computed_at").first()
             for symbol in CANONICAL_SYMBOLS

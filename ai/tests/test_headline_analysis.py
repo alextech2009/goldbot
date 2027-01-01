@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from ai.headline_analysis import analyze_headlines
 from news.models import Headline
+from news.symbols import CANONICAL_SYMBOLS
 
 
 def _headline(url):
@@ -12,6 +13,13 @@ def _headline(url):
         source="Reuters", headline=f"headline {url}", url=url, content_hash=url,
         published_at=timezone.now(),
     )
+
+
+def _effects(**overrides):
+    base = {symbol: {"affects": False, "direction": "neutral"} for symbol in CANONICAL_SYMBOLS}
+    for symbol, effect in overrides.items():
+        base[symbol] = effect
+    return base
 
 
 @pytest.mark.django_db
@@ -30,15 +38,13 @@ def test_successful_batch_updates_every_headline():
     client.generate_json.return_value = {
         "analyses": [
             {
-                "index": 0, "affects_xauusd": True, "affects_eurusd": False, "why": "w0",
-                "direction_xauusd": "bullish", "direction_eurusd": "neutral",
-                "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
+                "index": 0, "effects": _effects(XAUUSD={"affects": True, "direction": "bullish"}),
+                "why": "w0", "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
                 "trade_effect": "supports", "trade_effect_why": "ok",
             },
             {
-                "index": 1, "affects_xauusd": False, "affects_eurusd": True, "why": "w1",
-                "direction_xauusd": "neutral", "direction_eurusd": "bearish",
-                "impact_score": 40, "confidence_pct": 55, "horizon": "days",
+                "index": 1, "effects": _effects(EURUSD={"affects": True, "direction": "bearish"}),
+                "why": "w1", "impact_score": 40, "confidence_pct": 55, "horizon": "days",
                 "trade_effect": "not_relevant", "trade_effect_why": "n/a",
             },
         ]
@@ -49,9 +55,9 @@ def test_successful_batch_updates_every_headline():
     h0.refresh_from_db()
     h1.refresh_from_db()
     assert h0.analyzed is True
-    assert h0.affects_xauusd is True
-    assert h0.direction_xauusd == "bullish"
-    assert h1.direction_eurusd == "bearish"
+    assert h0.affects("XAUUSD") is True
+    assert h0.direction_for("XAUUSD") == "bullish"
+    assert h1.direction_for("EURUSD") == "bearish"
 
 
 @pytest.mark.django_db
@@ -73,9 +79,8 @@ def test_open_trade_context_is_included_in_the_prompt():
     client.generate_json.return_value = {
         "analyses": [
             {
-                "index": 0, "affects_xauusd": True, "affects_eurusd": False, "why": "w0",
-                "direction_xauusd": "bullish", "direction_eurusd": "neutral",
-                "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
+                "index": 0, "effects": _effects(XAUUSD={"affects": True, "direction": "bullish"}),
+                "why": "w0", "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
                 "trade_effect": "supports", "trade_effect_why": "ok",
             },
         ]

@@ -6,6 +6,7 @@ from django.utils import timezone
 from core.secrets_store import set_secret
 from news.jobs import refresh_calendar, refresh_headlines_and_scores
 from news.models import CalendarEvent, Headline, NewsScoreSnapshot
+from news.symbols import CANONICAL_SYMBOLS
 
 pytestmark = pytest.mark.django_db
 
@@ -63,9 +64,12 @@ def test_refresh_analyzes_pending_headlines_when_an_ai_key_is_set(mock_get_clien
     mock_client.generate_json.return_value = {
         "analyses": [
             {
-                "index": 0, "affects_xauusd": True, "affects_eurusd": False, "why": "w",
-                "direction_xauusd": "bullish", "direction_eurusd": "neutral",
-                "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
+                "index": 0,
+                "effects": {
+                    symbol: {"affects": symbol == "XAUUSD", "direction": "bullish" if symbol == "XAUUSD" else "neutral"}
+                    for symbol in CANONICAL_SYMBOLS
+                },
+                "why": "w", "impact_score": 70, "confidence_pct": 60, "horizon": "hours",
                 "trade_effect": "not_relevant", "trade_effect_why": "n/a",
             },
         ]

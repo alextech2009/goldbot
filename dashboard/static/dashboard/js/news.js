@@ -49,8 +49,8 @@
 
   function cardMatchesFilters(card) {
     const symbolFilter = filterSymbol.value;
-    if (symbolFilter === "affects_xauusd" && card.dataset.affectsXauusd !== "1") return false;
-    if (symbolFilter === "affects_eurusd" && card.dataset.affectsEurusd !== "1") return false;
+    const affects = (card.dataset.affects || "").split(",").filter(Boolean);
+    if (symbolFilter && !affects.includes(symbolFilter)) return false;
     if (filterAffectsTrade.checked) {
       const effect = Array.from(card.classList).find((c) => c.startsWith("effect-"));
       if (effect === "effect-not_relevant") return false;
@@ -78,8 +78,7 @@
     const el = document.createElement("div");
     el.className = `news-card ${effectClass(headline.trade_effect)} new-highlight`;
     el.dataset.id = headline.id;
-    el.dataset.affectsXauusd = headline.affects_xauusd ? "1" : "0";
-    el.dataset.affectsEurusd = headline.affects_eurusd ? "1" : "0";
+    el.dataset.affects = (headline.affects || []).join(",");
     el.dataset.impact = headline.impact_score || 0;
     const confidence = (headline.confidence_pct || 0).toFixed(0);
     const impact = headline.impact_score || 0;

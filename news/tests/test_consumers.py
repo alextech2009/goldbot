@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from news.consumers import NewsConsumer, build_news_snapshot
 from news.models import Headline, NewsScoreSnapshot
+from news.symbols import CANONICAL_SYMBOLS
 
 
 async def _connect_and_disconnect(user):
@@ -58,4 +59,4 @@ def test_build_news_snapshot_includes_score_history_per_symbol():
 def test_build_news_snapshot_with_no_data_is_still_well_formed():
     snapshot = build_news_snapshot()
     assert snapshot["headlines"] == []
-    assert set(snapshot["scores"].keys()) == {"XAUUSD", "EURUSD"}
+    assert set(snapshot["scores"].keys()) == set(CANONICAL_SYMBOLS)

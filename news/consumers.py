@@ -24,7 +24,9 @@ logger = logging.getLogger(__name__)
 
 
 def build_news_snapshot() -> dict:
-    headlines = Headline.objects.filter(analyzed=True).order_by("-impact_score")[:HEADLINE_LIMIT]
+    headlines = Headline.objects.filter(analyzed=True).order_by("-impact_score")[:HEADLINE_LIMIT].prefetch_related(
+        "symbol_effects",
+    )
     scores = {}
     for symbol in CANONICAL_SYMBOLS:
         history = list(
@@ -46,8 +48,7 @@ def build_news_snapshot() -> dict:
                 "confidence_pct": h.confidence_pct,
                 "horizon": h.horizon,
                 "trade_effect": h.trade_effect,
-                "affects_xauusd": h.affects_xauusd,
-                "affects_eurusd": h.affects_eurusd,
+                "affects": h.affecting_symbols(),
                 "published_at": h.published_at.timestamp() if h.published_at else None,
                 "web_search_summary": h.web_search_summary,
                 "web_search_sources": h.web_search_sources,

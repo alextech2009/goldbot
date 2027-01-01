@@ -1,20 +1,22 @@
 import pytest
 from django.utils import timezone
 
-from news.models import Headline
+from news.models import Headline, HeadlineSymbolEffect
 from news.scoring import compute_news_score, record_news_score_snapshot
 
 
-def _headline(**kwargs):
+def _headline(*, affects_xauusd=False, direction_xauusd="neutral", affects_eurusd=False, direction_eurusd="neutral", **kwargs):
     defaults = {
         "source": "Reuters", "headline": f"headline {kwargs.get('url', 'x')}", "url": kwargs.get("url", "https://x"),
         "content_hash": kwargs.get("url", "https://x"), "published_at": timezone.now(),
-        "analyzed": True, "affects_xauusd": False, "affects_eurusd": False,
-        "direction_xauusd": "neutral", "direction_eurusd": "neutral",
+        "analyzed": True,
         "impact_score": 50.0, "confidence_pct": 80.0, "horizon": "hours", "trade_effect": "not_relevant",
     }
     defaults.update(kwargs)
-    return Headline.objects.create(**defaults)
+    headline = Headline.objects.create(**defaults)
+    HeadlineSymbolEffect.objects.create(headline=headline, symbol="XAUUSD", affects=affects_xauusd, direction=direction_xauusd)
+    HeadlineSymbolEffect.objects.create(headline=headline, symbol="EURUSD", affects=affects_eurusd, direction=direction_eurusd)
+    return headline
 
 
 @pytest.mark.django_db

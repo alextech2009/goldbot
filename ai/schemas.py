@@ -5,6 +5,8 @@ project's "no dependency where a few lines of pure Python will do" policy
 (the same choice made for marketdata/indicators.py).
 """
 
+from news.symbols import CANONICAL_SYMBOLS
+
 DIRECTIONS = {"bullish", "bearish", "neutral"}
 HORIZONS = {"minutes", "hours", "days"}
 TRADE_EFFECTS = {"supports", "against", "not_relevant"}
@@ -14,16 +16,23 @@ def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _valid_effects(effects) -> bool:
+    if not isinstance(effects, dict) or set(effects) != set(CANONICAL_SYMBOLS):
+        return False
+    return all(
+        isinstance(effect, dict) and isinstance(effect.get("affects"), bool) and effect.get("direction") in DIRECTIONS
+        for effect in effects.values()
+    )
+
+
 def validate_headline_analysis_item(item: dict) -> bool:
     if not isinstance(item, dict):
         return False
     if not isinstance(item.get("index"), int):
         return False
-    if not isinstance(item.get("affects_xauusd"), bool) or not isinstance(item.get("affects_eurusd"), bool):
+    if not _valid_effects(item.get("effects")):
         return False
     if not isinstance(item.get("why"), str):
-        return False
-    if item.get("direction_xauusd") not in DIRECTIONS or item.get("direction_eurusd") not in DIRECTIONS:
         return False
     if not _is_number(item.get("impact_score")) or not (0 <= item["impact_score"] <= 100):
         return False

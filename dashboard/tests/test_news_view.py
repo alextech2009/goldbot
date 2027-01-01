@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from news.models import CalendarEvent, Headline, NewsScoreSnapshot
+from news.models import CalendarEvent, Headline, HeadlineSymbolEffect, NewsScoreSnapshot
 
 
 class NewsViewTests(TestCase):
@@ -25,17 +25,17 @@ class NewsViewTests(TestCase):
 
     def test_page_shows_an_analyzed_headline(self):
         self.client.force_login(self.user)
-        Headline.objects.create(
+        headline = Headline.objects.create(
             source="Reuters",
             headline="Gold rallies on safe-haven demand",
             url="https://example.com/1",
             content_hash="hash1",
             analyzed=True,
-            affects_xauusd=True,
             impact_score=70,
             confidence_pct=80,
             trade_effect="supports",
         )
+        HeadlineSymbolEffect.objects.create(headline=headline, symbol="XAUUSD", affects=True, direction="bullish")
         response = self.client.get(self.url)
         self.assertContains(response, "Gold rallies on safe-haven demand")
 

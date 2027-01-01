@@ -9,7 +9,7 @@ from execution.news_exit import check_news_exits, news_exit_savings_stats, simul
 from journal.models import NewsExitEvent, Trade
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.mock_client import MockMT5Client
-from news.models import CalendarEvent, Headline, NewsScoreSnapshot
+from news.models import CalendarEvent, Headline, HeadlineSymbolEffect, NewsScoreSnapshot
 from signals.models import Signal, SignalEvent, SignalTarget
 
 pytestmark = pytest.mark.django_db
@@ -32,11 +32,15 @@ def make_trade(client, *, direction="buy", open_price=2650.0, sl=2600.0, volume=
 
 
 def make_headline(*, impact=80.0, confidence=80.0, direction_xauusd="bearish", affects=True):
-    return Headline.objects.create(
+    headline = Headline.objects.create(
         headline="Fed signals aggressive rate hikes", url=f"http://example.com/{timezone.now().timestamp()}",
         content_hash=str(timezone.now().timestamp()), published_at=timezone.now(), analyzed=True,
-        affects_xauusd=affects, impact_score=impact, confidence_pct=confidence, direction_xauusd=direction_xauusd,
+        impact_score=impact, confidence_pct=confidence,
     )
+    HeadlineSymbolEffect.objects.create(
+        headline=headline, symbol="XAUUSD", affects=affects, direction=direction_xauusd,
+    )
+    return headline
 
 
 def make_calendar_event(*, minutes_from_now=5, impact="high", currency="USD"):

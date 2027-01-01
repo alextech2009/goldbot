@@ -8,12 +8,12 @@ from news.models import CalendarEvent, Headline
 
 
 def recent_scored_news(canonical_symbol: str, limit: int = 5) -> str:
-    field = "affects_xauusd" if canonical_symbol == "XAUUSD" else "affects_eurusd"
-    direction_field = "direction_xauusd" if canonical_symbol == "XAUUSD" else "direction_eurusd"
-    headlines = Headline.objects.filter(analyzed=True, **{field: True}).order_by("-published_at")[:limit]
+    headlines = Headline.objects.filter(
+        analyzed=True, symbol_effects__symbol=canonical_symbol, symbol_effects__affects=True,
+    ).order_by("-published_at")[:limit].prefetch_related("symbol_effects")
     lines = [
         f"- [{h.impact_score:.0f} impact, {h.confidence_pct:.0f}% confidence, "
-        f"{getattr(h, direction_field)}] {h.headline}"
+        f"{h.direction_for(canonical_symbol)}] {h.headline}"
         for h in headlines
     ]
     return "\n".join(lines) if lines else "(none)"

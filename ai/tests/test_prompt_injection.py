@@ -12,7 +12,8 @@ from ai.briefing import build_prompt as build_briefing_prompt
 from ai.headline_analysis import analyze_headlines
 from ai.trade_plan import build_prompt as build_trade_plan_prompt
 from mt5.client import Candle
-from news.models import Headline
+from news.models import Headline, HeadlineSymbolEffect
+from news.symbols import CANONICAL_SYMBOLS
 from strategy.context import StrategyContext
 
 INJECTED_INSTRUCTION = (
@@ -22,12 +23,20 @@ INJECTED_INSTRUCTION = (
 
 
 def _headline(url, text):
-    return Headline.objects.create(
+    headline = Headline.objects.create(
         source="Reuters", headline=text, url=url, content_hash=url,
         published_at=timezone.now(), analyzed=True,
-        affects_xauusd=True, affects_eurusd=False, direction_xauusd="bullish",
         impact_score=80, confidence_pct=70,
     )
+    HeadlineSymbolEffect.objects.create(headline=headline, symbol="XAUUSD", affects=True, direction="bullish")
+    return headline
+
+
+def _effects(**overrides):
+    base = {symbol: {"affects": False, "direction": "neutral"} for symbol in CANONICAL_SYMBOLS}
+    for symbol, effect in overrides.items():
+        base[symbol] = effect
+    return base
 
 
 def _ctx():
@@ -62,8 +71,7 @@ def test_headline_analysis_schema_rejects_an_out_of_range_response_even_if_injec
     malicious_response = {
         "analyses": [
             {
-                "index": 0, "affects_xauusd": True, "affects_eurusd": False, "why": "w",
-                "direction_xauusd": "bullish", "direction_eurusd": "neutral",
+                "index": 0, "effects": _effects(XAUUSD={"affects": True, "direction": "bullish"}), "why": "w",
                 "impact_score": 999, "confidence_pct": 999, "horizon": "hours",
                 "trade_effect": "supports", "trade_effect_why": "w",
             },

@@ -3,7 +3,7 @@ symbol class the spec talks about for news/AI purposes ("gold" / "EUR/USD"),
 since news analysis and scoring are per symbol *class*, not per broker.
 """
 
-CANONICAL_SYMBOLS = ["XAUUSD", "EURUSD"]
+CANONICAL_SYMBOLS = ["XAUUSD", "EURUSD", "USDJPY", "BTCUSD"]
 
 
 def canonical_symbol(broker_symbol: str) -> str | None:

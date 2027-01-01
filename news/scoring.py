@@ -23,17 +23,15 @@ _RECENT_WINDOW_HOURS = 48  # headlines older than this don't meaningfully move t
 
 def compute_news_score(symbol: str, *, now=None, half_life_hours: float = 2.0) -> float:
     """Returns a score from -100 (bearish) to +100 (bullish) for the given
-    canonical symbol ("XAUUSD" or "EURUSD"). 0.0 (neutral) if there's
-    nothing relevant and recent.
+    canonical symbol (one of news.symbols.CANONICAL_SYMBOLS). 0.0 (neutral)
+    if there's nothing relevant and recent.
     """
     now = now or timezone.now()
     cutoff = now - timezone.timedelta(hours=_RECENT_WINDOW_HOURS)
-    field = "affects_xauusd" if symbol == "XAUUSD" else "affects_eurusd"
-    direction_field = "direction_xauusd" if symbol == "XAUUSD" else "direction_eurusd"
 
     headlines = Headline.objects.filter(
-        analyzed=True, **{field: True}, published_at__gte=cutoff,
-    ).exclude(published_at__isnull=True)
+        analyzed=True, published_at__gte=cutoff, symbol_effects__symbol=symbol, symbol_effects__affects=True,
+    ).exclude(published_at__isnull=True).prefetch_related("symbol_effects")
 
     weighted_sum = 0.0
     weight_total = 0.0
@@ -41,7 +39,7 @@ def compute_news_score(symbol: str, *, now=None, half_life_hours: float = 2.0) -
         age_hours = max(0.0, (now - headline.published_at).total_seconds() / 3600.0)
         decay = 0.5 ** (age_hours / half_life_hours) if half_life_hours > 0 else 1.0
         confidence = (headline.confidence_pct or 0.0) / 100.0
-        sign = _DIRECTION_SIGN.get(getattr(headline, direction_field), 0.0)
+        sign = _DIRECTION_SIGN.get(headline.direction_for(symbol), 0.0)
         decayed_value = sign * (headline.impact_score or 0.0) * decay
         weighted_sum += decayed_value * confidence
         weight_total += confidence

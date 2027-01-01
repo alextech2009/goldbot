@@ -1,11 +1,19 @@
 from django.db import models
 
+from news.symbols import CANONICAL_SYMBOLS
+
 
 class Headline(models.Model):
     """A news item from Finnhub (FR-NEWS-01), with its AI analysis (FR-NEWS-03)
     once `analyzed` is True. Deduplicated by URL and by a hash of the
     headline text, since the same story often appears under more than one
     URL.
+
+    Per-symbol affects/direction live on the related `HeadlineSymbolEffect`
+    (one row per symbol a headline is relevant to) rather than as flat
+    affects_xauusd/affects_eurusd-style fields — that pattern didn't scale
+    past 2 symbols (every reader needed its own hardcoded two-way branch),
+    and this addon adds 2 more.
     """
 
     DIRECTION_CHOICES = [("bullish", "Bullish"), ("bearish", "Bearish"), ("neutral", "Neutral")]
@@ -26,11 +34,7 @@ class Headline(models.Model):
 
     # --- FR-NEWS-03: filled in by the AI once analyzed.
     analyzed = models.BooleanField(default=False, db_index=True)
-    affects_xauusd = models.BooleanField(default=False)
-    affects_eurusd = models.BooleanField(default=False)
     why = models.CharField(max_length=300, blank=True)
-    direction_xauusd = models.CharField(max_length=10, choices=DIRECTION_CHOICES, blank=True)
-    direction_eurusd = models.CharField(max_length=10, choices=DIRECTION_CHOICES, blank=True)
     impact_score = models.FloatField(null=True, blank=True)  # 0-100
     confidence_pct = models.FloatField(null=True, blank=True)  # 0-100
     horizon = models.CharField(max_length=10, choices=HORIZON_CHOICES, blank=True)
@@ -45,11 +49,40 @@ class Headline(models.Model):
     class Meta:
         ordering = ["-published_at", "-fetched_at"]
 
+    def _effect_for(self, canonical_symbol: str):
+        # `.all()` (not `.filter()`) so a `prefetch_related("symbol_effects")`
+        # on the queryset this headline came from is actually used — a
+        # caller in a loop over many headlines (news/scoring.py) would
+        # otherwise issue one query per headline per symbol checked.
+        return next((e for e in self.symbol_effects.all() if e.symbol == canonical_symbol), None)
+
     def affects(self, canonical_symbol: str) -> bool:
-        return self.affects_xauusd if canonical_symbol == "XAUUSD" else self.affects_eurusd
+        effect = self._effect_for(canonical_symbol)
+        return bool(effect and effect.affects)
 
     def direction_for(self, canonical_symbol: str) -> str:
-        return self.direction_xauusd if canonical_symbol == "XAUUSD" else self.direction_eurusd
+        effect = self._effect_for(canonical_symbol)
+        return effect.direction if effect else ""
+
+    def affecting_symbols(self) -> list[str]:
+        """Every canonical symbol this headline affects, in CANONICAL_SYMBOLS
+        order — for the News page's filter/data attributes (FR-DASH-09).
+        """
+        return [symbol for symbol in CANONICAL_SYMBOLS if self.affects(symbol)]
+
+
+class HeadlineSymbolEffect(models.Model):
+    """One row per (headline, symbol) the AI judged relevant — see
+    `Headline`'s docstring for why this replaced per-symbol flat fields.
+    """
+
+    headline = models.ForeignKey(Headline, on_delete=models.CASCADE, related_name="symbol_effects")
+    symbol = models.CharField(max_length=10, choices=[(s, s) for s in CANONICAL_SYMBOLS])
+    affects = models.BooleanField(default=False)
+    direction = models.CharField(max_length=10, choices=Headline.DIRECTION_CHOICES, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["headline", "symbol"], name="unique_headline_symbol_effect")]
 
 
 class CalendarEvent(models.Model):
@@ -87,14 +120,23 @@ class CalendarEvent(models.Model):
     class Meta:
         ordering = ["event_time"]
 
+    _PAIR_FOR_SYMBOL = {"XAUUSD": "XAU/USD", "EURUSD": "EUR/USD", "USDJPY": "USD/JPY"}
+
     def affects(self, canonical_symbol: str) -> bool:
-        """FR-STRAT-02: 'USD events affect both symbols'; otherwise go by
-        the feed's own `pairs` column.
+        """FR-STRAT-02: 'USD events affect both symbols' (now every USD-
+        group symbol, BTCUSD included — US macro events count as
+        high-impact for BTC too per the addon's own news rules). JPY
+        events (BoJ decisions, Japanese data) are high-impact for
+        USDJPY specifically. Otherwise go by the feed's own `pairs`
+        column — which BTCUSD never has an entry in, since Forexuro
+        doesn't carry crypto pairs.
         """
         if self.currency == "USD":
             return True
-        pair = "XAU/USD" if canonical_symbol == "XAUUSD" else "EUR/USD"
-        return pair in self.pairs.split()
+        if canonical_symbol == "USDJPY" and self.currency == "JPY":
+            return True
+        pair = self._PAIR_FOR_SYMBOL.get(canonical_symbol)
+        return bool(pair) and pair in self.pairs.split()
 
 
 class NewsScoreSnapshot(models.Model):

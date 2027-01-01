@@ -45,6 +45,32 @@ _MOCK_SYMBOLS = {
         "volume_max": 100.0,
         "volume_step": 0.01,
     },
+    "USDJPYm": {
+        "description": "US Dollar vs Japanese Yen",
+        "digits": 3,  # 3 decimals, unlike the 5 of EURUSDm-style pairs
+        "price": 150.000,
+        "spread_points": 15,
+        "point": 0.001,
+        "contract_size": 100000.0,
+        "tick_value": 1.0,
+        "trade_stops_level": 100,
+        "volume_min": 0.01,
+        "volume_max": 100.0,
+        "volume_step": 0.01,
+    },
+    "BTCUSDm": {
+        "description": "Bitcoin vs US Dollar",
+        "digits": 2,
+        "price": 45000.00,
+        "spread_points": 5000,  # wider in cash terms; still tiny relative to price
+        "point": 0.01,
+        "contract_size": 1.0,  # 1 lot = 1 BTC, unlike a forex 100,000-unit lot
+        "tick_value": 1.0,
+        "trade_stops_level": 500,
+        "volume_min": 0.01,
+        "volume_max": 10.0,
+        "volume_step": 0.01,
+    },
 }
 
 _TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D1": 86400}

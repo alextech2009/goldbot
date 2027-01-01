@@ -12,7 +12,7 @@ from ai.router import (
     get_trade_plan,
 )
 from core.settings_store import set_setting
-from news.models import Headline
+from news.models import Headline, HeadlineSymbolEffect
 
 pytestmark = pytest.mark.django_db
 
@@ -262,7 +262,8 @@ def test_web_search_cross_check_fires_for_a_qualifying_headline_and_is_additive(
     sources = [{"title": "Reuters", "url": "https://reuters.example/x"}]
     mock_search_client.generate_json_with_search.return_value = {"summary": "sources agree", "sources": sources}
     mock_claude_api.return_value = mock_search_client
-    headline = _headline(content_hash="f", impact_score=90, why="original why", direction_xauusd="bullish")
+    headline = _headline(content_hash="f", impact_score=90, why="original why")
+    HeadlineSymbolEffect.objects.create(headline=headline, symbol="XAUUSD", affects=True, direction="bullish")
 
     analyze_headlines_routed([headline])
 
@@ -271,7 +272,7 @@ def test_web_search_cross_check_fires_for_a_qualifying_headline_and_is_additive(
     assert headline.web_search_sources == sources
     # strictly additive: ordinary analysis fields untouched by the cross-check
     assert headline.why == "original why"
-    assert headline.direction_xauusd == "bullish"
+    assert headline.direction_for("XAUUSD") == "bullish"
 
 
 @patch("ai.router._claude_api_client")

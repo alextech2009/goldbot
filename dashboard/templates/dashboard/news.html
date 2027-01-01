@@ -47,8 +47,9 @@
     <div class="filters-bar">
       <select id="filter-symbol">
         <option value="">All symbols</option>
-        <option value="affects_xauusd">Affects XAUUSD</option>
-        <option value="affects_eurusd">Affects EURUSD</option>
+        {% for symbol in canonical_symbols %}
+          <option value="{{ symbol }}">Affects {{ symbol }}</option>
+        {% endfor %}
       </select>
       <label><input type="checkbox" id="filter-affects-trade"> Affects my trade only</label>
       <label>Min impact
@@ -58,8 +59,7 @@
     <div class="news-feed" id="news-feed">
       {% for headline in headlines %}
         <div class="news-card effect-{{ headline.trade_effect }}" data-id="{{ headline.id }}"
-             data-affects-xauusd="{{ headline.affects_xauusd|yesno:'1,0' }}"
-             data-affects-eurusd="{{ headline.affects_eurusd|yesno:'1,0' }}"
+             data-affects="{{ headline.affects_csv }}"
              data-impact="{{ headline.impact_score|default:0 }}">
           <div class="news-card-top">
             <span>{{ headline.source }} · {{ headline.horizon }}</span>

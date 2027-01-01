@@ -1,8 +1,13 @@
 from ai.schemas import validate_briefing, validate_headline_batch, validate_trade_plan
+from news.symbols import CANONICAL_SYMBOLS
 
 VALID_HEADLINE_ITEM = {
-    "index": 0, "affects_xauusd": True, "affects_eurusd": False, "why": "Fed hints at cuts",
-    "direction_xauusd": "bullish", "direction_eurusd": "neutral", "impact_score": 70,
+    "index": 0,
+    "effects": {
+        symbol: {"affects": symbol == "XAUUSD", "direction": "bullish" if symbol == "XAUUSD" else "neutral"}
+        for symbol in CANONICAL_SYMBOLS
+    },
+    "why": "Fed hints at cuts", "impact_score": 70,
     "confidence_pct": 65, "horizon": "hours", "trade_effect": "not_relevant", "trade_effect_why": "n/a",
 }
 
@@ -41,7 +46,15 @@ def test_headline_batch_not_a_dict_fails():
 
 
 def test_headline_batch_bad_direction_fails():
-    item = dict(VALID_HEADLINE_ITEM, direction_xauusd="up")
+    bad_effects = dict(VALID_HEADLINE_ITEM["effects"], XAUUSD={"affects": True, "direction": "up"})
+    item = dict(VALID_HEADLINE_ITEM, effects=bad_effects)
+    assert not validate_headline_batch({"analyses": [item]}, {0})
+
+
+def test_headline_batch_missing_a_symbol_in_effects_fails():
+    incomplete_effects = dict(VALID_HEADLINE_ITEM["effects"])
+    del incomplete_effects["EURUSD"]
+    item = dict(VALID_HEADLINE_ITEM, effects=incomplete_effects)
     assert not validate_headline_batch({"analyses": [item]}, {0})
 
 

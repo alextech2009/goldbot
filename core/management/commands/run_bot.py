@@ -7,6 +7,7 @@ import logging
 import signal
 import sys
 import time
+from datetime import UTC, datetime
 
 from django.core.management.base import BaseCommand
 
@@ -292,7 +293,8 @@ class Command(BaseCommand):
                 process_pending_backtests(client)  # FR-EXEC-07
                 run_daily_backup_if_due()  # FR-SET-08
 
-                BotHeartbeat.beat(mt5_connected=client.is_connected())
+                server_time = datetime.fromtimestamp(last_tick.time, tz=UTC) if last_tick else None
+                BotHeartbeat.beat(mt5_connected=client.is_connected(), server_time=server_time)
             except Exception as exc:
                 self.stderr.write(self.style.WARNING(f"Bot loop error: {exc}"))
                 logger.exception("Bot loop error")

@@ -67,12 +67,19 @@ class BotHeartbeat(models.Model):
     last_seen = models.DateTimeField()
     mt5_connected = models.BooleanField(default=False)
     detail = models.CharField(max_length=200, blank=True)
+    # The broker's own clock, from the last tick's timestamp — lets the
+    # nav bar show it next to this PC's clock so a drift (NFR-REL-05) is
+    # visible, not just logged. Left untouched (not reset to None) on a
+    # beat that has no fresh tick, so the nav bar keeps showing the last
+    # known value instead of blanking out every other loop.
+    last_server_time = models.DateTimeField(null=True, blank=True)
 
     @classmethod
-    def beat(cls, mt5_connected: bool, detail: str = ""):
-        obj, _ = cls.objects.update_or_create(
-            pk=1, defaults={"last_seen": timezone.now(), "mt5_connected": mt5_connected, "detail": detail}
-        )
+    def beat(cls, mt5_connected: bool, detail: str = "", server_time=None):
+        defaults = {"last_seen": timezone.now(), "mt5_connected": mt5_connected, "detail": detail}
+        if server_time is not None:
+            defaults["last_server_time"] = server_time
+        obj, _ = cls.objects.update_or_create(pk=1, defaults=defaults)
         return obj
 
 

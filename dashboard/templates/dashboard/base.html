@@ -1,4 +1,5 @@
 {% load static %}
+{% load tz %}
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
@@ -32,6 +33,15 @@
     <main class="main">
       <div class="topbar">
         {% if user.is_authenticated %}
+          <span class="text-muted" title="This PC's clock">System {{ nav_system_time|date:"H:i:s" }}</span>
+          {% if nav_server_time %}
+            {% localtime off %}
+              <span class="text-muted{% if nav_clock_drift_is_off %} text-red{% endif %}"
+                title="The broker's clock, from the last MT5 tick — NFR-REL-05">
+                Server (UTC) {{ nav_server_time|date:"H:i:s" }}
+              </span>
+            {% endlocaltime %}
+          {% endif %}
           <span class="text-muted">{{ user.username }}</span>
           <form method="post" action="{% url 'logout' %}">
             {% csrf_token %}

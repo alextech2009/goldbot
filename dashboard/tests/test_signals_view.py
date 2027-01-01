@@ -106,7 +106,18 @@ class SignalsViewTests(TestCase):
         response = self.client.post(self.url, {"action": "generate", "symbol": "EURUSDm", "direction": "sideways"}, follow=True)
 
         self.assertFalse(Command.objects.filter(action="generate_signal").exists())
-        self.assertContains(response, "Pick Buy or Sell.")
+        self.assertContains(response, "Pick Buy, Sell or Both.")
+
+    def test_generate_action_both_queues_a_buy_and_a_sell_command(self):
+        self.client.force_login(self.user)
+
+        response = self.client.post(self.url, {"action": "generate", "symbol": "EURUSDm", "direction": "both"})
+
+        self.assertRedirects(response, self.url)
+        commands = Command.objects.filter(action="generate_signal").order_by("direction")
+        self.assertEqual(commands.count(), 2)
+        self.assertEqual([c.direction for c in commands], ["buy", "sell"])
+        self.assertTrue(all(c.symbol == "EURUSDm" for c in commands))
 
     def test_active_tab_signals_carry_their_own_copy_text(self):
         _make_signal(status="active")

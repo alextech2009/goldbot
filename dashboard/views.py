@@ -390,16 +390,23 @@ class SignalsView(LoginRequiredMixin, View):
             direction = request.POST.get("direction", "").strip()
             if symbol not in get_setting("active_symbols"):
                 messages.error(request, "Pick one of the active symbols.")
-            elif direction not in ("buy", "sell"):
-                messages.error(request, "Pick Buy or Sell.")
+            elif direction not in ("buy", "sell", "both"):
+                messages.error(request, "Pick Buy, Sell or Both.")
             else:
                 # The dashboard process has no MT5 connection (only run_bot
                 # does) — queue a Command the same way "Take this trade"
-                # already does, and let run_bot's loop act on it.
-                Command.objects.create(
-                    created_by=request.user, action="generate_signal", symbol=symbol, direction=direction,
-                )
-                messages.success(request, f"Queued generating a {direction} signal for {symbol}.")
+                # already does, and let run_bot's loop act on it. "Both"
+                # queues one buy and one sell Command rather than teaching
+                # generate_manual_signal a third direction — each is sized
+                # and risk-checked independently, exactly as if generated
+                # one at a time.
+                directions = ("buy", "sell") if direction == "both" else (direction,)
+                for one_direction in directions:
+                    Command.objects.create(
+                        created_by=request.user, action="generate_signal", symbol=symbol, direction=one_direction,
+                    )
+                label = "a buy and a sell signal" if direction == "both" else f"a {direction} signal"
+                messages.success(request, f"Queued generating {label} for {symbol}.")
             return redirect(reverse("dashboard:signals"))
 
         signal_id = request.POST.get("signal_id")

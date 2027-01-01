@@ -1,9 +1,11 @@
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from core.mt5_detect import (
     find_installed_terminals,
     find_macos_terminals,
+    find_macos_wine_data_folder,
     find_windows_terminals,
 )
 
@@ -70,6 +72,30 @@ class TestFindMacosTerminals:
 
     def test_missing_applications_dir_returns_empty(self, tmp_path):
         assert find_macos_terminals(applications_dir=tmp_path / "nope") == []
+
+
+class TestFindMacosWineDataFolder:
+    def test_finds_the_data_folder_when_present(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        data_folder = (
+            tmp_path / "Library" / "Application Support" / "net.metaquotes.wine.metatrader5"
+            / "drive_c" / "Program Files" / "MetaTrader 5"
+        )
+        data_folder.mkdir(parents=True)
+
+        assert find_macos_wine_data_folder() == data_folder
+
+    def test_returns_none_when_not_installed(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+        assert find_macos_wine_data_folder() is None
+
+    def test_returns_none_off_macos(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "win32")
+
+        assert find_macos_wine_data_folder() is None
 
 
 class TestFindInstalledTerminals:

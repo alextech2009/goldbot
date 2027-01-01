@@ -24,10 +24,19 @@ will keep retrying once a second until GoldBot is up.
 
 ## Installing the EA
 
+GoldBot's Settings page ("Mac EA bridge setup") can do step 1 for you —
+"Install EA file" copies `ea/GoldBotBridge.mq5` straight into the detected
+terminal's `MQL5/Experts/` folder, and "Open / bring forward MT5" launches
+the app (`ea_install.py`, `terminal_launch.py`). Everything from opening
+MetaEditor onward still needs your hands — there's no confirmed headless
+way to drive MetaEditor's own compiler from inside the Mac app's Wine
+wrapper.
+
 1. Copy `ea/GoldBotBridge.mq5` into your MT5 data folder's
-   `MQL5/Experts/` directory (MetaEditor's File → Open Data Folder gets you
-   there), then open and compile it in MetaEditor (F7). A clean compile
-   produces `GoldBotBridge.ex5` next to it.
+   `MQL5/Experts/` directory (the Settings button above does this, or do
+   it by hand — MetaEditor's File → Open Data Folder gets you there), then
+   open and compile it in MetaEditor (F7). A clean compile produces
+   `GoldBotBridge.ex5` next to it.
 2. In the MT5 terminal, drag the compiled EA onto a chart for the symbol
    you trade (the EA itself is symbol-agnostic — `copy_rates`/`symbol_info`
    etc. all take a symbol parameter — but MT5 requires an EA to be attached

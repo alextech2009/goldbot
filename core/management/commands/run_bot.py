@@ -5,6 +5,7 @@ process to read — see marketdata/engine.py for the actual work.
 
 import logging
 import signal
+import sys
 import time
 
 from django.core.management.base import BaseCommand
@@ -30,7 +31,10 @@ from marketdata.engine import (
     stream_ticks,
     update_account_snapshot,
 )
+from mt5.eabridge.terminal_launch import launch_mt5_terminal
+from mt5.eabridge_client import EABridgeClient
 from mt5.factory import get_client
+from mt5.mock_client import MockMT5Client
 from news.jobs import refresh_calendar, refresh_headlines_and_scores
 from priceaction.jobs import refresh_price_action
 from risk.limit_monitor import check_and_engage_limits
@@ -49,6 +53,7 @@ LIMIT_CHECK_SECONDS = 30  # FR-RISK-09's kill switch + FR-RISK-07/08's one-time 
 CLOCK_CHECK_SECONDS = 300  # NFR-REL-05
 PRICE_ACTION_REFRESH_SECONDS = 900  # PA-06: the energy meter updates every 15 minutes
 RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
+EABRIDGE_RELAUNCH_MIN_INTERVAL_SECONDS = 120  # SETUP-07: don't call `open -a` every backoff tick
 SIGNAL_EXPIRY_CHECK_SECONDS = 60  # SIG-05
 SIGNAL_OUTCOME_CHECK_SECONDS = 60  # SIG-16 to SIG-19
 NEWS_EXIT_CHECK_SECONDS = 60  # NX-01
@@ -72,13 +77,52 @@ def _connect_client(client):
         client.connect(login=0, password="mock", server="GoldBot-Mock")
 
 
+def _should_attempt_mac_relaunch(client, now: float, last_relaunch_at: float) -> bool:
+    """SETUP-07: while disconnected, try nudging the Mac MT5 terminal back
+    open every `EABRIDGE_RELAUNCH_MIN_INTERVAL_SECONDS` — only makes sense
+    for the real EA bridge on Mac (a reconnect on Windows/mock has nothing
+    to relaunch), and throttled so it doesn't call `open -a` on every
+    5-120s backoff tick.
+    """
+    if sys.platform != "darwin" or not isinstance(client, EABridgeClient):
+        return False
+    return now - last_relaunch_at >= EABRIDGE_RELAUNCH_MIN_INTERVAL_SECONDS
+
+
+def _connect_client_with_fallback(command, client):
+    """Connects `client` at startup; if it's the Mac EA bridge chosen by
+    "auto" (not an explicit user choice of "eabridge") and it's not ready
+    yet (EA not compiled/attached), falls back to the simulator for this
+    run instead of refusing to start the bot engine at all (SETUP-01/08's
+    zero-setup promise) — restarting after finishing the EA setup picks
+    it up. Explicitly picking "Mac/EA bridge" in Advanced settings still
+    raises, which is right once someone has deliberately opted in and
+    expects it to work. Returns the client actually connected.
+    """
+    try:
+        _connect_client(client)
+        return client
+    except Exception as exc:
+        if get_setting("mt5_adapter") != "auto" or not isinstance(client, EABridgeClient):
+            raise
+        command.stdout.write(command.style.WARNING(
+            f"Mac EA bridge isn't connected yet ({exc}) — starting on the simulator "
+            "instead. Finish the EA setup (Settings → Mac EA bridge setup), then "
+            "restart GoldBot to use it."
+        ))
+        logger.warning("EA bridge not ready (%s) — falling back to the simulator for this run.", exc)
+        fallback = MockMT5Client()
+        _connect_client(fallback)
+        return fallback
+
+
 class Command(BaseCommand):
     help = "Runs the bot engine: connects to MT5 (or the mock) and streams market data to the DB."
 
     def handle(self, *args, **options):
         client = get_client()
         try:
-            _connect_client(client)
+            client = _connect_client_with_fallback(self, client)
         except Exception as exc:
             self.stderr.write(self.style.ERROR(f"Could not connect to MT5: {exc}"))
             logger.error("Could not connect to MT5: %s", exc)
@@ -114,6 +158,7 @@ class Command(BaseCommand):
         clock_drift_notified = False
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
+        last_terminal_relaunch = 0.0
 
         # FR-PKG-04: the launcher's Stop/Quit sends SIGTERM for a clean exit.
         # Open positions keep their SL/TP on the broker side regardless, so
@@ -135,6 +180,10 @@ class Command(BaseCommand):
                 if not client.is_connected():
                     if reconnect_attempts == 0:
                         notify("disconnected", "Lost connection to MT5. Reconnecting…")
+                    if _should_attempt_mac_relaunch(client, loop_start, last_terminal_relaunch):
+                        last_terminal_relaunch = loop_start
+                        _launched, launch_detail = launch_mt5_terminal()
+                        logger.info("SETUP-07: tried to relaunch/bring forward the Mac MT5 terminal: %s", launch_detail)
                     backoff = min(5 * (2 ** reconnect_attempts), RECONNECT_BACKOFF_MAX_SECONDS)
                     if loop_start - last_reconnect_attempt >= backoff:
                         reconnect_attempts += 1

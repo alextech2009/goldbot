@@ -1,5 +1,6 @@
 import csv
 import secrets
+import sys
 import tempfile
 from datetime import timedelta
 from pathlib import Path
@@ -69,6 +70,9 @@ from execution.sizing import calculate_volume
 from journal.analytics import trade_csv_rows, trade_summary
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
+from mt5.eabridge.ea_install import install_ea
+from mt5.eabridge.terminal_launch import launch_mt5_terminal
+from mt5.eabridge_client import get_or_create_bridge_token
 from news.calendar_meaning import meaning_for_event
 from news.models import CalendarEvent, Headline, NewsScoreSnapshot
 from news.symbols import CANONICAL_SYMBOLS
@@ -641,6 +645,13 @@ class SettingsView(LoginRequiredMixin, View):
             "update_check_result": request.session.pop("update_check_result", None),
             "lan_access_allowed": is_lan_access_allowed(),
         }
+        if sys.platform == "darwin":
+            data_folder = mt5_detect.find_macos_wine_data_folder()
+            context["is_macos"] = True
+            context["eabridge_bridge_token"] = get_or_create_bridge_token()
+            context["eabridge_data_folder"] = str(data_folder) if data_folder else ""
+            context["eabridge_ea_install_result"] = request.session.pop("eabridge_ea_install_result", None)
+            context["eabridge_launch_result"] = request.session.pop("eabridge_launch_result", None)
         if not is_customer_build():
             context["claude_code_detection"] = detection_status()
             context["claude_code_skill_text"] = read_skill()
@@ -739,6 +750,33 @@ class SettingsView(LoginRequiredMixin, View):
                 messages.success(request, "Test message sent.")
             else:
                 messages.error(request, f"Telegram test failed: {detail}")
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "install_eabridge_ea":
+            if sys.platform != "darwin":
+                return redirect(reverse("dashboard:settings"))
+            data_folder = mt5_detect.find_macos_wine_data_folder()
+            if data_folder is None:
+                request.session["eabridge_ea_install_result"] = {
+                    "success": False,
+                    "detail": "No Mac MT5 install found. Install MetaTrader 5 first, then try again.",
+                }
+            else:
+                try:
+                    dest = install_ea(data_folder)
+                    request.session["eabridge_ea_install_result"] = {
+                        "success": True,
+                        "detail": f"Copied to {dest}. Now open MetaEditor (from MT5's Tools menu), open the file and press F7 to compile it.",
+                    }
+                except OSError as exc:
+                    request.session["eabridge_ea_install_result"] = {"success": False, "detail": str(exc)}
+            return redirect(reverse("dashboard:settings"))
+
+        if action == "launch_mt5_terminal":
+            if sys.platform != "darwin":
+                return redirect(reverse("dashboard:settings"))
+            success, detail = launch_mt5_terminal()
+            request.session["eabridge_launch_result"] = {"success": success, "detail": detail}
             return redirect(reverse("dashboard:settings"))
 
         if action == "toggle_live":

@@ -189,13 +189,43 @@ without publishing a release.
 MT5's official Python package is Windows-only, so on macOS GoldBot talks to
 the Mac MT5 terminal through its own MQL5 Expert Advisor bridge
 (`mt5/eabridge/`, `GoldBotBridge.mq5`) instead — see `mt5/eabridge/README.md`
-for the exact setup steps (install the EA, enable Algo Trading, paste the
-shared token). The bridge adapter (`mt5_adapter = "eabridge"` in Settings)
-has been built and unit-tested against a simulated bridge throughout, but —
-same as `mt5/factory.py`'s own comment about the "auto" setting — it still
-needs a round of hands-on verification against a real MT5 terminal on a
-real Mac before it becomes the automatic default there; until then, enable
-it explicitly in Settings on a **demo account** first.
+for the exact setup steps and its parity table. The bridge has since been
+**live-verified end to end against a real MT5 terminal** (a real demo-account
+trade opened, its SL moved, then closed — see that table's "Live-verified"
+rows), so `mt5_adapter = "auto"` (the default) now picks it automatically on
+Mac too, matching Windows — but only once a Mac MT5 install is actually
+found on this machine; on a Mac with no MT5 at all, "auto" stays on the
+simulator, so a fresh install never blocks waiting for a terminal that
+doesn't exist (SETUP-01/08). If MT5 is installed but the EA isn't connected
+yet, the bot engine falls back to the simulator for that run rather than
+refusing to start — finish the EA setup, then restart GoldBot to switch
+onto it. Picking "Mac/EA bridge" explicitly in Settings instead of "Auto"
+removes that fallback and fails loudly if it's not connected, for once
+you know it's set up and expect it to work.
+
+**Setting up the EA (SETUP-05, the parts that are safe to automate):**
+Settings → "Mac EA bridge setup" has two buttons once it detects a Mac MT5
+install: **Install EA file** copies `GoldBotBridge.mq5` straight into the
+terminal's `MQL5/Experts/` folder, and **Open / bring forward MT5** asks
+macOS to launch (or bring to the front) the MT5 app — the same page also
+shows the bridge token to paste into the EA's "InpToken" input. What's
+*not* automated, on purpose: compiling the EA (open it in MetaEditor and
+press F7 — there's no confirmed headless way to drive MetaEditor's compiler
+from inside the Mac app's Wine wrapper without a real terminal to verify
+the attempt against), dragging it onto a chart, ticking "Allow Algo
+Trading", and logging into the account. That last one especially was a
+deliberate choice, not an oversight: EABridgeClient never handles your MT5
+login at all (by design — "the terminal is already logged in, the bridge
+just talks to whatever account that is"), and injecting a saved password
+into a generated startup file would mean writing it in plaintext inside
+the Wine prefix, a real step down from the encrypted-at-rest storage this
+project uses everywhere else. Full manual steps either way:
+`mt5/eabridge/README.md`.
+
+If MT5 closes or the EA stops mid-session, GoldBot's reconnect loop also
+tries relaunching the terminal app automatically (throttled to once every
+2 minutes) while it's disconnected — SETUP-07's terminal-recovery piece,
+same "never touches login" boundary as above.
 
 **Running the packaged `.app` (MAC-08):** same launcher concept as Windows —
 a menu bar icon with Start bot / Stop bot / Open dashboard / Quit (no
@@ -492,24 +522,32 @@ release ready for either OS, and record the date/build you tested against
 | Setup wizard login screen connects a demo account (SETUP-04) | ⬜ | ⬜ | ⬜ |
 | `GoldBot.exe` / `GoldBot.app` launches, menu bar / tray icon shows Start/Stop/Open dashboard/Quit (MAC-08) | ⬜ | ⬜ | ⬜ |
 | EA bridge: manual install per `mt5/eabridge/README.md`, `Test connection` succeeds (MAC-02 to MAC-06) | n/a (native package) | ⬜ | ⬜ |
-| Automatic EA install/start (SETUP-05) | n/a | ❌ **not built yet** — see the note below | ❌ |
-| Bot reconnects after MT5/the bridge is closed and reopened (SETUP-07) | ⬜ | ⬜ | ⬜ |
+| EA file auto-install button copies it into `MQL5/Experts/` (SETUP-05, the safe slice) | n/a | ⬜ | ⬜ |
+| "Open / bring forward MT5" button launches the terminal (SETUP-05/07) | n/a | ⬜ | ⬜ |
+| Automatic login/credential injection into MT5 on startup | n/a | ❌ **not built — see the note below** | ❌ |
+| Bot reconnects after MT5/the bridge is closed and reopened, and tries relaunching the terminal app while disconnected (SETUP-07) | ⬜ | ⬜ | ⬜ |
 | First run lands in demo mode; live trading stays locked until explicitly enabled (SETUP-09) | ⬜ | ⬜ | ⬜ |
 | App works with zero AI keys configured (Python-only mode, SETUP-08) | ⬜ | ⬜ | ⬜ |
 
 ✅ = automated and currently passing · ⬜ = needs a hands-on pass on real
 hardware, not yet recorded here · ❌ = known gap, not implemented.
 
-**SETUP-05 (automatic EA install and MT5 startup via a generated `.ini`)
-is deliberately not implemented yet.** It needs the exact `.ini` section
-and key names for the MT5 terminal build in actual use, and the exact
-internal data-folder path inside a real, broker-branded Mac MT5 app
-bundle — both genuinely vary by build and by broker, and guessing wrong
-here risks silently mis-starting a real trading terminal or mishandling a
-real account password. Sections 3.1/3.2 of `mt5/eabridge/README.md`
-cover the **manual** install instead (copy the EA, attach it to a chart,
-enable Algo Trading) until this is verified against a real installation
-and built properly.
+**SETUP-05's EA-file install and terminal-launch pieces are now built**
+(Settings → "Mac EA bridge setup"; `mt5/eabridge/ea_install.py`,
+`mt5/eabridge/terminal_launch.py`) and `mt5_adapter = "auto"` now picks the
+EA bridge automatically on Mac once an install is detected — see the
+section above. **Automatic login/credential injection is deliberately not
+built.** EABridgeClient's own design never handles your MT5 password at
+all — "the terminal is already logged in, the bridge just talks to
+whatever account that is" — and generating a startup config with a saved
+account password in it would mean writing that password in plaintext
+inside the Wine prefix, which cuts against that boundary and against this
+project's encrypted-at-rest secret storage everywhere else. Compiling the
+EA and attaching it to a chart also stay manual — MetaEditor's compiler
+has no confirmed headless entry point from inside the Mac app's Wine
+wrapper without a real terminal to verify the attempt against, and
+guessing wrong there risks silently mis-starting a real trading terminal.
+Sections 3.1/3.2 of `mt5/eabridge/README.md` cover those manual steps.
 
 ## License
 

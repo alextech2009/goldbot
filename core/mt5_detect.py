@@ -54,3 +54,23 @@ def find_installed_terminals() -> list[Path]:
     if sys.platform == "darwin":
         return find_macos_terminals()
     return []
+
+
+def find_macos_wine_data_folder() -> Path | None:
+    """SETUP-05's one genuinely-confirmed Mac path: the official
+    MetaQuotes Mac app wraps Wine under the fixed bundle id
+    `net.metaquotes.wine.metatrader5` (every Mac MT5 install uses this
+    same wrapper — brokers only brand the Windows .exe, not this app),
+    and inside it runs in portable mode, where `Program Files/MetaTrader 5`
+    is both the install and the data folder (containing `MQL5/Experts`,
+    `MQL5/Logs`, etc). Live-verified against a real install; see
+    memory/project notes from building mt5/eabridge/. Still best-effort:
+    a non-default Wine prefix location isn't covered.
+    """
+    if sys.platform != "darwin":
+        return None
+    base = (
+        Path.home() / "Library" / "Application Support" / "net.metaquotes.wine.metatrader5"
+        / "drive_c" / "Program Files" / "MetaTrader 5"
+    )
+    return base if base.is_dir() else None

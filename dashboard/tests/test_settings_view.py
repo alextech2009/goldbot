@@ -120,6 +120,52 @@ class SettingsViewTests(TestCase):
         }, follow=True)
         self.assertContains(response, "Telegram test failed")
 
+    @patch("dashboard.views.sys.platform", "darwin")
+    def test_mac_ea_bridge_card_shows_when_install_is_found(self):
+        with patch("dashboard.views.mt5_detect.find_macos_wine_data_folder", return_value=None):
+            response = self.client.get(reverse("dashboard:settings"))
+        self.assertContains(response, "Mac EA bridge setup")
+        self.assertContains(response, "not found")
+
+    @patch("dashboard.views.sys.platform", "linux")
+    def test_mac_ea_bridge_card_hidden_off_macos(self):
+        response = self.client.get(reverse("dashboard:settings"))
+        self.assertNotContains(response, "Mac EA bridge setup")
+
+    @patch("dashboard.views.sys.platform", "darwin")
+    def test_install_eabridge_ea_reports_when_no_install_found(self):
+        with patch("dashboard.views.mt5_detect.find_macos_wine_data_folder", return_value=None):
+            response = self.client.post(
+                reverse("dashboard:settings"), {"action": "install_eabridge_ea"}, follow=True,
+            )
+        self.assertContains(response, "No Mac MT5 install found")
+
+    @patch("dashboard.views.sys.platform", "darwin")
+    def test_install_eabridge_ea_copies_the_file_when_found(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            data_folder = Path(tmp_dir)
+            with patch("dashboard.views.mt5_detect.find_macos_wine_data_folder", return_value=data_folder):
+                response = self.client.post(
+                    reverse("dashboard:settings"), {"action": "install_eabridge_ea"}, follow=True,
+                )
+            self.assertTrue((data_folder / "MQL5" / "Experts" / "GoldBotBridge.mq5").is_file())
+        self.assertContains(response, "MetaEditor")
+
+    @patch("dashboard.views.sys.platform", "darwin")
+    @patch("dashboard.views.launch_mt5_terminal", return_value=(True, "Asked macOS to open MetaTrader 5."))
+    def test_launch_mt5_terminal_action_reports_success(self, mock_launch):
+        response = self.client.post(
+            reverse("dashboard:settings"), {"action": "launch_mt5_terminal"}, follow=True,
+        )
+        self.assertContains(response, "Asked macOS to open MetaTrader 5.")
+
+    @patch("dashboard.views.sys.platform", "linux")
+    def test_launch_mt5_terminal_action_noop_off_macos(self):
+        response = self.client.post(reverse("dashboard:settings"), {"action": "launch_mt5_terminal"})
+        self.assertRedirects(response, reverse("dashboard:settings"))
+
     def test_toggle_live_requires_password_confirmation(self):
         self.client.post(reverse("dashboard:settings"), {
             "action": "toggle_live", "live_trading_enabled": "on",

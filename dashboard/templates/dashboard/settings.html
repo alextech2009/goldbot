@@ -107,6 +107,54 @@
     </form>
   </div>
 
+  {% if is_macos %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Mac EA bridge setup (MAC-06, SETUP-05/07)</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        GoldBot talks to a real MT5 terminal on Mac through a small Expert
+        Advisor you attach to a chart. The "MT5 adapter" setting above
+        already uses this automatically once it's connected; these two
+        steps get it installed and running. Full instructions, including
+        the one-time "Allow WebRequest" checkbox MT5 needs:
+        mt5/eabridge/README.md.
+      </p>
+      <p style="font-size:0.85rem;">
+        MT5 install:
+        {% if eabridge_data_folder %}
+          <span class="text-green">found</span> ({{ eabridge_data_folder }})
+        {% else %}
+          <span class="text-red">not found</span> — install MetaTrader 5 first.
+        {% endif %}
+        <br>Bridge token (paste into the EA's "InpToken" input): <code>{{ eabridge_bridge_token }}</code>
+      </p>
+      <div class="btn-row">
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="install_eabridge_ea">
+          <button type="submit" class="btn btn-secondary">1. Install EA file</button>
+        </form>
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="launch_mt5_terminal">
+          <button type="submit" class="btn btn-secondary">2. Open / bring forward MT5</button>
+        </form>
+      </div>
+      {% if eabridge_ea_install_result %}
+        <p style="margin-top:8px;" class="{% if eabridge_ea_install_result.success %}text-green{% else %}text-red{% endif %}">{{ eabridge_ea_install_result.detail }}</p>
+      {% endif %}
+      {% if eabridge_launch_result %}
+        <p style="margin-top:8px;" class="{% if eabridge_launch_result.success %}text-green{% else %}text-red{% endif %}">{{ eabridge_launch_result.detail }}</p>
+      {% endif %}
+      <p class="text-muted" style="font-size:0.78rem;margin-top:8px;">
+        "Install EA file" only copies the source in — open it in MetaEditor
+        (F7) to compile, then drag the compiled EA onto a chart and tick
+        "Allow Algo Trading" yourself; GoldBot doesn't drive MT5's own UI.
+        "Open / bring forward MT5" never touches your login — the
+        terminal keeps whatever account it's already signed into.
+      </p>
+    </div>
+  {% endif %}
+
   <div class="card" style="margin-bottom:16px;">
     <h2 style="margin-top:0;">Live trading</h2>
     <p class="text-muted" style="font-size:0.85rem;">

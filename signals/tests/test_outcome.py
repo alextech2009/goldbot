@@ -162,6 +162,38 @@ def test_resolve_signal_outcomes_ignores_terminal_statuses():
     assert sig.status == "cancelled"
 
 
+def test_resolve_signal_outcomes_never_touches_a_signal_with_a_real_trade():
+    # Never-overwrite-signals feature: a taken signal is managed for
+    # real by signals.trade_management — the candle simulator used to
+    # race it, sometimes overwriting a real result with a simulated one.
+    from journal.models import Trade
+
+    trade = Trade.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.10, open_price=1.0500, opened_at=timezone.now(), is_demo=True,
+    )
+    sig = _make_signal(status="entry_triggered", trade=trade, entry_triggered_at=timezone.now())
+    _target(sig, 1, 1.0515)
+    _candle(0, o=1.0500, h=1.0520, low=1.0499, c=1.0516)  # would otherwise close it tp1_hit
+    count = resolve_signal_outcomes()
+    assert count == 0
+    sig.refresh_from_db()
+    assert sig.status == "entry_triggered"
+    assert sig.result_r is None
+
+
+def test_resolve_signal_outcomes_never_touches_a_signal_with_a_working_limit_order():
+    # Never-overwrite-signals feature, point 3: only a real fill may
+    # move a signal backed by a not-yet-filled limit order.
+    sig = _make_signal(status="active", order_pending=True)
+    _target(sig, 1, 1.0515)
+    _candle(0, o=1.0500, h=1.0502, low=1.0499, c=1.0501)  # would otherwise trigger entry
+    count = resolve_signal_outcomes()
+    assert count == 0
+    sig.refresh_from_db()
+    assert sig.status == "active"
+    assert sig.entry_triggered_at is None
+
+
 def test_events_are_logged_for_entry_trigger_and_target_hit():
     sig = _make_signal()
     _target(sig, 1, 1.0515)

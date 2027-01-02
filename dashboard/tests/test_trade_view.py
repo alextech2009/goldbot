@@ -475,6 +475,28 @@ class TradeViewTests(TestCase):
         self.assertEqual(order.sl, 2590.0)
         self.assertEqual(order.tp, 2620.0)
 
+    def test_place_limit_order_action_links_a_pending_signal(self):
+        # Never-overwrite-signals feature, point 2: without this link,
+        # Generate/Refresh's cancel-or-keep prompt would have nothing to
+        # find for a symbol with a limit order queued.
+        from signals.models import Signal as SignalsSignal
+
+        Tick.objects.create(symbol="XAUUSDm", bid=2649.0, ask=2650.0)
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "GREEN", "limit_price": "2600.0",
+        })
+        order = PendingOrder.objects.get()
+        self.assertIsNotNone(order.signal_id)
+        sig = SignalsSignal.objects.get(pk=order.signal_id)
+        self.assertEqual(sig.status, "active")
+        self.assertTrue(sig.order_pending)
+        self.assertEqual(sig.source, "card_trade")
+        self.assertEqual(sig.entry_price, 2600.0)
+        self.assertEqual(sig.targets.get(target_index=1).price, 2620.0)
+
     def test_place_limit_order_rounds_prices_to_the_symbols_tick_size(self):
         # screenshot-fixes round item 3: BTC's tick is 0.01 — every price
         # landing on the order, including the user's own hand-typed

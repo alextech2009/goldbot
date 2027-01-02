@@ -198,9 +198,17 @@ def _resolve_one(sig: Signal, now) -> bool:
 
 
 def resolve_signal_outcomes(now=None) -> int:
+    """`trade__isnull=True`/`order_pending=False`: a signal backed by a
+    real trade or a still-working limit order is never touched here —
+    only signals.trade_management (a real fill) or
+    execution.pipeline._resolve_pending_limit_orders (a real fill) may
+    move those. Without this, the candle simulator used to race both,
+    sometimes overwriting a real result with a simulated one.
+    """
     now = now or timezone.now()
     resolved = 0
-    for sig in Signal.objects.filter(status__in=LIVE_STATUSES).prefetch_related("targets"):
+    query = Signal.objects.filter(status__in=LIVE_STATUSES, trade__isnull=True, order_pending=False)
+    for sig in query.prefetch_related("targets"):
         if _resolve_one(sig, now):
             resolved += 1
     return resolved

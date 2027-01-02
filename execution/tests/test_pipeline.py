@@ -1173,6 +1173,57 @@ def test_pending_limit_order_fill_carries_its_override_tag_onto_the_trade():
     assert "FR-RISK-09" in trade.override_reason
 
 
+def test_pending_limit_order_fill_links_its_signal():
+    # Never-overwrite-signals feature, points 2/3: a real fill is the
+    # only thing allowed to move a signal backed by a limit order.
+    client = connected_client()
+    sig = SignalsSignal.objects.create(
+        symbol="EURUSDm", direction="buy", entry_price=1.0400, sl_price=1.0390,
+        reason="x", risk_status="GREEN", risk_reason="x", suggested_volume=0.1,
+        status="active", order_pending=True, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+        mode="auto", source="card_trade",
+    )
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60), signal=sig,
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+
+    client.simulate_pending_order_fill(order.ticket)
+    process_pending_orders(client, now=timezone.now())
+
+    sig.refresh_from_db()
+    trade = Trade.objects.get(symbol="EURUSDm")
+    assert sig.trade_id == trade.id
+    assert sig.status == "entry_triggered"
+    assert sig.order_pending is False
+
+
+def test_pending_limit_order_expiring_unfilled_clears_its_signals_order_pending_flag():
+    client = connected_client()
+    sig = SignalsSignal.objects.create(
+        symbol="EURUSDm", direction="buy", entry_price=1.0400, sl_price=1.0390,
+        reason="x", risk_status="GREEN", risk_reason="x", suggested_volume=0.1,
+        status="active", order_pending=True, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+        mode="auto", source="card_trade",
+    )
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60), signal=sig,
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+
+    client.order_cancel(order.ticket)  # simulates the broker dropping it on its own
+    process_pending_orders(client, now=timezone.now())
+
+    sig.refresh_from_db()
+    assert sig.status == "active"
+    assert sig.trade_id is None
+    assert sig.order_pending is False
+
+
 def test_pending_limit_order_dropped_by_the_broker_with_no_fill_is_marked_expired():
     # No simulate_pending_order_fill call here — the broker's own
     # ORDER_TIME_SPECIFIED cancelled it and nothing opened.

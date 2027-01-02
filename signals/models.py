@@ -118,6 +118,13 @@ class Signal(models.Model):
     result_usd = models.FloatField(null=True, blank=True)
     max_favorable_price = models.FloatField(null=True, blank=True)
     max_adverse_price = models.FloatField(null=True, blank=True)
+    # Never-overwrite-signals feature, point 3: True while this signal is
+    # backed by a not-yet-filled limit order (see core.models.PendingOrder.
+    # signal) — excludes it from signals.outcome.resolve_signal_outcomes
+    # entirely, since only a real broker fill (never a candle touching the
+    # limit price) may trigger it. Cleared the moment the order fills,
+    # cancels, or expires.
+    order_pending = models.BooleanField(default=False)
 
     # Suggestion feature (message-2 scoring): which mechanism created this
     # row, and a snapshot of the four 0-100% scores plus their overall

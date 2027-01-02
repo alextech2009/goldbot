@@ -578,6 +578,15 @@ class PendingOrder(models.Model):
     ticket = models.IntegerField(null=True, blank=True)
     result_detail = models.CharField(max_length=300, blank=True)
     processed_at = models.DateTimeField(null=True, blank=True)
+    # Never-overwrite-signals feature, point 2: the signals.Signal row
+    # created for this order at queue time (dashboard.views._create_
+    # pending_order_from_post) — lets Generate/Refresh's cancel-or-keep
+    # prompt find it, and lets a real fill (execution.pipeline.
+    # _resolve_pending_limit_orders) link the resulting Trade onto it.
+    # Null for an order queued before this feature existed.
+    signal = models.ForeignKey(
+        "signals.Signal", null=True, blank=True, on_delete=models.SET_NULL, related_name="pending_orders",
+    )
 
     class Meta:
         ordering = ["-created_at"]

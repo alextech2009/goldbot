@@ -89,7 +89,7 @@ from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
 from signals.card import build_signal_card, check_both_sides, refresh_signal_card, reprice_preview
-from signals.models import STATUS_CHOICES, SignalEvent, Watch
+from signals.models import STATUS_CHOICES, SignalEvent, SignalTarget, Watch
 from signals.models import Signal as SignalsSignal
 from signals.stats import signal_csv_rows, signal_stats
 from signals.trading import copy_signal_text
@@ -393,10 +393,25 @@ def _create_pending_order_from_post(request) -> tuple[bool, str]:
         new_tp = round_to_tick(new_tp, spec.point)
 
     expiry_minutes = get_setting("sig_expiry_minutes")
+    expires_at = timezone.now() + timedelta(minutes=expiry_minutes)
+    # Never-overwrite-signals feature, point 2: nothing linked a
+    # PendingOrder to a Signal before this — without a Signal row for
+    # the order, there'd be nothing for Generate/Refresh's cancel-or-keep
+    # prompt to find. `order_pending=True` keeps the candle simulator
+    # off it (point 3) until a real broker fill actually triggers it.
+    signal = SignalsSignal.objects.create(
+        symbol=symbol, direction=direction, entry_price=limit_price, sl_price=new_sl,
+        reason="Limit order queued from the signal card.", risk_status=card_status or "AMBER",
+        risk_reason="Limit order queued from the signal card.", suggested_volume=volume,
+        status="active", order_pending=True, expires_at=expires_at, mode="auto", source="card_trade",
+    )
+    SignalTarget.objects.create(
+        signal=signal, target_index=1, price=new_tp, close_pct=100.0, lot=volume,
+        r_multiple=abs(new_tp - limit_price) / sl_distance if sl_distance else None,
+    )
     PendingOrder.objects.create(
         created_by=request.user, symbol=symbol, direction=direction, volume=volume,
-        limit_price=limit_price, sl=new_sl, tp=new_tp,
-        expires_at=timezone.now() + timedelta(minutes=expiry_minutes),
+        limit_price=limit_price, sl=new_sl, tp=new_tp, expires_at=expires_at, signal=signal,
     )
     return True, (
         f"Queued a {direction.upper()} limit order on {symbol} at {limit_price:g} "

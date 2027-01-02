@@ -720,6 +720,18 @@ def _claim_matching_position(pending_order: PendingOrder, candidates):
     return None
 
 
+def _clear_order_pending(pending_order: PendingOrder) -> None:
+    """Never-overwrite-signals feature, point 3: once an order dies
+    unfilled (cancelled or expired), its linked signal — still
+    `status="active"` (never triggered) — returns to normal simulator
+    visibility. A signal that *did* fill is handled separately, in the
+    caller's "filled" branch (trade/status/entry_triggered_at all move
+    together there), so this only ever clears the flag, never more.
+    """
+    if pending_order.signal_id is not None:
+        SignalsSignal.objects.filter(pk=pending_order.signal_id, status="active").update(order_pending=False)
+
+
 def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
     """For every PendingOrder already sent to the broker (ticket set):
     cancels it if the user asked to, or if it's past its expiry
@@ -747,7 +759,7 @@ def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
             position = _claim_matching_position(row, untracked)
             if position is not None:
                 untracked.remove(position)
-                Trade.objects.create(
+                trade = Trade.objects.create(
                     ticket=position.ticket, symbol=position.symbol, direction=position.direction,
                     volume=position.volume, open_price=position.open_price, sl=position.sl, tp=position.tp,
                     initial_sl_distance=abs(position.open_price - position.sl) if position.sl else None,
@@ -756,6 +768,24 @@ def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
                 )
                 row.status = "filled"
                 row.result_detail = f"Filled — opened as ticket #{position.ticket}."
+                # Never-overwrite-signals feature, points 2/3: a real fill
+                # is the only thing allowed to move this signal — done
+                # here regardless of whatever lifecycle status it's
+                # sitting at (even "replaced"/"expired" if its signal was
+                # kept running past a later Generate/Refresh), so a kept
+                # order that fills late is tracked for real, not left on
+                # a stale virtual guess.
+                if row.signal_id is not None:
+                    sig = row.signal
+                    sig.trade = trade
+                    sig.status = "entry_triggered"
+                    sig.entry_triggered_at = now
+                    sig.order_pending = False
+                    sig.save(update_fields=["trade", "status", "entry_triggered_at", "order_pending"])
+                    state = SignalCardState.objects.filter(symbol=sig.symbol, direction=sig.direction).first()
+                    if state is not None:
+                        state.taken_trade = trade
+                        state.save(update_fields=["taken_trade"])
                 notify(
                     "trade_opened",
                     f"Limit order filled: {row.direction.upper()} {row.symbol} at {position.open_price:.5g}.",
@@ -764,6 +794,7 @@ def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
             else:
                 row.status = "cancelled" if row.status == "cancel_requested" else "expired"
                 row.result_detail = "No longer on the broker's book and no matching position appeared."
+                _clear_order_pending(row)
             row.processed_at = now
             row.save(update_fields=["status", "result_detail", "processed_at"])
 
@@ -774,6 +805,7 @@ def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
                 row.status = "cancelled"
                 row.result_detail = result.message
                 row.processed_at = now
+                _clear_order_pending(row)
                 row.save(update_fields=["status", "result_detail", "processed_at"])
         elif now >= row.expires_at:
             # Amendment: "have run_bot cancel it as a backup if the
@@ -784,6 +816,7 @@ def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
                 row.status = "expired"
                 row.result_detail = "Past its expiry — cancelled by run_bot (backup for the broker-side expiry)."
                 row.processed_at = now
+                _clear_order_pending(row)
                 row.save(update_fields=["status", "result_detail", "processed_at"])
 
 

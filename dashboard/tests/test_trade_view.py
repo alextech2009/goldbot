@@ -8,7 +8,7 @@ from django.utils import timezone
 
 import signals.card as card_module
 from ai.models import RiskView
-from core.models import AccountSnapshot, Command, Tick
+from core.models import AccountSnapshot, Command, PendingOrder, Tick
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from signals.models import Watch
@@ -428,3 +428,91 @@ class TradeViewTests(TestCase):
         self.assertContains(response, open_trades[0].risk.level.upper())
         self.assertContains(response, "News")
         self.assertContains(response, "AI view")
+
+    def test_place_limit_order_action_queues_a_pending_order(self):
+        Tick.objects.create(symbol="XAUUSDm", bid=2649.0, ask=2650.0)
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "GREEN", "limit_price": "2600.0",
+        })
+        self.assertRedirects(response, self.url)
+        order = PendingOrder.objects.get()
+        self.assertEqual(order.symbol, "XAUUSDm")
+        self.assertEqual(order.direction, "buy")
+        self.assertEqual(order.limit_price, 2600.0)
+        # Same SL/TP *distance* from the market entry (10, 20) re-anchored
+        # to the limit price (2600 - 10 = 2590, 2600 + 20 = 2620).
+        self.assertEqual(order.sl, 2590.0)
+        self.assertEqual(order.tp, 2620.0)
+
+    def test_place_limit_order_rejects_a_buy_limit_above_the_current_price(self):
+        Tick.objects.create(symbol="XAUUSDm", bid=2649.0, ask=2650.0)
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "GREEN", "limit_price": "2660.0",  # above the current ask — invalid for a BUY LIMIT
+        })
+        self.assertFalse(PendingOrder.objects.exists())
+
+    def test_place_limit_order_red_card_is_refused(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "RED", "limit_price": "2600.0",
+        })
+        self.assertFalse(PendingOrder.objects.exists())
+
+    def test_place_limit_order_amber_without_confirmation_is_refused(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "AMBER", "limit_price": "2600.0",
+        })
+        self.assertFalse(PendingOrder.objects.exists())
+
+    def test_place_limit_order_amber_with_confirmation_is_queued(self):
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "AMBER", "confirm_amber": "1", "limit_price": "2600.0",
+        })
+        self.assertRedirects(response, self.url)
+        self.assertTrue(PendingOrder.objects.exists())
+
+    def test_cancel_limit_order_action_requests_a_cancel(self):
+        order = PendingOrder.objects.create(
+            symbol="XAUUSDm", direction="buy", volume=0.1, limit_price=2600.0,
+            sl=2590.0, tp=2620.0, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "cancel_limit_order", "pending_order_id": str(order.pk)})
+        self.assertRedirects(response, self.url)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "cancel_requested")
+
+    def test_cancel_limit_order_action_ignores_an_already_resolved_order(self):
+        order = PendingOrder.objects.create(
+            symbol="XAUUSDm", direction="buy", volume=0.1, limit_price=2600.0,
+            sl=2590.0, tp=2620.0, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+            status="filled",
+        )
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "cancel_limit_order", "pending_order_id": str(order.pk)})
+        order.refresh_from_db()
+        self.assertEqual(order.status, "filled")
+
+    def test_pending_orders_are_shown_on_the_trade_page(self):
+        PendingOrder.objects.create(
+            symbol="XAUUSDm", direction="buy", volume=0.1, limit_price=2600.0,
+            sl=2590.0, tp=2620.0, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+        )
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertContains(response, "Pending limit orders")
+        self.assertContains(response, "2600")

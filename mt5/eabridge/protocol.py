@@ -67,6 +67,14 @@ class Command(str, Enum):
     ORDER_SEND = "order_send"
     ORDER_MODIFY = "order_modify"
     POSITION_CLOSE = "position_close"
+    # Message-1 item 6 ("limit orders") — not an official MetaTrader5
+    # function name itself (that's mt5.order_send with a TRADE_ACTION_
+    # PENDING/TRADE_ACTION_REMOVE request), but its own bridge command
+    # since placing/cancelling a pending order needs different EA-side
+    # validation (BuyLimit/SellLimit/OrderDelete) than order_send/
+    # order_modify/position_close already do.
+    ORDER_SEND_PENDING = "order_send_pending"
+    ORDER_CANCEL = "order_cancel"
 
 
 # The full official TRADE_RETCODE_* table (condition 2: "full retcodes"),

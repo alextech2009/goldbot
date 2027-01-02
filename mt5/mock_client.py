@@ -13,6 +13,7 @@ from mt5.client import (
     MT5Client,
     MT5ClientError,
     OrderResult,
+    PendingOrderInfo,
     Position,
     SymbolInfo,
     Tick,
@@ -82,6 +83,7 @@ class MockMT5Client(MT5Client):
         self._login = None
         self._prices = {name: data["price"] for name, data in _MOCK_SYMBOLS.items()}
         self._positions: list[Position] = []
+        self._pending_orders: list[PendingOrderInfo] = []
         self._next_ticket = 1
         self._force_next_order_retcode = None  # test hook for TEST-02 scenarios
 
@@ -273,3 +275,50 @@ class MockMT5Client(MT5Client):
                 position.volume = round(position.volume - close_volume, 2)
             return OrderResult(True, ticket, RETCODE_DONE, RETCODE_MESSAGES[RETCODE_DONE])
         return OrderResult(False, None, RETCODE_INVALID_REQUEST, "No open position with that ticket.")
+
+    def order_send_limit(self, symbol, direction, volume, price, sl, tp, expiration, magic, comment):
+        self._require_connected()
+        if symbol not in _MOCK_SYMBOLS:
+            return OrderResult(False, None, RETCODE_INVALID_REQUEST, RETCODE_MESSAGES[RETCODE_INVALID_REQUEST])
+
+        if self._force_next_order_retcode is not None:
+            retcode = self._force_next_order_retcode
+            self._force_next_order_retcode = None
+            return OrderResult(False, None, retcode, RETCODE_MESSAGES.get(retcode, "Order rejected."))
+
+        order = PendingOrderInfo(
+            ticket=self._next_ticket, symbol=symbol, direction=direction, volume=volume,
+            price=price, sl=sl, tp=tp, expiration=expiration, magic=magic,
+        )
+        self._next_ticket += 1
+        self._pending_orders.append(order)
+        return OrderResult(True, order.ticket, RETCODE_DONE, RETCODE_MESSAGES[RETCODE_DONE])
+
+    def orders_get_pending(self):
+        self._require_connected()
+        return list(self._pending_orders)
+
+    def order_cancel(self, ticket):
+        self._require_connected()
+        for index, order in enumerate(self._pending_orders):
+            if order.ticket == ticket:
+                self._pending_orders.pop(index)
+                return OrderResult(True, ticket, RETCODE_DONE, RETCODE_MESSAGES[RETCODE_DONE])
+        return OrderResult(False, None, RETCODE_INVALID_REQUEST, "No pending order with that ticket.")
+
+    def simulate_pending_order_fill(self, ticket):
+        """Test helper: moves a pending order into an open position, as
+        if price had reached its limit price on the broker's side —
+        there's no real price-crossing simulation here, just a
+        deterministic way for a test to exercise "it filled" without
+        relying on mock_client's own randomised tick walk to get there.
+        """
+        for index, order in enumerate(self._pending_orders):
+            if order.ticket != ticket:
+                continue
+            self._pending_orders.pop(index)
+            return self.open_position(
+                symbol=order.symbol, direction=order.direction, volume=order.volume,
+                open_price=order.price, sl=order.sl, tp=order.tp, magic=order.magic,
+            )
+        return None

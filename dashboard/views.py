@@ -58,6 +58,7 @@ from core.models import (
     InstrumentSettings,
     NotificationEvent,
     OrderTestRun,
+    PendingOrder,
     RecoveryCode,
     Tick,
 )
@@ -326,6 +327,63 @@ def _cancel_watch_from_post(request) -> None:
     )
 
 
+def _create_pending_order_from_post(request) -> str | None:
+    """The signal card's "Place limit order" button (message-1 item 6).
+    Keeps the card's own SL/TP *distance* from its market entry_price,
+    re-anchored to the user's chosen limit_price, so the R:R shown on
+    the card is exactly what the limit order carries. Same card_status/
+    confirm_amber gating as "Place"/"Place anyway" — the authoritative
+    risk-engine check happens when run_bot actually sends it to the
+    broker (execution.pipeline._place_pending_limit_order), same as
+    every other manual trade. Returns the success message, or None if
+    the form was incomplete or the price is on the wrong side of the
+    market for a limit order.
+    """
+    symbol = request.POST.get("symbol", "").strip()
+    direction = request.POST.get("direction", "").strip()
+    if not symbol or direction not in ("buy", "sell"):
+        return None
+
+    card_status = request.POST.get("card_status", "").strip()
+    if card_status == "RED":
+        return None
+    if card_status == "AMBER" and not request.POST.get("confirm_amber"):
+        return None
+
+    try:
+        entry_price = float(request.POST.get("entry_price", ""))
+        sl_price = float(request.POST.get("sl_price", ""))
+        tp_price = float(request.POST.get("tp_price", ""))
+        volume = float(request.POST.get("volume", ""))
+        limit_price = float(request.POST.get("limit_price", ""))
+    except ValueError:
+        return None
+
+    tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
+    current_price = (tick.ask if direction == "buy" else tick.bid) if tick else None
+    if current_price is not None:
+        if direction == "buy" and limit_price >= current_price:
+            return None
+        if direction == "sell" and limit_price <= current_price:
+            return None
+
+    sl_distance = abs(entry_price - sl_price)
+    tp_distance = abs(tp_price - entry_price)
+    new_sl = limit_price - sl_distance if direction == "buy" else limit_price + sl_distance
+    new_tp = limit_price + tp_distance if direction == "buy" else limit_price - tp_distance
+
+    expiry_minutes = get_setting("sig_expiry_minutes")
+    PendingOrder.objects.create(
+        created_by=request.user, symbol=symbol, direction=direction, volume=volume,
+        limit_price=limit_price, sl=new_sl, tp=new_tp,
+        expires_at=timezone.now() + timedelta(minutes=expiry_minutes),
+    )
+    return (
+        f"Queued a {direction.upper()} limit order on {symbol} at {limit_price:g} "
+        f"(SL {new_sl:g}, TP {new_tp:g}), expiring in {expiry_minutes:g} min if unfilled."
+    )
+
+
 def _build_active_signals():
     """Shared by SignalsView.get (Active tab) and dashboard.consumers'
     realtime snapshot.
@@ -393,6 +451,8 @@ class TradeView(LoginRequiredMixin, View):
             # trade_summary breakdown — just enough for one running line
             # ("Your overrides: N trades, W% win rate").
             "override_summary": trade_summary(Trade.objects.filter(source="manual_override")),
+            # message-1 item 6 — limit orders still open or just resolved.
+            "pending_orders": PendingOrder.objects.exclude(status__in=("filled", "cancelled", "expired", "failed"))[:20],
         }
 
         preview_symbol = request.GET.get("preview_symbol", "").strip()
@@ -472,6 +532,18 @@ class TradeView(LoginRequiredMixin, View):
         elif action == "cancel_watch":
             _cancel_watch_from_post(request)
             messages.success(request, "Watch cancelled.")
+        elif action == "place_limit_order":
+            message = _create_pending_order_from_post(request)
+            if message is None:
+                messages.error(request, "Couldn't queue that limit order — check the price and try again.")
+            else:
+                messages.success(request, message)
+        elif action == "cancel_limit_order":
+            pending_id = request.POST.get("pending_order_id", "").strip()
+            updated = PendingOrder.objects.filter(
+                id=pending_id, status__in=("pending", "cancel_requested"),
+            ).update(status="cancel_requested")
+            messages.success(request, "Cancel requested." if updated else "That limit order is no longer pending.")
         else:
             messages.error(request, "Unknown action.")
 

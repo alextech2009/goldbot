@@ -22,6 +22,7 @@ from mt5.client import (
     MT5Client,
     MT5ClientError,
     OrderResult,
+    PendingOrderInfo,
     Position,
     SymbolInfo,
     Tick,
@@ -289,4 +290,26 @@ class EABridgeClient(MT5Client):
 
     def close_position(self, ticket, volume=None):
         response = self._require_server().call_raw("position_close", {"ticket": ticket, "volume": volume or 0})
+        return self._order_result_from_response(response)
+
+    def order_send_limit(self, symbol, direction, volume, price, sl, tp, expiration, magic, comment):
+        response = self._require_server().call_raw("order_send_pending", {
+            "symbol": symbol, "direction": direction, "volume": volume, "price": price,
+            "sl": sl, "tp": tp, "expiration": int(expiration), "magic": magic, "comment": comment,
+        })
+        return self._order_result_from_response(response)
+
+    def orders_get_pending(self):
+        rows = self._call("orders_get")
+        return [
+            PendingOrderInfo(
+                ticket=o["ticket"], symbol=o["symbol"], direction=o["direction"], volume=o["volume"],
+                price=o["price_open"], sl=o["sl"], tp=o["tp"], expiration=o.get("expiration", 0),
+                magic=o.get("magic", 0),
+            )
+            for o in rows
+        ]
+
+    def order_cancel(self, ticket):
+        response = self._require_server().call_raw("order_cancel", {"ticket": ticket})
         return self._order_result_from_response(response)

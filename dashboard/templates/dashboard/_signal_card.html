@@ -105,6 +105,34 @@
         </form>
       {% endif %}
     </div>
+
+    {% if card.status != "RED" %}
+      <form method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 8px;">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="place_limit_order">
+        <input type="hidden" name="symbol" value="{{ card.symbol }}">
+        <input type="hidden" name="direction" value="{{ card.direction }}">
+        <input type="hidden" name="entry_price" value="{{ card.entry_price }}">
+        <input type="hidden" name="sl_price" value="{{ card.sl_price }}">
+        <input type="hidden" name="tp_price" value="{{ card.tp_price }}">
+        <input type="hidden" name="volume" value="{{ card.volume }}">
+        <input type="hidden" name="card_status" value="{{ card.status }}">
+        <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
+          Limit price
+          <input type="number" step="any" name="limit_price" required style="width:110px;">
+        </label>
+        {% if card.status == "AMBER" %}
+          <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
+            <input type="checkbox" name="confirm_amber" value="1" required>
+            I ACCEPT
+          </label>
+        {% endif %}
+        <button type="submit" class="btn btn-secondary"
+                title="Waits for price to reach your chosen level instead of buying/selling right now — keeps the same SL/TP distance shown above, expires if unfilled">
+          Place limit order
+        </button>
+      </form>
+    {% endif %}
   {% endif %}
 
   <div style="font-size:0.78rem;display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 2px;">

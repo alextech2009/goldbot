@@ -113,6 +113,26 @@ class OrderResult:
     message: str  # plain English, from RETCODE_MESSAGES (FR-EXEC-02)
 
 
+@dataclass
+class PendingOrderInfo:
+    """message-1 item 6 ("limit orders"): a BUY_LIMIT/SELL_LIMIT sitting
+    on the broker's book, not yet filled — `price` is the limit price,
+    not an open price. `expiration` is a Unix timestamp (epoch seconds),
+    0 meaning "the broker reports none" (shouldn't happen for an order
+    this app placed — every one of ours sets ORDER_TIME_SPECIFIED).
+    """
+
+    ticket: int
+    symbol: str
+    direction: str  # "buy" or "sell"
+    volume: float
+    price: float
+    sl: float
+    tp: float
+    expiration: float = 0.0
+    magic: int = 0
+
+
 class MT5ClientError(Exception):
     """Raised for connection and request failures, with a plain message."""
 
@@ -181,3 +201,23 @@ class MT5Client(ABC):
     @abstractmethod
     def close_position(self, ticket: int, volume: float | None = None) -> OrderResult:
         """Closes a position fully, or partially when `volume` is less than its full size."""
+
+    @abstractmethod
+    def order_send_limit(
+        self, symbol: str, direction: str, volume: float, price: float,
+        sl: float, tp: float, expiration: float, magic: int, comment: str,
+    ) -> OrderResult:
+        """Places a pending BUY_LIMIT/SELL_LIMIT order — fills only if
+        price reaches `price`. `expiration` (Unix timestamp) is sent
+        with the order itself (ORDER_TIME_SPECIFIED) so the broker
+        cancels it on its own even if this app is offline; 0 means no
+        broker-side expiry at all, which this app never actually sends.
+        """
+
+    @abstractmethod
+    def orders_get_pending(self) -> list[PendingOrderInfo]:
+        """Returns every pending order currently on the broker's book."""
+
+    @abstractmethod
+    def order_cancel(self, ticket: int) -> OrderResult:
+        """Cancels a pending order that hasn't filled yet."""

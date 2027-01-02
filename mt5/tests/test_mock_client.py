@@ -208,3 +208,61 @@ def test_close_position_unknown_ticket_fails():
     client.connect(login=12345, password="hunter2", server="Exness-Demo")
     result = client.close_position(999)
     assert not result.success
+
+
+def test_order_send_limit_places_a_pending_order_not_a_position():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_send_limit("XAUUSDm", "buy", 0.1, 2600.0, 2590.0, 2620.0, 0, magic=1, comment="test")
+    assert result.success
+    assert result.ticket is not None
+    assert client.positions_get() == []
+    pending = client.orders_get_pending()
+    assert len(pending) == 1
+    assert pending[0].ticket == result.ticket
+    assert pending[0].price == 2600.0
+    assert pending[0].sl == 2590.0
+    assert pending[0].tp == 2620.0
+
+
+def test_order_send_limit_rejects_unknown_symbol():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_send_limit("BTCUSD", "buy", 0.1, 1000.0, 990.0, 1010.0, 0, magic=1, comment="test")
+    assert not result.success
+    assert result.ticket is None
+
+
+def test_order_cancel_removes_a_pending_order():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_send_limit("XAUUSDm", "buy", 0.1, 2600.0, 2590.0, 2620.0, 0, magic=1, comment="test")
+    cancel = client.order_cancel(result.ticket)
+    assert cancel.success
+    assert client.orders_get_pending() == []
+
+
+def test_order_cancel_unknown_ticket_fails():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    result = client.order_cancel(999)
+    assert not result.success
+
+
+def test_simulate_pending_order_fill_moves_it_to_a_position():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    placed = client.order_send_limit("XAUUSDm", "buy", 0.1, 2600.0, 2590.0, 2620.0, 0, magic=1, comment="test")
+    position = client.simulate_pending_order_fill(placed.ticket)
+    assert position is not None
+    assert client.orders_get_pending() == []
+    assert client.positions_get() == [position]
+    assert position.open_price == 2600.0
+    assert position.sl == 2590.0
+    assert position.tp == 2620.0
+
+
+def test_simulate_pending_order_fill_unknown_ticket_returns_none():
+    client = MockMT5Client()
+    client.connect(login=12345, password="hunter2", server="Exness-Demo")
+    assert client.simulate_pending_order_fill(999) is None

@@ -31,7 +31,7 @@ from core.settings_store import get_setting
 from execution.accounts import get_account_password, get_active_account
 from execution.commands import process_pending_commands
 from execution.news_exit import check_news_exits
-from execution.pipeline import consider_new_trade, process_test_order_runs
+from execution.pipeline import consider_new_trade, process_pending_orders, process_test_order_runs
 from execution.recovery import recover_open_positions
 from execution.trade_management import manage_open_trades, reconcile_closed_trades
 from marketdata.engine import (
@@ -261,6 +261,7 @@ class Command(BaseCommand):
                 last_tick = stream_ticks(client, symbols)
                 process_pending_commands(client)  # FR-EXEC-04/05 — manual trades, close all, pause/resume
                 process_test_order_runs(client)  # message-1 item 10 — "Test order (demo only)"
+                process_pending_orders(client)  # message-1 item 6 — limit orders
 
                 if last_tick is not None and loop_start - last_clock_check >= CLOCK_CHECK_SECONDS:
                     drift = check_clock_drift(last_tick.time)

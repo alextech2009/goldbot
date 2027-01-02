@@ -10,7 +10,14 @@ import pytest
 from django.utils import timezone
 
 from ai.models import TradePlan
-from core.models import AccountSnapshot, InstrumentSettings, NotificationEvent, OrderTestRun, Tick
+from core.models import (
+    AccountSnapshot,
+    InstrumentSettings,
+    NotificationEvent,
+    OrderTestRun,
+    PendingOrder,
+    Tick,
+)
 from core.settings_store import set_setting
 from execution.pipeline import (
     _broker_now,
@@ -19,6 +26,7 @@ from execution.pipeline import (
     consider_new_trade,
     execute_manual_trade,
     generate_manual_signal,
+    process_pending_orders,
     process_test_order_runs,
 )
 from journal.models import Trade
@@ -899,3 +907,178 @@ def test_test_order_is_not_blocked_by_a_mere_risk_warning():
     run.refresh_from_db()
     assert run.status == "placed"
     assert run.ticket is not None
+
+
+# --- process_pending_orders() — message-1 item 6, "limit orders" ----------
+
+def test_pending_limit_order_is_placed_on_the_broker():
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "pending"
+    assert order.ticket is not None
+    assert any(o.ticket == order.ticket for o in client.orders_get_pending())
+
+
+def test_pending_limit_order_blocked_by_a_hard_risk_rule_fails():
+    # FR-RISK-13 (margin) is one of the few rules still a hard block for
+    # a manual trade — a limit order is manual too.
+    client = connected_client()
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=True,
+        margin=0.0, margin_free=0.01, margin_level=0.0,
+    )
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "failed"
+    assert order.ticket is None
+    assert "FR-RISK-13" in order.result_detail
+
+
+def test_pending_limit_order_is_not_blocked_by_a_mere_risk_warning():
+    # message-2 amendment: the kill switch is a warning, not a block,
+    # for a manual trade — a limit order still gets placed, tagged.
+    client = connected_client()
+    set_setting("risk_kill_switch_locked", True)
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "pending"
+    assert order.ticket is not None
+    assert order.source == "manual_override"
+    assert "FR-RISK-09" in order.override_reason
+
+
+def test_cancel_requested_before_reaching_the_broker_never_sends_it():
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+        status="cancel_requested",
+    )
+
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "cancelled"
+    assert order.ticket is None
+    assert client.orders_get_pending() == []
+
+
+def test_cancel_requested_after_placement_cancels_it_on_the_broker():
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "pending"
+
+    order.status = "cancel_requested"
+    order.save(update_fields=["status"])
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "cancelled"
+    assert client.orders_get_pending() == []
+
+
+def test_pending_limit_order_past_expiry_is_cancelled_as_a_backup():
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+
+    process_pending_orders(client, now=order.expires_at + timezone.timedelta(seconds=1))
+    order.refresh_from_db()
+    assert order.status == "expired"
+    assert client.orders_get_pending() == []
+
+
+def test_pending_limit_order_still_on_the_broker_before_expiry_stays_pending():
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+
+    process_pending_orders(client, now=order.expires_at - timezone.timedelta(seconds=1))
+    order.refresh_from_db()
+    assert order.status == "pending"
+
+
+def test_pending_limit_order_fill_creates_a_trade_and_marks_it_filled():
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "pending"
+
+    client.simulate_pending_order_fill(order.ticket)
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "filled"
+
+    trade = Trade.objects.get(symbol="EURUSDm")
+    assert trade.direction == "buy"
+    assert trade.open_price == 1.0400
+    assert trade.sl == 1.0390
+    assert trade.tp == 1.0420
+
+
+def test_pending_limit_order_fill_carries_its_override_tag_onto_the_trade():
+    client = connected_client()
+    set_setting("risk_kill_switch_locked", True)
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.source == "manual_override"
+
+    client.simulate_pending_order_fill(order.ticket)
+    process_pending_orders(client, now=timezone.now())
+
+    trade = Trade.objects.get(symbol="EURUSDm")
+    assert trade.source == "manual_override"
+    assert "FR-RISK-09" in trade.override_reason
+
+
+def test_pending_limit_order_dropped_by_the_broker_with_no_fill_is_marked_expired():
+    # No simulate_pending_order_fill call here — the broker's own
+    # ORDER_TIME_SPECIFIED cancelled it and nothing opened.
+    client = connected_client()
+    order = PendingOrder.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
+        sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
+    )
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+
+    client.order_cancel(order.ticket)  # simulates the broker dropping it on its own
+    process_pending_orders(client, now=timezone.now())
+    order.refresh_from_db()
+    assert order.status == "expired"
+    assert not Trade.objects.filter(symbol="EURUSDm").exists()

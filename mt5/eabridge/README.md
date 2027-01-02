@@ -118,7 +118,7 @@ Independent of, and in addition to, GoldBot's own Python risk engine — a
 compromised or buggy bridge on one side can't fool the other:
 
 - every request's token must match the EA's own `InpToken` input
-- `order_send`/`order_modify` are refused if no stop loss is attached
+- `order_send`/`order_modify`/`order_send_pending` are refused if no stop loss is attached
 - an order's volume may never exceed `InpMaxLotSize`
 
 ## Parity table
@@ -160,6 +160,8 @@ user's Exness demo account before the next one starts.
 | `order_send()` (open) | `order_send` | Live-verified (step 6): 0.01 lot XAUUSDm buy with SL/TP on the Exness demo, retcode 10009. The EA's own refusals were checked too: no SL → -3, 5 lots over the 1.0 cap → -4. |
 | `order_send()` (SL/TP modify) | `order_modify` | Live-verified (step 6): SL moved on the open position, retcode 10009, new SL read back from `positions_get`. |
 | `order_send()` (close/partial close) | `position_close` | Live-verified (step 6) for a full close, retcode 10009. Partial close written, not yet live-tested. |
+| `order_send()` (`TRADE_ACTION_PENDING`, BUY_LIMIT/SELL_LIMIT) | `order_send_pending` | Written for message-1 item 6 ("limit orders") — mirrors `order_send`'s own no-SL/volume-cap refusals. **Not yet live-verified**: needs a real check that a placed limit order shows up via `orders_get`, and that GoldBot's own fill-detection (matching an untracked position by symbol/direction/volume/sl/tp once the order leaves the pending list — `execution.pipeline._resolve_pending_limit_orders`) actually finds it once it triggers on a real demo account. |
+| `order_send()` (`TRADE_ACTION_REMOVE`) | `order_cancel` | Written alongside `order_send_pending`, same live-verification gap. |
 
 Update the "Status" column to "Live-verified" as each build-order step
 passes its manual check against the real terminal.

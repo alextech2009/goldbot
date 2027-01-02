@@ -11,6 +11,7 @@ from mt5.client import (
     MT5Client,
     MT5ClientError,
     OrderResult,
+    PendingOrderInfo,
     Position,
     SymbolInfo,
     Tick,
@@ -156,6 +157,42 @@ class RealMT5Client(MT5Client):
             "type_time": self._mt5.ORDER_TIME_GTC,
             "type_filling": self._mt5.ORDER_FILLING_IOC,
         }
+        return self._order_result(self._mt5.order_send(request))
+
+    def order_send_limit(self, symbol, direction, volume, price, sl, tp, expiration, magic, comment):
+        order_type = self._mt5.ORDER_TYPE_BUY_LIMIT if direction == "buy" else self._mt5.ORDER_TYPE_SELL_LIMIT
+        request = {
+            "action": self._mt5.TRADE_ACTION_PENDING,
+            "symbol": symbol,
+            "volume": volume,
+            "type": order_type,
+            "price": price,
+            "sl": sl,
+            "tp": tp,
+            "magic": magic,
+            "comment": comment,
+            "type_time": self._mt5.ORDER_TIME_SPECIFIED,
+            "expiration": int(expiration),
+            "type_filling": self._mt5.ORDER_FILLING_RETURN,
+        }
+        return self._order_result(self._mt5.order_send(request))
+
+    def orders_get_pending(self):
+        orders = self._mt5.orders_get()
+        if orders is None:
+            return []
+        return [
+            PendingOrderInfo(
+                ticket=o.ticket, symbol=o.symbol,
+                direction="sell" if o.type == self._mt5.ORDER_TYPE_SELL_LIMIT else "buy",
+                volume=o.volume_current, price=o.price_open, sl=o.sl, tp=o.tp,
+                expiration=o.time_expiration, magic=o.magic,
+            )
+            for o in orders
+        ]
+
+    def order_cancel(self, ticket):
+        request = {"action": self._mt5.TRADE_ACTION_REMOVE, "order": ticket}
         return self._order_result(self._mt5.order_send(request))
 
     def order_modify(self, ticket, sl=None, tp=None):

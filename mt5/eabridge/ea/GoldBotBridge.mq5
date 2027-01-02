@@ -19,7 +19,8 @@
 //|    - the request's token must match InpToken                      |
 //|    - the request must be no older than MAX_MESSAGE_AGE_SECONDS     |
 //|    - the same request id is only ever executed once                |
-//|    - order_send/order_modify must carry a non-zero stop loss       |
+//|    - order_send/order_modify/order_send_pending must carry a       |
+//|      non-zero stop loss                                            |
 //|    - order volume may never exceed InpMaxLotSize                   |
 //|                                                                    |
 //|  Wire protocol: mt5/eabridge/protocol.py. One JSON object per      |
@@ -347,7 +348,8 @@ void PollSocket()
 //+------------------------------------------------------------------+
 bool IsOrderCommand(string command)
 {
-   return command == "order_send" || command == "order_modify" || command == "position_close";
+   return command == "order_send" || command == "order_modify" || command == "position_close" ||
+          command == "order_send_pending" || command == "order_cancel";
 }
 
 bool IsHistoryCommand(string command)
@@ -579,6 +581,8 @@ void Dispatch(string id, string command, string params, bool viaFile)
    if(command == "order_send")        { DoOrderSend(id, params, viaFile); return; }
    if(command == "order_modify")      { DoOrderModify(id, params, viaFile); return; }
    if(command == "position_close")    { DoPositionClose(id, params, viaFile); return; }
+   if(command == "order_send_pending"){ DoOrderSendPending(id, params, viaFile); return; }
+   if(command == "order_cancel")      { DoOrderCancel(id, params, viaFile); return; }
 
    SendResult(id, command, false, "", RETCODE_UNKNOWN_COMMAND, viaFile);
 }
@@ -741,9 +745,15 @@ void DoOrdersGet(string id, bool viaFile)
       ulong ticket = OrderGetTicket(i);
       if(ticket == 0) continue;
       if(items != "") items += ",";
-      items += StringFormat("{\"ticket\":%d,\"symbol\":\"%s\",\"volume\":%.2f,\"price_open\":%.5f,\"sl\":%.5f,\"tp\":%.5f}",
-                             ticket, OrderGetString(ORDER_SYMBOL), OrderGetDouble(ORDER_VOLUME_CURRENT),
-                             OrderGetDouble(ORDER_PRICE_OPEN), OrderGetDouble(ORDER_SL), OrderGetDouble(ORDER_TP));
+      ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      string direction = (type == ORDER_TYPE_SELL_LIMIT || type == ORDER_TYPE_SELL_STOP ||
+                           type == ORDER_TYPE_SELL_STOP_LIMIT) ? "sell" : "buy";
+      items += StringFormat(
+         "{\"ticket\":%d,\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%.2f,\"price_open\":%.5f," +
+         "\"sl\":%.5f,\"tp\":%.5f,\"expiration\":%d,\"magic\":%d}",
+         ticket, OrderGetString(ORDER_SYMBOL), direction, OrderGetDouble(ORDER_VOLUME_CURRENT),
+         OrderGetDouble(ORDER_PRICE_OPEN), OrderGetDouble(ORDER_SL), OrderGetDouble(ORDER_TP),
+         (int)OrderGetInteger(ORDER_TIME_EXPIRATION), (int)OrderGetInteger(ORDER_MAGIC));
    }
    SendResult(id, "orders_get", true, "[" + items + "]", 0, viaFile);
 }
@@ -888,6 +898,49 @@ void DoOrderSend(string id, string params, bool viaFile)
    uint retcode = trade.ResultRetcode();
    string result = StringFormat("{\"ticket\":%d,\"retcode\":%d}", (ok ? (long)trade.ResultOrder() : 0), retcode);
    SendResult(id, "order_send", ok, result, (int)retcode, viaFile);
+}
+
+void DoOrderSendPending(string id, string params, bool viaFile)
+{
+   string symbol = JsonStringValue(params, "symbol");
+   string direction = JsonStringValue(params, "direction");
+   double volume = JsonNumberValue(params, "volume");
+   double price = JsonNumberValue(params, "price");
+   double sl = JsonNumberValue(params, "sl");
+   double tp = JsonNumberValue(params, "tp");
+   datetime expiration = (datetime)JsonNumberValue(params, "expiration");
+   long magic = (long)JsonNumberValue(params, "magic");
+   string comment = JsonStringValue(params, "comment");
+
+   if(sl <= 0.0)
+   {
+      SendResult(id, "order_send_pending", false, "", RETCODE_NO_SL, viaFile);
+      return;
+   }
+   if(volume > InpMaxLotSize)
+   {
+      SendResult(id, "order_send_pending", false, "", RETCODE_VOLUME_OVER_CAP, viaFile);
+      return;
+   }
+
+   trade.SetExpertMagicNumber(magic);
+   trade.SetDeviationInPoints(InpDeviationPoints);
+   ENUM_ORDER_TYPE_TIME timeType = (expiration > 0 ? ORDER_TIME_SPECIFIED : ORDER_TIME_GTC);
+   bool ok = (direction == "sell")
+      ? trade.SellLimit(volume, price, symbol, sl, tp, timeType, expiration, comment)
+      : trade.BuyLimit(volume, price, symbol, sl, tp, timeType, expiration, comment);
+
+   uint retcode = trade.ResultRetcode();
+   string result = StringFormat("{\"ticket\":%d,\"retcode\":%d}", (ok ? (long)trade.ResultOrder() : 0), retcode);
+   SendResult(id, "order_send_pending", ok, result, (int)retcode, viaFile);
+}
+
+void DoOrderCancel(string id, string params, bool viaFile)
+{
+   ulong ticket = (ulong)JsonNumberValue(params, "ticket");
+   bool ok = trade.OrderDelete(ticket);
+   uint retcode = trade.ResultRetcode();
+   SendResult(id, "order_cancel", ok, StringFormat("{\"retcode\":%d}", retcode), (int)retcode, viaFile);
 }
 
 void DoOrderModify(string id, string params, bool viaFile)

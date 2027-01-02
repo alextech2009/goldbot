@@ -1,0 +1,42 @@
+<div id="pending-orders-section">
+  {% if pending_orders %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Pending limit orders</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        Fills only if price reaches the limit price; expires on its own
+        (broker-side and, as a backup, here) if it doesn't.
+      </p>
+      <table class="data-table">
+        <thead>
+          <tr><th>Symbol</th><th>Direction</th><th>Limit price</th><th>SL</th><th>TP</th><th>Status</th><th>Expires</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for order in pending_orders %}
+            <tr>
+              <td>{{ order.symbol }}</td>
+              <td><span class="badge badge-{{ order.direction }}">{{ order.direction|upper }}</span></td>
+              <td>{{ order.limit_price|floatformat:5 }}</td>
+              <td>{{ order.sl|floatformat:5 }}</td>
+              <td>{{ order.tp|floatformat:5 }}</td>
+              <td>
+                {{ order.get_status_display }}
+                {% if order.result_detail %}<span class="text-muted" style="font-size:0.78rem;"> — {{ order.result_detail }}</span>{% endif %}
+              </td>
+              <td>{{ order.expires_at|date:"M j, H:i" }}</td>
+              <td>
+                {% if order.status == "pending" %}
+                  <form method="post" style="display:inline;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="cancel_limit_order">
+                    <input type="hidden" name="pending_order_id" value="{{ order.id }}">
+                    <button type="submit" class="btn btn-secondary">Cancel</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>

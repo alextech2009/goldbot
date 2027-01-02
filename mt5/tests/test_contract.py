@@ -146,6 +146,34 @@ class TestMT5ClientContract:
         result = client.close_position(999999)
         assert not result.success
 
+    def test_orders_get_pending_starts_empty(self, client):
+        assert client.orders_get_pending() == []
+
+    def test_order_send_limit_then_cancel(self, client):
+        spec = client.symbols_get()[0]
+        tick = client.symbol_info_tick(spec.name)
+        distance = spec.point * max(spec.trade_stops_level, 50) * 3
+        limit_price = tick.ask - distance * 2  # below market — valid for a BUY LIMIT
+        sl = limit_price - distance
+        tp = limit_price + distance
+
+        placed = client.order_send_limit(
+            spec.name, "buy", spec.volume_min, limit_price, sl, tp, 0, magic=999002, comment="contract-test",
+        )
+        assert isinstance(placed, OrderResult)
+        assert placed.success, placed.message
+        assert placed.ticket is not None
+        assert any(o.ticket == placed.ticket for o in client.orders_get_pending())
+
+        cancelled = client.order_cancel(placed.ticket)
+        assert isinstance(cancelled, OrderResult)
+        assert cancelled.success, cancelled.message
+        assert not any(o.ticket == placed.ticket for o in client.orders_get_pending())
+
+    def test_order_cancel_rejects_an_unknown_ticket(self, client):
+        result = client.order_cancel(999999)
+        assert not result.success
+
     def test_disconnect_blocks_further_reads(self, client):
         client.disconnect()
         assert not client.is_connected()

@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from django.utils import timezone
 
 from ai.models import TradePlan
-from core.models import InstrumentSettings, OrderTestRun
+from core.models import InstrumentSettings, OrderTestRun, PendingOrder
 from core.notifications import notify
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
@@ -570,3 +570,159 @@ def process_test_order_runs(mt5_client, *, now=None) -> None:
         run.status = "closed" if close_step["ok"] else "failed"
         run.closed_at = now
         run.save()
+
+
+def _place_pending_limit_order(mt5_client, pending_order: PendingOrder, *, now=None) -> None:
+    """Message-1 item 6 ("limit orders"): runs a queued PendingOrder
+    through the exact same sizing/risk path as every other manual trade
+    (_execute_signal) — only HARD_BLOCK_FOR_MANUAL_RULES can stop it,
+    everything else is a warning carried onto the resulting Trade once
+    it fills — then actually sends it to the broker's book via
+    order_send_limit instead of order_send. Nothing is created in
+    journal.Trade here; the position doesn't exist yet (see
+    _resolve_pending_limit_orders for that, once it fills).
+    """
+    now = now or timezone.now()
+    symbol = pending_order.symbol
+    direction = pending_order.direction
+    account = mt5_client.account_info()
+
+    risk_ctx = build_risk_context(
+        mt5_client, symbol, direction, pending_order.volume, pending_order.limit_price, now=now,
+    )
+    trade_request = TradeRequest(
+        symbol=symbol, direction=direction, volume=pending_order.volume, entry_price=pending_order.limit_price,
+        sl_price=pending_order.sl, tp_price=pending_order.tp, is_manual=True, is_live_account=not account.is_demo,
+    )
+    risk_result = evaluate_trade(trade_request, risk_ctx)
+    record_risk_check_result(symbol, risk_result)
+    if not risk_result.passed:
+        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.blocking_rejections)
+        pending_order.status = "failed"
+        pending_order.result_detail = f"Blocked by the risk engine — {reasons}"
+        pending_order.processed_at = now
+        pending_order.save(update_fields=["status", "result_detail", "processed_at"])
+        return
+
+    order_result = mt5_client.order_send_limit(
+        symbol, direction, pending_order.volume, pending_order.limit_price, pending_order.sl, pending_order.tp,
+        pending_order.expires_at.timestamp(), magic=get_setting("exec_magic_number"), comment="goldbot-limit",
+    )
+    if not order_result.success:
+        pending_order.status = "failed"
+        pending_order.result_detail = f"Order failed: {order_result.message}"
+        pending_order.processed_at = now
+        pending_order.save(update_fields=["status", "result_detail", "processed_at"])
+        return
+
+    # Same "manual_override" tagging _execute_signal does — the
+    # dashboard's own "I ACCEPT" checkbox already gated getting here;
+    # this just records which warning(s) were actually live.
+    overridden_warnings = risk_result.warnings
+    if overridden_warnings:
+        pending_order.source = "manual_override"
+    pending_order.override_reason = "; ".join(f"{w.rule_id}: {w.message}" for w in overridden_warnings)
+    pending_order.ticket = order_result.ticket
+    pending_order.result_detail = f"Placed on the broker's book, ticket #{order_result.ticket}."
+    pending_order.processed_at = now
+    pending_order.save(update_fields=["ticket", "source", "override_reason", "result_detail", "processed_at"])
+
+
+def _claim_matching_position(pending_order: PendingOrder, candidates):
+    """Best-effort fill match (see PendingOrder's docstring for why this
+    isn't ticket-based): the first untracked, our-own-magic position
+    whose symbol/direction/volume/sl/tp exactly match what this order
+    was placed with. Ambiguous only if two pending orders share every
+    one of those values and resolve in the same tick — resolved FIFO by
+    the order _resolve_pending_limit_orders processes rows in.
+    """
+    for position in candidates:
+        if (
+            position.symbol == pending_order.symbol and position.direction == pending_order.direction
+            and abs(position.volume - pending_order.volume) < 1e-6
+            and abs(position.sl - pending_order.sl) < 1e-6 and abs(position.tp - pending_order.tp) < 1e-6
+        ):
+            return position
+    return None
+
+
+def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
+    """For every PendingOrder already sent to the broker (ticket set):
+    cancels it if the user asked to, or if it's past its expiry
+    (backup for a broker/bridge that ignores ORDER_TIME_SPECIFIED); if
+    it's no longer on the broker's pending list at all, looks for the
+    position it filled into and creates the journal.Trade for it, or
+    — if no matching position turns up either — marks it cancelled/
+    expired, since the broker evidently dropped it on its own.
+    """
+    now = now or timezone.now()
+    rows = list(PendingOrder.objects.filter(status__in=("pending", "cancel_requested"), ticket__isnull=False))
+    if not rows:
+        return
+
+    broker_pending_tickets = {order.ticket for order in mt5_client.orders_get_pending()}
+    still_pending = [row for row in rows if row.ticket in broker_pending_tickets]
+    gone = [row for row in rows if row.ticket not in broker_pending_tickets]
+
+    if gone:
+        account = mt5_client.account_info()
+        magic = get_setting("exec_magic_number")
+        tracked_tickets = set(Trade.objects.filter(ticket__isnull=False).values_list("ticket", flat=True))
+        untracked = [p for p in mt5_client.positions_get() if p.magic == magic and p.ticket not in tracked_tickets]
+        for row in gone:
+            position = _claim_matching_position(row, untracked)
+            if position is not None:
+                untracked.remove(position)
+                Trade.objects.create(
+                    ticket=position.ticket, symbol=position.symbol, direction=position.direction,
+                    volume=position.volume, open_price=position.open_price, sl=position.sl, tp=position.tp,
+                    initial_sl_distance=abs(position.open_price - position.sl) if position.sl else None,
+                    opened_at=now, is_demo=account.is_demo, source=row.source, override_reason=row.override_reason,
+                )
+                row.status = "filled"
+                row.result_detail = f"Filled — opened as ticket #{position.ticket}."
+                notify(
+                    "trade_opened",
+                    f"Limit order filled: {row.direction.upper()} {row.symbol} at {position.open_price:.5g}.",
+                    symbol=row.symbol,
+                )
+            else:
+                row.status = "cancelled" if row.status == "cancel_requested" else "expired"
+                row.result_detail = "No longer on the broker's book and no matching position appeared."
+            row.processed_at = now
+            row.save(update_fields=["status", "result_detail", "processed_at"])
+
+    for row in still_pending:
+        if row.status == "cancel_requested":
+            result = mt5_client.order_cancel(row.ticket)
+            if result.success:
+                row.status = "cancelled"
+                row.result_detail = result.message
+                row.processed_at = now
+                row.save(update_fields=["status", "result_detail", "processed_at"])
+        elif now >= row.expires_at:
+            # Amendment: "have run_bot cancel it as a backup if the
+            # broker doesn't support" ORDER_TIME_SPECIFIED — the broker
+            # should already have dropped it by now on its own.
+            result = mt5_client.order_cancel(row.ticket)
+            if result.success:
+                row.status = "expired"
+                row.result_detail = "Past its expiry — cancelled by run_bot (backup for the broker-side expiry)."
+                row.processed_at = now
+                row.save(update_fields=["status", "result_detail", "processed_at"])
+
+
+def process_pending_orders(mt5_client, *, now=None) -> None:
+    """Called every run_bot loop tick: places every newly-queued
+    PendingOrder, then resolves every already-placed one (fill, cancel,
+    expiry) — mirrors process_test_order_runs' two-phase shape.
+    """
+    now = now or timezone.now()
+    # A cancel requested before run_bot ever sent it to the broker never
+    # needs a broker call — it just never gets placed.
+    PendingOrder.objects.filter(status="cancel_requested", ticket__isnull=True).update(
+        status="cancelled", result_detail="Cancelled before it reached the broker.", processed_at=now,
+    )
+    for pending_order in PendingOrder.objects.filter(status="pending", ticket__isnull=True):
+        _place_pending_limit_order(mt5_client, pending_order, now=now)
+    _resolve_pending_limit_orders(mt5_client, now=now)

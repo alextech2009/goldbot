@@ -425,3 +425,65 @@ class OrderTestRun(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class PendingOrder(models.Model):
+    """Message-1 item 6 ("limit orders"): a BUY_LIMIT/SELL_LIMIT placed
+    at a chosen price instead of a market order, from the signal card's
+    own "Place limit order" button — queued here the same way every
+    other MT5-touching action is (the dashboard can't talk to MT5
+    directly), since the broker doesn't fill it right away.
+
+    Goes through the exact same manual-trade sizing/risk/warning path
+    as "Place trade" (execution.pipeline.place_limit_order, called from
+    run_bot's loop, not the dashboard) before it's sent to the broker —
+    only HARD_BLOCK_FOR_MANUAL_RULES can stop it; everything else is a
+    warning, recorded in `override_reason` and carried onto the
+    resulting journal.Trade once it fills.
+
+    Amendment: expires with its signal by default (`core.settings_store`'s
+    "limit_order_expiry_minutes", 60 by default) — `expires_at` is sent
+    to the broker too (ORDER_TIME_SPECIFIED) so MT5 cancels it even if
+    run_bot is offline; run_bot's own loop
+    (execution.pipeline.process_pending_orders) also cancels it past
+    `expires_at` as a backup for a broker/bridge that ignores that.
+
+    A fill is detected, not assumed from ticket continuity (MT5 doesn't
+    guarantee the filled position keeps the order's own ticket) — by
+    matching an untracked position (our own magic number, no existing
+    Trade row yet) against this row's symbol/direction/volume/sl/tp
+    once the order is no longer on the broker's pending list.
+    """
+
+    STATUS_CHOICES = [
+        ("pending", "Pending"), ("cancel_requested", "Cancel requested"), ("filled", "Filled"),
+        ("cancelled", "Cancelled"), ("expired", "Expired"), ("failed", "Failed"),
+    ]
+    DIRECTION_CHOICES = [("buy", "Buy"), ("sell", "Sell")]
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    symbol = models.CharField(max_length=20)
+    direction = models.CharField(max_length=4, choices=DIRECTION_CHOICES)
+    volume = models.FloatField()
+    limit_price = models.FloatField()
+    sl = models.FloatField()
+    tp = models.FloatField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending", db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    # Same meaning as journal.Trade's own fields of the same name — set
+    # once this fills (see process_pending_orders), before this row's
+    # values are copied onto the real Trade row.
+    source = models.CharField(max_length=25, blank=True, default="")
+    override_reason = models.TextField(blank=True, default="")
+    # The broker's pending-order ticket, set once run_bot actually sends
+    # it — None while still only queued here. The ticket the resulting
+    # *position* gets on a fill is not assumed to be the same number
+    # (see the class docstring) and isn't stored on this row at all;
+    # it lives on the journal.Trade created for it.
+    ticket = models.IntegerField(null=True, blank=True)
+    result_detail = models.CharField(max_length=300, blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]

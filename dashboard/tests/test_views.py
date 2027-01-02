@@ -25,6 +25,26 @@ class OverviewViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Overview")
 
+    def test_nav_bar_shows_bot_start_time_and_commit(self):
+        BotHeartbeat.record_startup("abc123def4567890")
+        self.client.force_login(self.user)
+
+        with patch("core.context_processors.current_git_commit", return_value="abc123def4567890"):
+            response = self.client.get(reverse("dashboard:overview"))
+
+        self.assertContains(response, "Bot since")
+        self.assertContains(response, "abc123d")
+        self.assertNotContains(response, "Bot is running old code")
+
+    def test_nav_bar_warns_when_the_bot_is_running_old_code(self):
+        BotHeartbeat.record_startup("old0000000000000000000000000000000000000")
+        self.client.force_login(self.user)
+
+        with patch("core.context_processors.current_git_commit", return_value="new1111111111111111111111111111111111111"):
+            response = self.client.get(reverse("dashboard:overview"))
+
+        self.assertContains(response, "Bot is running old code, restart it.")
+
     def test_placeholder_pages_render(self):
         self.client.force_login(self.user)
         response = self.client.get(reverse("dashboard:settings"))

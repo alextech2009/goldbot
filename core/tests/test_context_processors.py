@@ -72,3 +72,48 @@ def test_bot_tracked_running_reflects_a_live_tracked_pid():
         context = dashboard_globals(authenticated_request())
 
     assert context["nav_bot_tracked_running"] is True
+
+
+def test_no_heartbeat_yet_means_no_bot_start_info():
+    context = dashboard_globals(authenticated_request())
+    assert context["nav_bot_started_at"] is None
+    assert context["nav_bot_commit_short"] == ""
+    assert context["nav_bot_commit_mismatch"] is False
+
+
+def test_startup_recorded_shows_start_time_and_short_commit():
+    BotHeartbeat.record_startup("abc123def4567890")
+    with patch("core.context_processors.current_git_commit", return_value="abc123def4567890"):
+        context = dashboard_globals(authenticated_request())
+
+    assert context["nav_bot_started_at"] is not None
+    assert context["nav_bot_commit_short"] == "abc123d"
+    assert context["nav_bot_commit_mismatch"] is False
+
+
+def test_commit_mismatch_is_flagged_when_disk_has_moved_on():
+    BotHeartbeat.record_startup("old0000000000000000000000000000000000000")
+    with patch("core.context_processors.current_git_commit", return_value="new1111111111111111111111111111111111111"):
+        context = dashboard_globals(authenticated_request())
+
+    assert context["nav_bot_commit_mismatch"] is True
+
+
+def test_commit_mismatch_is_never_flagged_with_no_disk_commit_to_compare():
+    """A packaged build (no .git directory) must never show this warning —
+    current_git_commit() returning "" there is "can't compare", not proof
+    of a mismatch.
+    """
+    BotHeartbeat.record_startup("abc123def4567890")
+    with patch("core.context_processors.current_git_commit", return_value=""):
+        context = dashboard_globals(authenticated_request())
+
+    assert context["nav_bot_commit_mismatch"] is False
+
+
+def test_commit_mismatch_is_never_flagged_for_a_heartbeat_from_before_this_field_existed():
+    BotHeartbeat.beat(mt5_connected=True)  # started_at/git_commit left blank, same as an old row
+    with patch("core.context_processors.current_git_commit", return_value="new1111111111111111111111111111111111111"):
+        context = dashboard_globals(authenticated_request())
+
+    assert context["nav_bot_commit_mismatch"] is False

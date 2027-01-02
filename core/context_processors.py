@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from core import bot_process
 from core.clock_sanity import check_clock_drift
+from core.git_info import current_git_commit
 from core.models import BotHeartbeat
 from core.settings_store import get_setting
 
@@ -20,11 +21,27 @@ def dashboard_globals(request):
         "nav_system_time": timezone.localtime(),
         "nav_server_time": None,
         "nav_clock_drift_is_off": False,
+        "nav_bot_started_at": None,
+        "nav_bot_commit_short": "",
+        "nav_bot_commit_mismatch": False,
     }
     heartbeat = BotHeartbeat.objects.filter(pk=1).first()
     if heartbeat and heartbeat.last_server_time:
         context["nav_server_time"] = heartbeat.last_server_time
         context["nav_clock_drift_is_off"] = check_clock_drift(heartbeat.last_server_time.timestamp())["is_off"]
+    if heartbeat and heartbeat.started_at:
+        context["nav_bot_started_at"] = heartbeat.started_at
+        context["nav_bot_commit_short"] = heartbeat.git_commit[:7]
+        # No subprocess here, same reason the lsof check above stays off
+        # this hot path — current_git_commit() only ever reads .git/HEAD
+        # and (at most) one ref file, same order of cost as the DB lookup
+        # just above. Blank on either side (a packaged build, or a
+        # heartbeat from before this field existed) means "can't compare",
+        # never a false mismatch warning.
+        disk_commit = current_git_commit()
+        context["nav_bot_commit_mismatch"] = bool(
+            heartbeat.git_commit and disk_commit and heartbeat.git_commit != disk_commit,
+        )
 
     # Cheap (a couple of indexed DB lookups, no subprocess) so it's fine
     # to compute on every page for the nav bar's Start/Stop control. The

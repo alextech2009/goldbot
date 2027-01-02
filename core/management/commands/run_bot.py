@@ -15,9 +15,18 @@ from ai.jobs import evaluate_ai_accuracy, refresh_risk_views, refresh_trade_plan
 from analysis.jobs import refresh_historical_stats
 from backtest.jobs import process_pending_backtests
 from core.backups import run_daily_backup_if_due
+from core.bot_autoreload import (
+    RELOAD_EXIT_CODE,
+    is_autoreload_child,
+    is_packaged_build,
+    run_supervised,
+    watch_for_changes,
+)
 from core.clock_sanity import check_clock_drift
+from core.git_info import current_git_commit
 from core.models import BotHeartbeat
 from core.notifications import notify
+from core.paths import BASE_DIR
 from core.settings_store import get_setting
 from execution.accounts import get_account_password, get_active_account
 from execution.commands import process_pending_commands
@@ -120,7 +129,27 @@ def _connect_client_with_fallback(command, client):
 class Command(BaseCommand):
     help = "Runs the bot engine: connects to MT5 (or the mock) and streams market data to the DB."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--autoreload", action="store_true",
+            help="Dev only: restart the bot automatically when its own Python files change. "
+                 "Off by default; ignored in a packaged build.",
+        )
+
     def handle(self, *args, **options):
+        autoreload_requested = options["autoreload"]
+        if autoreload_requested and is_packaged_build():
+            self.stdout.write(self.style.WARNING(
+                "--autoreload is a dev-only option — ignoring it in a packaged build.",
+            ))
+            autoreload_requested = False
+
+        if autoreload_requested and not is_autoreload_child():
+            # The outer supervisor: never touches MT5 itself, just keeps
+            # respawning the real (inner) run below for as long as it
+            # keeps asking to be reloaded.
+            sys.exit(run_supervised([str(BASE_DIR / "manage.py"), "run_bot", "--autoreload"], cwd=BASE_DIR))
+
         client = get_client()
         try:
             client = _connect_client_with_fallback(self, client)
@@ -128,6 +157,8 @@ class Command(BaseCommand):
             self.stderr.write(self.style.ERROR(f"Could not connect to MT5: {exc}"))
             logger.error("Could not connect to MT5: %s", exc)
             return
+
+        BotHeartbeat.record_startup(current_git_commit())  # so the dashboard can warn on stale code
 
         symbols = get_setting("active_symbols")
         interval = get_setting("tick_stream_interval_ms") / 1000
@@ -178,12 +209,22 @@ class Command(BaseCommand):
         # Open positions keep their SL/TP on the broker side regardless, so
         # there's nothing to "save" here beyond disconnecting tidily.
         stop_requested = {"flag": False}
+        reload_requested = {"flag": False}
 
         def _request_stop(signum, frame):
             stop_requested["flag"] = True
 
         signal.signal(signal.SIGTERM, _request_stop)
         signal.signal(signal.SIGINT, _request_stop)
+
+        if autoreload_requested:
+            def _request_reload(file_path):
+                self.stdout.write(self.style.WARNING(f"{file_path} changed — restarting the bot…"))
+                logger.info("%s changed — restarting the bot.", file_path)
+                reload_requested["flag"] = True
+                stop_requested["flag"] = True  # same graceful path as a real Stop/Ctrl-C
+
+            watch_for_changes(_request_reload)
 
         while not stop_requested["flag"]:
             loop_start = time.monotonic()
@@ -329,3 +370,6 @@ class Command(BaseCommand):
             client.disconnect()
         except Exception:
             logger.debug("MT5 disconnect on shutdown raised (already disconnected?)", exc_info=True)
+
+        if reload_requested["flag"]:
+            sys.exit(RELOAD_EXIT_CODE)  # tells run_supervised() to respawn, not just exit

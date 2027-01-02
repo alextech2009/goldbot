@@ -22,6 +22,30 @@ def test_beat_without_a_server_time_preserves_the_last_known_one():
     assert heartbeat.last_server_time == now
 
 
+def test_record_startup_sets_start_time_and_commit_on_a_fresh_row():
+    heartbeat = BotHeartbeat.record_startup("abc123")
+    assert heartbeat.started_at is not None
+    assert heartbeat.git_commit == "abc123"
+    assert heartbeat.last_seen is not None  # no column default of its own — record_startup must set it
+
+
+def test_beat_never_overwrites_what_record_startup_recorded():
+    """The bug this guards against: a long-running run_bot process beats
+    every loop tick for hours — if beat() ever touched started_at/
+    git_commit, the dashboard's "running old code" check would reset
+    itself on every heartbeat instead of staying pinned to when this
+    process actually started.
+    """
+    started = BotHeartbeat.record_startup("abc123")
+
+    BotHeartbeat.beat(mt5_connected=True)
+    BotHeartbeat.beat(mt5_connected=True, server_time=timezone.now())
+
+    heartbeat = BotHeartbeat.objects.get(pk=1)
+    assert heartbeat.started_at == started.started_at
+    assert heartbeat.git_commit == "abc123"
+
+
 # --- InstrumentSettings -----------------------------------------------------
 
 def test_for_symbol_creates_auto_trade_defaults_for_the_original_symbols():

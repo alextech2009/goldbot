@@ -73,6 +73,14 @@ class BotHeartbeat(models.Model):
     # beat that has no fresh tick, so the nav bar keeps showing the last
     # known value instead of blanking out every other loop.
     last_server_time = models.DateTimeField(null=True, blank=True)
+    # Set once, by record_startup() below, never touched again by beat()
+    # (its own defaults dict never includes these two keys) — a long-lived
+    # run_bot process re-beats every loop tick but only ever starts up
+    # once. This is what let a stale, already-running run_bot keep
+    # serving an old, since-rewritten message for hours: nothing told
+    # anyone it was still running yesterday's code.
+    started_at = models.DateTimeField(null=True, blank=True)
+    git_commit = models.CharField(max_length=40, blank=True)
 
     @classmethod
     def beat(cls, mt5_connected: bool, detail: str = "", server_time=None):
@@ -80,6 +88,20 @@ class BotHeartbeat(models.Model):
         if server_time is not None:
             defaults["last_server_time"] = server_time
         obj, _ = cls.objects.update_or_create(pk=1, defaults=defaults)
+        return obj
+
+    @classmethod
+    def record_startup(cls, git_commit: str = ""):
+        """Called once, right before run_bot's main loop starts — separate
+        from beat() so every later beat() in the loop leaves this alone.
+        Sets last_seen too (last_seen has no column default of its own),
+        in case this is the very first row this process ever writes; the
+        first real beat() a moment later overwrites it as usual.
+        """
+        now = timezone.now()
+        obj, _ = cls.objects.update_or_create(
+            pk=1, defaults={"started_at": now, "git_commit": git_commit, "last_seen": now},
+        )
         return obj
 
 

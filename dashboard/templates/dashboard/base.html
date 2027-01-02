@@ -62,6 +62,17 @@
               <button type="submit" class="theme-toggle" style="font-size:0.72rem;">Start bot</button>
             </form>
           {% endif %}
+          {% if nav_bot_started_at %}
+            <span class="text-muted" title="When this run_bot process started, and the code commit it loaded at that time">
+              Bot since {{ nav_bot_started_at|date:"M j, H:i" }}{% if nav_bot_commit_short %} ({{ nav_bot_commit_short }}){% endif %}
+            </span>
+          {% endif %}
+          {% if nav_bot_commit_mismatch %}
+            <span class="badge badge-fair" style="font-size:0.72rem;"
+                  title="The code on disk has changed since this bot process started — it's still running what it loaded at startup.">
+              Bot is running old code, restart it.
+            </span>
+          {% endif %}
           <span class="text-muted" title="This PC's clock">System {{ nav_system_time|date:"H:i:s" }}</span>
           {% if nav_server_time %}
             {% localtime off %}

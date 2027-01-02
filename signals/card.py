@@ -15,8 +15,12 @@ knows nothing about. Here:
            ACCEPT" before Place actually sends the order.
   RED    — fails a rule in HARD_BLOCK_FOR_MANUAL_RULES: no valid stop
            loss, not enough margin, or live trading isn't enabled.
-  WAIT   — no side has a real direction yet (no trend, no AI opinion),
-           or there isn't enough cached history to size a stop or a lot.
+  WAIT   — no setup can be built at all: no side has a real direction yet
+           (no trend, no AI opinion), or there isn't enough ATR history to
+           size a stop loss. A budget too small for the desired lot is no
+           longer WAIT — it's built at the broker's minimum lot instead and
+           shown as AMBER (or RED if even that has no margin), same as any
+           other per-trade-risk-ceiling warning.
 
 Building this never touches MT5 (same cached-data-only pattern as
 `analysis.trade_impact.analyze_trade`) and never feeds back into any
@@ -24,6 +28,7 @@ real gating path — it only describes what's there.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 from django.utils import timezone
 
@@ -39,6 +44,7 @@ from news.symbols import canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from risk.engine import HARD_BLOCK_FOR_MANUAL_RULES
 from signals.history_score import adx_band, maths_score, session_label
+from signals.models import SignalCardState
 from signals.scoring import overall_score
 from signals.stats import _confidence_band_label
 from signals.targets import pick_target_prices, split_volume
@@ -98,6 +104,15 @@ class SignalCard:
     target_prices: list = field(default_factory=list)
     target_lots: list = field(default_factory=list)
     copy_text: str | None = None
+    # Real-time-page amendment: when this entry/SL/TP was first frozen
+    # (signals.models.SignalCardState) — the same setup keeps this same
+    # created_at across every 5s poll, it isn't "now" on every render.
+    created_at: datetime | None = None
+    # False only for the one last render of a setup that just resolved
+    # (price reached its SL/TP) or aged out (sig_expiry_minutes) — Place
+    # is disabled the same as RED/WAIT, and lifecycle_note says why.
+    active: bool = True
+    lifecycle_note: str = ""
 
 
 def _recent_candles(symbol: str, timeframe: str, count: int):
@@ -206,6 +221,9 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
 
     direction = _pick_direction(ctx)
     if direction is None:
+        # Nothing to freeze — any previously frozen setup for this symbol
+        # no longer has a direction backing it at all.
+        SignalCardState.objects.filter(symbol=symbol).delete()
         return SignalCard(
             symbol=symbol, direction=None, status="WAIT",
             status_reason="No trend (H1/M15 disagree) and no AI opinion yet.",
@@ -218,29 +236,70 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         {"rule_id": c.rule_id, "label": c.label, "passed": c.passed, "reason": c.reason} for c in checklist
     ]
 
-    entry_price = ctx.ask if direction == "buy" else ctx.bid
-    sl, tp, _note = resolve_sl_tp(ctx, direction, entry_price)
-    if sl is None:
-        return SignalCard(
-            symbol=symbol, direction=direction, status="WAIT",
-            status_reason="Not enough ATR history to size a stop loss yet.",
-            checklist=checklist_dicts, near_miss=near_miss, checklist_score_pct=checklist_pct,
-        )
-
     snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
     spec = SymbolSpec.objects.filter(symbol=symbol).first()
     if snapshot is None or spec is None:
         return None
-    risk_budget = snapshot.balance * get_setting("risk_max_risk_pct") / 100
-    volume, _message = calculate_volume(
-        risk_budget, abs(entry_price - sl), spec.tick_value, spec.volume_min, spec.volume_max, spec.volume_step,
-        spec.point,
-    )
-    if not volume:
-        return SignalCard(
-            symbol=symbol, direction=direction, status="WAIT",
-            status_reason="Risk budget too small to size a trade at the current stop distance.",
-            checklist=checklist_dicts, near_miss=near_miss, checklist_score_pct=checklist_pct,
+
+    # Real-time-page amendment: freeze this symbol's entry/SL/TP/lot the
+    # moment a real direction first gets a sizeable setup, and keep
+    # reusing that exact frozen setup (same numbers, same "generated at"
+    # time) on every subsequent call — including every 5s real-time poll
+    # (dashboard.consumers) — for as long as it's still the same
+    # direction and hasn't resolved (price reaching its own SL/TP) or
+    # aged past sig_expiry_minutes. Without this, the Trade/Signals pages
+    # would silently show a "new" signal, re-priced against the live
+    # tick, on every single poll.
+    current_price = ctx.ask if direction == "buy" else ctx.bid
+    state = SignalCardState.objects.filter(symbol=symbol, direction=direction).first()
+    active = True
+    lifecycle_note = ""
+    if state is not None:
+        entry_price, sl, tp, volume, forced_min_lot, created_at = (
+            state.entry_price, state.sl_price, state.tp_price, state.volume, state.forced_min_lot,
+            state.created_at,
+        )
+        hit_tp = current_price >= tp if direction == "buy" else current_price <= tp
+        hit_sl = current_price <= sl if direction == "buy" else current_price >= sl
+        expired = now - created_at >= timedelta(minutes=get_setting("sig_expiry_minutes"))
+        if hit_tp or hit_sl or expired:
+            # Shown exactly as it was, one last time, marked inactive —
+            # then cleared so the next poll can freeze a fresh setup.
+            active = False
+            lifecycle_note = "Hit take-profit" if hit_tp else "Hit stop loss" if hit_sl else "Expired"
+            state.delete()
+    else:
+        entry_price = current_price
+        sl, tp, _note = resolve_sl_tp(ctx, direction, entry_price)
+        if sl is None:
+            SignalCardState.objects.filter(symbol=symbol).delete()
+            return SignalCard(
+                symbol=symbol, direction=direction, status="WAIT",
+                status_reason="Not enough ATR history to size a stop loss yet.",
+                checklist=checklist_dicts, near_miss=near_miss, checklist_score_pct=checklist_pct,
+            )
+
+        risk_budget = snapshot.balance * get_setting("risk_max_risk_pct") / 100
+        volume, _message = calculate_volume(
+            risk_budget, abs(entry_price - sl), spec.tick_value, spec.volume_min, spec.volume_max,
+            spec.volume_step, spec.point,
+        )
+        # message-3 amendment: the per-trade risk ceiling (FR-RISK-03) is
+        # a warning for manual trades, not a block — so a budget too
+        # small for the *desired* size no longer means WAIT. Fall back to
+        # the broker's minimum lot and let the risk engine surface the
+        # oversized risk as an AMBER warning (below) instead; only a
+        # genuinely missing stop loss or insufficient margin for even
+        # this minimum lot (both hard blocks) still stop the order.
+        forced_min_lot = not volume
+        if forced_min_lot:
+            volume = spec.volume_min
+        created_at = now
+        SignalCardState.objects.update_or_create(
+            symbol=symbol, defaults={
+                "direction": direction, "entry_price": entry_price, "sl_price": sl, "tp_price": tp,
+                "volume": volume, "forced_min_lot": forced_min_lot, "created_at": created_at,
+            },
         )
 
     impact = analyze_trade(
@@ -261,6 +320,26 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
     hard_rejections = [r for r in risk_rejections if r["rule_id"] in HARD_BLOCK_FOR_MANUAL_RULES]
     risk_warnings = [r for r in risk_rejections if r["rule_id"] not in HARD_BLOCK_FOR_MANUAL_RULES]
     strategy_warnings = [{"rule_id": c.rule_id, "message": f"{c.label}: {c.reason}"} for c in checklist if not c.passed]
+
+    # message-3 amendment: replace the generic FR-RISK-03 wording with the
+    # specific "smallest possible trade" warning the user asked for —
+    # FR-RISK-03 is guaranteed to have failed here (calculate_volume only
+    # falls back to volume_min when volume_min's own risk exceeds the
+    # budget), so this is strictly more specific, not an extra warning.
+    if forced_min_lot:
+        risk_warnings = [r for r in risk_warnings if r["rule_id"] != "FR-RISK-03"]
+        min_lot_risk_usd = abs(entry_price - sl) / spec.point * spec.tick_value * volume
+        pct_of_balance = (min_lot_risk_usd / snapshot.balance * 100) if snapshot.balance else 0.0
+        configured_pct = get_setting("risk_max_risk_pct")
+        risk_warnings = [{
+            "rule_id": "FR-RISK-03",
+            "message": (
+                f"Smallest possible trade ({volume:g} lot) risks ${min_lot_risk_usd:.2f} = "
+                f"{pct_of_balance:.1f}% of your ${snapshot.balance:.2f} balance "
+                f"(your setting is {configured_pct:.1f}%)."
+            ),
+        }] + risk_warnings
+
     warnings = risk_warnings + strategy_warnings
 
     if hard_rejections:
@@ -322,4 +401,5 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         news_score_pct=news_pct, overall_score_pct=overall_pct,
         ai_risk_view_text=ai_risk_view_text, ai_risk_view_age_minutes=ai_risk_view_age_minutes,
         target_prices=target_prices, target_lots=target_lots, copy_text=copy_text,
+        created_at=created_at, active=active, lifecycle_note=lifecycle_note,
     )

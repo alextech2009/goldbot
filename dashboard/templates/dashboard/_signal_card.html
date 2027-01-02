@@ -4,6 +4,14 @@
     <span class="verdict-badge verdict-{{ card.status|lower }}">{{ card.status }}</span>
   </div>
   <p class="text-muted" style="font-size:0.82rem;margin:6px 0;">{{ card.status_reason }}</p>
+  {% if card.created_at %}
+    <p class="text-muted" style="font-size:0.75rem;margin:0 0 4px;">
+      Generated {{ card.created_at }}
+      {% if not card.active %}
+        <span class="text-red" style="font-weight:600;">— {{ card.lifecycle_note }}, no longer active</span>
+      {% endif %}
+    </p>
+  {% endif %}
   {% if card.near_miss %}
     <p class="text-amber" style="font-size:0.82rem;margin:4px 0;">{{ card.near_miss }}</p>
   {% endif %}
@@ -57,7 +65,11 @@
       </p>
     {% endif %}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;">
-      {% if card.status == "RED" or card.status == "WAIT" %}
+      {% if not card.active %}
+        <button type="button" class="btn btn-secondary" disabled title="This signal already {{ card.lifecycle_note|lower }} — reload to see the current one.">
+          Place trade
+        </button>
+      {% elif card.status == "RED" or card.status == "WAIT" %}
         <button type="button" class="btn btn-secondary" disabled title="{% if card.status == 'WAIT' %}No sizeable trade right now — see the reason above.{% else %}Blocked — can't be placed.{% endif %}">
           Place trade
         </button>
@@ -106,7 +118,7 @@
       {% endif %}
     </div>
 
-    {% if card.status != "RED" and card.status != "WAIT" %}
+    {% if card.active and card.status != "RED" and card.status != "WAIT" %}
       <form method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 8px;">
         {% csrf_token %}
         <input type="hidden" name="action" value="place_limit_order">

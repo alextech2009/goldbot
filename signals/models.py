@@ -144,6 +144,33 @@ class SignalTarget(models.Model):
         ordering = ["signal", "target_index"]
 
 
+class SignalCardState(models.Model):
+    """Freezes the always-show-signal card's (signals.card.build_signal_card)
+    entry/SL/TP/lot the moment a real direction first gets a sizeable
+    setup, one row per symbol — so the Trade and Signals pages show the
+    *same* signal, with a real "generated at" time, across every
+    real-time poll (dashboard.consumers' 5s websocket push already
+    re-renders both pages from this), instead of silently re-pricing a
+    "new" one against the live tick every single poll.
+
+    Replaced, not edited, once the frozen setup's direction changes, or
+    shown one last time as inactive (see SignalCard.active/lifecycle_note)
+    and deleted once price actually reaches its SL/TP or it ages past
+    `sig_expiry_minutes` — the next poll then freezes a fresh one if a
+    direction still exists. Purely a display-identity cache: never read
+    by the risk engine or any real order path.
+    """
+
+    symbol = models.CharField(max_length=20, unique=True, db_index=True)
+    direction = models.CharField(max_length=4)
+    entry_price = models.FloatField()
+    sl_price = models.FloatField()
+    tp_price = models.FloatField()
+    volume = models.FloatField()
+    forced_min_lot = models.BooleanField(default=False)
+    created_at = models.DateTimeField()
+
+
 class SignalEvent(models.Model):
     """A lifecycle status-change log (SIG-16's audit trail) — "created",
     "expired", "cancelled" this phase; "tp1_hit" etc. once outcome

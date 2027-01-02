@@ -1,11 +1,11 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
 
 from ai.models import TradePlan
 from core.models import AccountSnapshot, Tick
-from core.settings_store import set_setting
+from core.settings_store import get_setting, set_setting
 from marketdata.models import CandleBar, SymbolSpec
 from signals import card
 from strategy.engine import CheckResult
@@ -162,6 +162,49 @@ def test_red_when_margin_is_not_enough():
     assert any(r["rule_id"] == "FR-RISK-13" for r in result.risk_rejections)
 
 
+def test_amber_when_budget_too_small_builds_at_broker_minimum_lot():
+    # message-3 amendment: a budget too small for the desired size is no
+    # longer WAIT — it's built at the broker's minimum lot and shown as
+    # AMBER (Place trade stays enabled, behind "I ACCEPT"), with a warning
+    # naming the exact $ and % of balance that smallest trade would risk.
+    seed_analysis_cache()
+    seed_m15_candles()
+    AccountSnapshot.objects.update_or_create(
+        pk=1, defaults={"balance": 50.0, "equity": 50.0, "peak_equity": 50.0},
+    )
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.status == "AMBER"
+    assert result.volume == pytest.approx(0.01)  # the seeded volume_min
+    assert not result.risk_rejections  # not a hard block
+    warning = next(w for w in result.warnings if w["rule_id"] == "FR-RISK-03")
+    assert "Smallest possible trade" in warning["message"]
+    assert "$1.10" in warning["message"]
+    assert "% of your $50.00 balance" in warning["message"]
+    assert "your setting is 2.0%" in warning["message"]
+
+
+def test_red_when_margin_is_not_enough_even_at_the_minimum_lot():
+    seed_analysis_cache()
+    seed_m15_candles()
+    AccountSnapshot.objects.update_or_create(
+        pk=1, defaults={"balance": 30.0, "equity": 30.0, "margin_free": 0.01, "margin_used": 0.0},
+    )
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.status == "RED"
+    assert "FR-RISK-13" in result.status_reason
+    assert any(r["rule_id"] == "FR-RISK-13" for r in result.risk_rejections)
+
+
 def test_waits_when_sl_cannot_be_sized():
     seed_analysis_cache()
     seed_m15_candles()
@@ -219,6 +262,143 @@ def test_ai_risk_view_text_is_none_without_a_cached_view():
     ):
         result = card.build_signal_card("EURUSDm", now=_NOW)
     assert result.ai_risk_view_text is None
+
+
+def test_card_stays_frozen_and_reuses_entry_sl_tp_across_calls():
+    # Real-time-page amendment: the Trade/Signals pages poll this every
+    # 5s — the same signal must keep showing the same numbers and the
+    # same "generated at" time, not silently re-price against the live
+    # tick on every single poll.
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        first = card.build_signal_card("EURUSDm", now=_NOW)
+    assert first.created_at == _NOW
+    assert first.active is True
+
+    # Price ticks and a live re-evaluation would now propose different
+    # levels — the card should still show the first signal's own numbers.
+    Tick.objects.create(symbol="EURUSDm", bid=1.0505, ask=1.0506)
+    later = _NOW + timedelta(minutes=5)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0495, 1.0540, "")),
+    ):
+        second = card.build_signal_card("EURUSDm", now=later)
+    assert second.entry_price == first.entry_price == pytest.approx(1.0501)
+    assert second.sl_price == pytest.approx(1.0490)
+    assert second.tp_price == pytest.approx(1.0530)
+    assert second.created_at == first.created_at == _NOW
+    assert second.active is True
+
+
+def test_card_becomes_inactive_once_it_hits_take_profit_then_refreshes():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        first = card.build_signal_card("EURUSDm", now=_NOW)
+    assert first.active is True
+
+    # Price now trades beyond the frozen take-profit.
+    Tick.objects.create(symbol="EURUSDm", bid=1.0545, ask=1.0546)
+    later = _NOW + timedelta(minutes=5)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        resolved = card.build_signal_card("EURUSDm", now=later)
+    assert resolved.active is False
+    assert resolved.lifecycle_note == "Hit take-profit"
+    assert resolved.entry_price == pytest.approx(1.0501)  # the frozen numbers, one last time
+    assert resolved.created_at == _NOW
+
+    # The next poll freezes a brand-new setup (fresh created_at/entry).
+    even_later = _NOW + timedelta(minutes=6)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0500, 1.0580, "")),
+    ):
+        fresh = card.build_signal_card("EURUSDm", now=even_later)
+    assert fresh.active is True
+    assert fresh.created_at == even_later
+    assert fresh.entry_price == pytest.approx(1.0546)
+
+
+def test_card_expires_and_refreshes_after_sig_expiry_minutes():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        first = card.build_signal_card("EURUSDm", now=_NOW)
+    assert first.active is True
+
+    expiry_minutes = get_setting("sig_expiry_minutes")
+    much_later = _NOW + timedelta(minutes=expiry_minutes + 1)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=much_later)
+    assert result.active is False
+    assert result.lifecycle_note == "Expired"
+
+
+def test_card_refreezes_immediately_when_direction_flips():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        first = card.build_signal_card("EURUSDm", now=_NOW)
+    assert first.direction == "buy"
+
+    later = _NOW + timedelta(minutes=1)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "sell"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0520, 1.0470, "")),
+    ):
+        flipped = card.build_signal_card("EURUSDm", now=later)
+    assert flipped.direction == "sell"
+    assert flipped.created_at == later
+    assert flipped.active is True
+
+
+def test_card_clears_frozen_state_once_no_direction_remains():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        card.build_signal_card("EURUSDm", now=_NOW)
+    from signals.models import SignalCardState
+
+    assert SignalCardState.objects.filter(symbol="EURUSDm").exists()
+
+    later = _NOW + timedelta(minutes=1)
+    with patch.object(card, "check_strat_04_trend_agreement", return_value=(False, "no trend", {})):
+        result = card.build_signal_card("EURUSDm", now=later)
+    assert result.status == "WAIT"
+    assert not SignalCardState.objects.filter(symbol="EURUSDm").exists()
 
 
 def test_check_both_sides_returns_none_without_cached_tick_or_spec():

@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from core.models import AuditLog, BrokerAccount, Command
+from core.models import AuditLog, BrokerAccount, Command, OrderTestRun
 from execution.accounts import get_account_password
 
 
@@ -70,3 +70,23 @@ class AccountsViewTests(TestCase):
             "action": "set_active", "account_id": account.pk,
         })
         self.assertTrue(Command.objects.filter(action="switch_account", account=account).exists())
+
+    def test_test_order_action_queues_an_order_test_run(self):
+        self.client.post(reverse("dashboard:accounts"), {
+            "action": "test_order", "symbol": "BTCUSDm",
+        })
+        self.assertTrue(OrderTestRun.objects.filter(symbol="BTCUSDm").exists())
+
+    def test_test_order_action_requires_a_symbol(self):
+        response = self.client.post(reverse("dashboard:accounts"), {"action": "test_order", "symbol": ""})
+        self.assertRedirects(response, reverse("dashboard:accounts"))
+        self.assertFalse(OrderTestRun.objects.exists())
+
+    def test_test_order_runs_and_active_symbols_are_shown_on_the_page(self):
+        OrderTestRun.objects.create(
+            symbol="BTCUSDm", status="closed",
+            steps=[{"label": "Account", "ok": True, "detail": "Demo account."}],
+        )
+        response = self.client.get(reverse("dashboard:accounts"))
+        self.assertContains(response, "Test order (demo only)")
+        self.assertContains(response, "BTCUSDm")

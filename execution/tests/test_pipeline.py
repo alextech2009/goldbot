@@ -10,7 +10,7 @@ import pytest
 from django.utils import timezone
 
 from ai.models import TradePlan
-from core.models import AccountSnapshot, InstrumentSettings, NotificationEvent, Tick
+from core.models import AccountSnapshot, InstrumentSettings, NotificationEvent, OrderTestRun, Tick
 from core.settings_store import set_setting
 from execution.pipeline import (
     _broker_now,
@@ -19,6 +19,7 @@ from execution.pipeline import (
     consider_new_trade,
     execute_manual_trade,
     generate_manual_signal,
+    process_test_order_runs,
 )
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
@@ -739,3 +740,94 @@ def test_news_blackout_rejects_a_manual_trade_via_fr_risk_15():
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is None
     assert Signal.objects.filter(reason__icontains="FR-RISK-15").exists()
+
+
+# --- process_test_order_runs() — message-1 item 10 --------------------------
+
+def test_test_order_places_then_closes_through_the_real_path():
+    client = connected_client()
+    seed_small_atr_candles()
+    run = OrderTestRun.objects.create(symbol="EURUSDm")
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "placed"
+    assert run.ticket is not None
+    assert run.close_at is not None
+    labels = {step["label"]: step["ok"] for step in run.steps}
+    assert labels == {
+        "Account": True, "Symbol": True, "Stop loss / target": True,
+        "Risk engine": True, "Order sent": True, "SL/TP on broker": True,
+    }
+    assert any(p.ticket == run.ticket for p in client.positions_get())
+
+    process_test_order_runs(client, now=run.close_at + timezone.timedelta(seconds=1))
+    run.refresh_from_db()
+    assert run.status == "closed"
+    assert run.closed_at is not None
+    assert run.steps[-1]["label"] == "Closed"
+    assert run.steps[-1]["ok"] is True
+    assert not any(p.ticket == run.ticket for p in client.positions_get())
+
+
+def test_test_order_is_not_closed_before_its_delay_elapses():
+    client = connected_client()
+    seed_small_atr_candles()
+    run = OrderTestRun.objects.create(symbol="EURUSDm")
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+
+    process_test_order_runs(client, now=run.close_at - timezone.timedelta(seconds=1))
+    run.refresh_from_db()
+    assert run.status == "placed"
+    assert run.closed_at is None
+
+
+def test_test_order_refuses_a_live_account():
+    client = MockMT5Client()
+    client.connect(login=1, password="x", server="demo")
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=False,
+    )
+    run = OrderTestRun.objects.create(symbol="EURUSDm")
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "blocked"
+    assert run.ticket is None
+    assert run.steps == [{"label": "Account", "ok": False, "detail": "Refused — login 1 is a LIVE account. Test orders only run on demo."}]
+
+
+def test_test_order_fails_cleanly_for_an_unknown_symbol():
+    client = connected_client()
+    run = OrderTestRun.objects.create(symbol="NOTASYMBOL")
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "failed"
+    assert run.steps[-1] == {"label": "Symbol", "ok": False, "detail": "NOTASYMBOL is not offered by this broker."}
+
+
+def test_test_order_with_no_atr_history_fails_on_the_stop_loss_step():
+    client = connected_client()  # no candles seeded
+    run = OrderTestRun.objects.create(symbol="EURUSDm")
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "failed"
+    assert run.steps[-1]["label"] == "Stop loss"
+    assert run.steps[-1]["ok"] is False
+
+
+def test_test_order_reports_a_risk_engine_rejection():
+    client = connected_client()
+    seed_small_atr_candles()
+    set_setting("risk_kill_switch_locked", True)
+    run = OrderTestRun.objects.create(symbol="EURUSDm")
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "failed"
+    assert run.steps[-1]["label"] == "Risk engine"
+    assert run.steps[-1]["ok"] is False
+    assert run.ticket is None

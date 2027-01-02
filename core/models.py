@@ -389,3 +389,33 @@ class Command(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class OrderTestRun(models.Model):
+    """Message-1 item 10: "Test order (demo only)" on the Broker page —
+    proves the real order path (strategy SL/TP, the full risk engine,
+    order_send) actually places and closes a position on the demo
+    account, rather than only asserting it from a test against a mocked
+    client. Has two phases run_bot's loop handles a tick apart — "placed"
+    then, ~10s later, "closed" — so (unlike Command) this can't be
+    finished in one pass through process_pending_commands; `steps` is
+    the full sent/retcode/ticket/SL-TP-seen/closed report, so a failure
+    points straight at its real cause.
+    """
+
+    STATUS_CHOICES = [
+        ("pending", "Pending"), ("placed", "Placed — closing soon"),
+        ("closed", "Closed"), ("failed", "Failed"), ("blocked", "Blocked"),
+    ]
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    symbol = models.CharField(max_length=20)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending", db_index=True)
+    steps = models.JSONField(default=list)
+    ticket = models.IntegerField(null=True, blank=True)
+    close_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]

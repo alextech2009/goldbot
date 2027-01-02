@@ -11,12 +11,12 @@ Every outcome — a trade opened, a skip, a rejection, an order failure —
 logs a Signal row, per FR-STRAT's "every decision is logged" requirement.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.utils import timezone
 
 from ai.models import TradePlan
-from core.models import InstrumentSettings
+from core.models import InstrumentSettings, OrderTestRun
 from core.notifications import notify
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
@@ -412,3 +412,129 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
             direction=direction, pa_context=pa_context, explanation=explanation,
         )
     return created
+
+
+TEST_ORDER_CLOSE_DELAY_SECONDS = 10
+
+
+def _place_test_order(mt5_client, symbol: str) -> dict:
+    """Message-1 item 10: places the smallest possible BUY with a real
+    SL/TP through the exact strategy-SL/TP, risk-engine and order_send
+    path a real trade uses, except sized to the broker's minimum lot
+    instead of the usual risk-%% sizing — proving the mechanics work is
+    the point, not producing a realistic position size. Demo-only,
+    checked before anything else even runs. Returns
+    {"steps": [{"label", "ok", "detail"}, ...], "success": bool, "ticket": int | None}
+    — stops at the first failing step, since nothing past it actually happened.
+    """
+    steps = []
+
+    def step(label, ok, detail):
+        steps.append({"label": label, "ok": ok, "detail": detail})
+
+    account = mt5_client.account_info()
+    if not account.is_demo:
+        step("Account", False, f"Refused — login {account.login} is a LIVE account. Test orders only run on demo.")
+        return {"steps": steps, "success": False, "ticket": None}
+    step("Account", True, f"Demo account, login {account.login}, balance {account.balance:.2f} {account.currency}.")
+
+    try:
+        symbol_info = next(s for s in mt5_client.symbols_get() if s.name == symbol)
+    except StopIteration:
+        step("Symbol", False, f"{symbol} is not offered by this broker.")
+        return {"steps": steps, "success": False, "ticket": None}
+    step(
+        "Symbol", True,
+        f"{symbol}: point {symbol_info.point:g}, min lot {symbol_info.volume_min:g}, "
+        f"stops level {symbol_info.trade_stops_level}.",
+    )
+
+    now = _broker_now(mt5_client, symbol)
+    blackout, bias, confidence, ai_sl, ai_tp, _provider = _news_ai_inputs(symbol, now)
+    strategy_ctx = build_strategy_context(
+        mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
+        news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
+    )
+    direction = "buy"
+    entry_price = strategy_ctx.ask
+    sl, tp, note = resolve_sl_tp(strategy_ctx, direction, entry_price)
+    if sl is None:
+        step("Stop loss", False, "Not enough ATR history yet to size a stop loss for this symbol.")
+        return {"steps": steps, "success": False, "ticket": None}
+    step(
+        "Stop loss / target", True,
+        f"BUY @ {entry_price:.5g}, SL {sl:.5g}, TP {tp:.5g}." + (f" {note}" if note else ""),
+    )
+
+    volume = symbol_info.volume_min
+    risk_ctx = build_risk_context(
+        mt5_client, symbol, direction, volume, entry_price, now=now, news_blackout_active=blackout,
+    )
+    trade_request = TradeRequest(
+        symbol=symbol, direction=direction, volume=volume, entry_price=entry_price,
+        sl_price=sl, tp_price=tp, is_manual=True, is_live_account=not account.is_demo,
+    )
+    risk_result = evaluate_trade(trade_request, risk_ctx)
+    record_risk_check_result(symbol, risk_result)
+    if not risk_result.passed:
+        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.rejections)
+        step("Risk engine", False, reasons)
+        return {"steps": steps, "success": False, "ticket": None}
+    step("Risk engine", True, "Every risk rule passed.")
+
+    order_result = mt5_client.order_send(
+        symbol, direction, volume, entry_price, sl, tp,
+        magic=get_setting("exec_magic_number"), comment="goldbot-test-order",
+    )
+    detail = f"retcode {order_result.retcode} — {order_result.message}"
+    if order_result.ticket:
+        detail += f" Ticket #{order_result.ticket}."
+    step("Order sent", order_result.success, detail)
+    if not order_result.success:
+        return {"steps": steps, "success": False, "ticket": None}
+
+    position = next((p for p in mt5_client.positions_get() if p.ticket == order_result.ticket), None)
+    if position is not None:
+        step("SL/TP on broker", True, f"Broker shows SL {position.sl:.5g}, TP {position.tp:.5g} on ticket #{position.ticket}.")
+    else:
+        step("SL/TP on broker", False, "Order placed, but the position isn't showing yet to confirm its SL/TP.")
+
+    return {"steps": steps, "success": True, "ticket": order_result.ticket}
+
+
+def _close_test_order(mt5_client, ticket: int) -> dict:
+    close_result = mt5_client.close_position(ticket)
+    return {
+        "label": "Closed", "ok": close_result.success,
+        "detail": f"retcode {close_result.retcode} — {close_result.message}",
+    }
+
+
+def process_test_order_runs(mt5_client, *, now=None) -> None:
+    """Called every run_bot loop tick (core/management/commands/run_bot.py
+    is the only process allowed to touch MT5): places every pending
+    OrderTestRun immediately, then closes every placed one once its
+    TEST_ORDER_CLOSE_DELAY_SECONDS has elapsed — a tick apart, because
+    nothing here can block on a synchronous sleep.
+    """
+    now = now or timezone.now()
+
+    for run in OrderTestRun.objects.filter(status="pending"):
+        report = _place_test_order(mt5_client, run.symbol)
+        run.steps = report["steps"]
+        if report["success"]:
+            run.ticket = report["ticket"]
+            run.status = "placed"
+            run.close_at = now + timedelta(seconds=TEST_ORDER_CLOSE_DELAY_SECONDS)
+        else:
+            blocked = any(s["label"] == "Account" and not s["ok"] for s in report["steps"])
+            run.status = "blocked" if blocked else "failed"
+        run.save()
+
+    due = OrderTestRun.objects.filter(status="placed", close_at__lte=now)
+    for run in due:
+        close_step = _close_test_order(mt5_client, run.ticket)
+        run.steps = [*run.steps, close_step]
+        run.status = "closed" if close_step["ok"] else "failed"
+        run.closed_at = now
+        run.save()

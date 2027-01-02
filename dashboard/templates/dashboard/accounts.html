@@ -88,6 +88,50 @@
     </form>
   </div>
 
+  <div class="card" style="margin-top:16px;">
+    <h2 style="margin-top:0;">Test order (demo only)</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Places the smallest possible BUY with a real stop loss and take profit, through the
+      exact same risk engine and order path a real trade uses, then closes it again about
+      10 seconds later. Refuses outright on a live account. Queued here; run_bot places and
+      closes it on its own next couple of loop ticks.
+    </p>
+    <form method="post" class="btn-row">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="test_order">
+      <select name="symbol" style="flex:1;padding:8px;">
+        {% for symbol in active_symbols %}
+          <option value="{{ symbol }}">{{ symbol }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-secondary">Run test order</button>
+    </form>
+
+    {% if test_order_runs %}
+      <table class="data-table" style="margin-top:14px;">
+        <thead><tr><th>Time</th><th>Symbol</th><th>Status</th><th>Steps</th></tr></thead>
+        <tbody>
+          {% for run in test_order_runs %}
+            <tr>
+              <td>{{ run.created_at|date:"M j, H:i:s" }}</td>
+              <td>{{ run.symbol }}</td>
+              <td><span class="badge badge-{{ run.status }}">{{ run.get_status_display }}</span></td>
+              <td>
+                <ul style="margin:0;padding-left:16px;">
+                  {% for step in run.steps %}
+                    <li class="{% if step.ok %}text-green{% else %}text-red{% endif %}" style="font-size:0.82rem;">
+                      <strong>{{ step.label }}:</strong> {{ step.detail }}
+                    </li>
+                  {% endfor %}
+                </ul>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </div>
+
   {% if recent_commands %}
     <div class="card" style="margin-top:16px;">
       <h2 style="margin-top:0;">Recent account commands</h2>

@@ -57,6 +57,7 @@ from core.models import (
     Command,
     InstrumentSettings,
     NotificationEvent,
+    OrderTestRun,
     RecoveryCode,
     Tick,
 )
@@ -797,6 +798,8 @@ class AccountsView(LoginRequiredMixin, View):
         context = {
             "accounts": BrokerAccount.objects.all(),
             "recent_commands": Command.objects.filter(action__in=["test_account", "switch_account"])[:10],
+            "active_symbols": get_setting("active_symbols"),
+            "test_order_runs": OrderTestRun.objects.all()[:10],
         }
         return render(request, self.template_name, context)
 
@@ -845,6 +848,13 @@ class AccountsView(LoginRequiredMixin, View):
             account = get_object_or_404(BrokerAccount, pk=request.POST.get("account_id"))
             Command.objects.create(created_by=request.user, action="switch_account", account=account)
             messages.success(request, f"Queued switching to {account.nickname}.")
+        elif action == "test_order":
+            symbol = request.POST.get("symbol", "").strip()
+            if not symbol:
+                messages.error(request, "Pick a symbol to test.")
+            else:
+                OrderTestRun.objects.create(created_by=request.user, symbol=symbol)
+                messages.success(request, f"Queued a test order for {symbol} (demo only) — results below shortly.")
         else:
             messages.error(request, "Unknown action.")
 

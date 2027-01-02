@@ -28,7 +28,7 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 from django.template.loader import render_to_string
 
-from core.models import Command
+from core.models import AccountSnapshot, Command
 from core.settings_store import get_setting
 from dashboard.views import (
     _build_active_signals,
@@ -50,7 +50,16 @@ def build_realtime_snapshot(csrf_token: str = "") -> dict:
     only looks at the containers that exist on whichever page it's on.
     """
     active_symbols = get_setting("active_symbols")
-    context = {"csrf_token": csrf_token or "NOTPROVIDED"}
+    # Message-2's "LIVE ACCOUNT: real money" banner on the signal card
+    # partial (core.context_processors.dashboard_globals computes the
+    # same flag for the page's own initial render) — without this, the
+    # banner would show on page load and then silently vanish on the
+    # very first real-time poll.
+    snapshot = AccountSnapshot.objects.filter(pk=1).first()
+    context = {
+        "csrf_token": csrf_token or "NOTPROVIDED",
+        "nav_live_account": bool(snapshot and not snapshot.is_demo),
+    }
 
     def render(template_name, extra_context):
         return render_to_string(template_name, {**context, **extra_context})

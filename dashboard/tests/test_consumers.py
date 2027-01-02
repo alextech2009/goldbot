@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -6,9 +7,10 @@ from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 
-from core.models import Command
+from core.models import AccountSnapshot, Command
 from dashboard.consumers import TradeSignalsConsumer, build_realtime_snapshot
 from journal.models import Trade
+from signals.card import SignalCard
 from signals.models import Signal as SignalsSignal
 from signals.models import Watch
 from strategy.models import Signal as StrategyDecisionLog
@@ -44,6 +46,32 @@ def test_snapshot_has_every_fragment_the_pages_can_show():
         "signal_cards", "open_trades", "recent_commands", "recent_signals", "active_signals", "active_watches",
     }
     assert all(isinstance(html, str) for html in snapshot.values())
+
+
+def _fake_signal_card():
+    return SignalCard(
+        symbol="EURUSDm", direction="buy", status="GREEN", status_reason="ok",
+        entry_price=1.0500, sl_price=1.0490, tp_price=1.0520, volume=0.01,
+    )
+
+
+def test_snapshot_shows_the_live_account_banner_when_the_connected_account_is_live():
+    # Message-2's red "LIVE ACCOUNT: real money" banner has to survive
+    # every real-time poll, not just the page's own initial render —
+    # core.context_processors.dashboard_globals computes this same flag
+    # for that initial render, but this websocket path renders fragments
+    # without going through Django's context processors at all.
+    AccountSnapshot.objects.create(balance=100.0, equity=100.0, currency="USD", is_demo=False)
+    with patch("dashboard.consumers._build_signal_cards", return_value=[_fake_signal_card()]):
+        snapshot = build_realtime_snapshot()
+    assert "LIVE ACCOUNT" in snapshot["signal_cards"]
+
+
+def test_snapshot_has_no_live_account_banner_on_a_demo_snapshot():
+    AccountSnapshot.objects.create(balance=100.0, equity=100.0, currency="USD", is_demo=True)
+    with patch("dashboard.consumers._build_signal_cards", return_value=[_fake_signal_card()]):
+        snapshot = build_realtime_snapshot()
+    assert "LIVE ACCOUNT" not in snapshot["signal_cards"]
 
 
 def test_snapshot_reflects_an_active_watch():

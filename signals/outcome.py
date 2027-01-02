@@ -44,8 +44,16 @@ def _candle_dt(candle) -> "datetime":
     return datetime.fromtimestamp(candle.time, tz=UTC)
 
 
-def _touches(candle, price: float) -> bool:
-    return candle.low <= price <= candle.high
+def _touches(candle, price: float, shift: float = 0.0) -> bool:
+    """Point 3 of the never-overwrite-signals feature: candles are
+    bid-based, but which side of the spread a level actually fills on
+    depends on what it is and which direction it's for — `shift` (the
+    live spread) is added to the candle's bid range before comparing,
+    for exactly the checks that need the ask side: a buy's entry
+    trigger, and a sell's TP/SL (closing a sell is a buy-back, which
+    fills at ask). Everything else compares the bid range directly.
+    """
+    return candle.low + shift <= price <= candle.high + shift
 
 
 def _m15_candles_from(symbol: str, since_ts: float):
@@ -62,15 +70,15 @@ def _m1_candles_within(symbol: str, start_ts: float, end_ts: float):
     )
 
 
-def _first_touch_m1(symbol: str, candle, sl_price: float, target_price: float):
+def _first_touch_m1(symbol: str, candle, sl_price: float, target_price: float, exit_shift: float = 0.0):
     """SIG-17: disambiguates a same-M15-candle SL/target touch using M1
     data inside that candle's window. Returns "sl", "target", or None
     (can't tell — caller marks the signal ambiguous).
     """
     m1_bars = _m1_candles_within(symbol, candle.time, candle.time + _M15_SECONDS)
     for bar in m1_bars:
-        sl_touched = _touches(bar, sl_price)
-        target_touched = _touches(bar, target_price)
+        sl_touched = _touches(bar, sl_price, exit_shift)
+        target_touched = _touches(bar, target_price, exit_shift)
         if sl_touched and target_touched:
             return None  # still ambiguous even at M1 resolution
         if sl_touched:
@@ -144,8 +152,16 @@ def _resolve_one(sig: Signal, now) -> bool:
     if not candles:
         return post_lifecycle and _finalize_grace_window_if_elapsed(sig, now)
 
+    # Point 3's spread sides, from the live tick (candles are bid-based):
+    # a buy enters at ask and exits (TP/SL) at bid; a sell enters at bid
+    # and exits at ask. Only the ask-side checks need the shift.
+    tick = Tick.objects.filter(symbol=sig.symbol).order_by("-created_at").first()
+    spread_price = (tick.ask - tick.bid) if tick else 0.0
+    entry_shift = spread_price if sign == 1 else 0.0
+    exit_shift = 0.0 if sign == 1 else spread_price
+
     if sig.entry_triggered_at is None:
-        trigger_candle = next((c for c in candles if _touches(c, sig.entry_price)), None)
+        trigger_candle = next((c for c in candles if _touches(c, sig.entry_price, entry_shift)), None)
         if trigger_candle is None:
             return post_lifecycle and _finalize_grace_window_if_elapsed(sig, now)
         sig.entry_triggered_at = _candle_dt(trigger_candle)
@@ -161,8 +177,6 @@ def _resolve_one(sig: Signal, now) -> bool:
         changed = True
 
     current_sl = sig.current_sl if sig.current_sl is not None else sig.sl_price
-    tick = Tick.objects.filter(symbol=sig.symbol).order_by("-created_at").first()
-    spread_price = (tick.ask - tick.bid) if tick else 0.0
     targets = list(sig.targets.order_by("target_index"))
     reached_targets = [t for t in targets if t.reached]
     pending = [t for t in targets if not t.reached]
@@ -191,11 +205,11 @@ def _resolve_one(sig: Signal, now) -> bool:
         if not pending:
             break
         next_target = pending[0]
-        sl_touched = _touches(candle, current_sl)
-        target_touched = _touches(candle, next_target.price)
+        sl_touched = _touches(candle, current_sl, exit_shift)
+        target_touched = _touches(candle, next_target.price, exit_shift)
 
         if sl_touched and target_touched:
-            winner = _first_touch_m1(sig.symbol, candle, current_sl, next_target.price)
+            winner = _first_touch_m1(sig.symbol, candle, current_sl, next_target.price, exit_shift)
             if winner is None:
                 sig.virtual_outcome = "ambiguous"
                 sig.virtual_outcome_resolved_at = _candle_dt(candle)

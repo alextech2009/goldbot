@@ -132,6 +132,74 @@ def test_same_candle_resolved_with_m1_data():
     assert sig.status == "sl_hit"
 
 
+def test_buy_entry_trigger_uses_the_ask_side_of_the_spread():
+    # Point 4: a buy fills at ask = bid + spread, so its entry trigger
+    # must touch on the shifted (ask) side of the bid-based candle, not
+    # just the raw bid range. SL is kept well clear so this candle only
+    # exercises the entry check, not an exit too.
+    sig = _make_signal(entry_price=1.0500, sl_price=1.0480)
+    _target(sig, 1, 1.0515)
+    Tick.objects.create(symbol="EURUSDm", bid=1.0495, ask=1.0500)  # spread 0.0005
+    # Bid range [1.0490, 1.0497] never reaches 1.0500 unshifted, but
+    # shifted by the spread it becomes [1.0495, 1.0502], which does.
+    _candle(0, o=1.0493, h=1.0497, low=1.0490, c=1.0495)
+    resolve_signal_outcomes()
+    sig.refresh_from_db()
+    assert sig.entry_triggered_at is not None
+    assert sig.status == "entry_triggered"
+
+
+def test_sell_entry_trigger_does_not_shift_by_the_spread():
+    # Mirror of the above: a sell fills at bid, so the exact same
+    # candle/tick/price must NOT trigger it.
+    sig = _make_signal(direction="sell", entry_price=1.0500, sl_price=1.0510)
+    _target(sig, 1, 1.0485)
+    Tick.objects.create(symbol="EURUSDm", bid=1.0495, ask=1.0500)
+    _candle(0, o=1.0493, h=1.0497, low=1.0490, c=1.0495)
+    resolve_signal_outcomes()
+    sig.refresh_from_db()
+    assert sig.entry_triggered_at is None
+    assert sig.status == "active"
+
+
+def test_buy_exit_checks_stay_on_the_bid_side_no_shift():
+    # Point 4: closing a buy sells at bid, so its TP/SL checks must
+    # compare the raw candle range, never shifted by the spread.
+    sig = _make_signal(entry_price=1.0500, sl_price=1.0480)
+    _target(sig, 1, 1.0515)
+    _seed_spec()
+    Tick.objects.create(symbol="EURUSDm", bid=1.0495, ask=1.0500)  # spread 0.0005
+    # Same entry-trigger candle as the test above — the ask-shifted
+    # range [1.0495, 1.0502] reaches the 1.0500 entry; the unshifted
+    # range [1.0490, 1.0497] touches neither the SL nor the target.
+    _candle(0, o=1.0493, h=1.0497, low=1.0490, c=1.0495)
+    # Unshifted high (1.05148) never reaches TP 1.0515, only the shifted
+    # one (1.05198) would — must NOT count as a touch for a buy's exit.
+    _candle(1, o=1.0505, h=1.05148, low=1.0505, c=1.0510)
+    resolve_signal_outcomes()
+    sig.refresh_from_db()
+    assert sig.status == "entry_triggered"
+    assert sig.targets.get(target_index=1).reached is False
+
+
+def test_sell_exit_checks_shift_by_the_spread_to_the_ask_side():
+    # Mirror of the above: closing a sell buys back at ask, so its TP/SL
+    # checks must shift by the spread — a candle whose raw bid range
+    # never reaches the target, but does once shifted, must still count.
+    sig = _make_signal(direction="sell", entry_price=1.0500, sl_price=1.0510)
+    _target(sig, 1, 1.0485)
+    _seed_spec()
+    Tick.objects.create(symbol="EURUSDm", bid=1.0495, ask=1.0500)  # spread 0.0005
+    _candle(0, o=1.0500, h=1.0502, low=1.0498, c=1.0500)  # triggers entry (bid side, no shift)
+    # Unshifted range [1.0478, 1.0483] never reaches TP 1.0485, but
+    # shifted by the spread it becomes [1.0483, 1.0488], which does.
+    _candle(1, o=1.0482, h=1.0483, low=1.0478, c=1.0480)
+    resolve_signal_outcomes()
+    sig.refresh_from_db()
+    assert sig.status == "tp1_hit"
+    assert sig.targets.get(target_index=1).reached is True
+
+
 def test_resumes_correctly_across_two_calls():
     sig = _make_signal()
     _target(sig, 1, 1.0515, lot=0.05)

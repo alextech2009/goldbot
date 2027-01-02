@@ -18,9 +18,12 @@ def _ctx(pa=None, news_bias=None, news_confidence_pct=None, python_only=False, *
     )
 
 
-def _pa(label, levels=None, patterns=None, hour=None, energy=None):
+def _pa(label, levels=None, patterns=None, hour=None, energy=None, days_used=None):
+    day = {"available": True, "yesterday": {"label": label}}
+    if days_used is not None:
+        day["days_used"] = days_used
     return {
-        "day": {"available": True, "yesterday": {"label": label}},
+        "day": day,
         "levels": levels or {},
         "patterns": patterns or [],
         "hour": hour or {"available": False},
@@ -83,6 +86,19 @@ class TestChoppyDayFilter:
         ctx = _ctx(pa=_pa("choppy"), m15_candles=flat, adx_min=20.0)
         passed, _, blocked = check_direction_filters(ctx, "buy")
         assert not passed and blocked == "choppy_day"
+
+
+def test_day_filter_flags_a_short_d1_history_instead_of_acting_as_normal():
+    ctx = _ctx(pa=_pa("normal", days_used=10))
+    _passed, reason, _blocked = check_direction_filters(ctx, "buy")
+    assert "only 10 days of history" in reason
+    assert "needs 21" in reason
+
+
+def test_day_filter_has_no_history_caveat_once_there_is_enough():
+    ctx = _ctx(pa=_pa("normal", days_used=77))
+    _passed, reason, _blocked = check_direction_filters(ctx, "buy")
+    assert "days of history" not in reason
 
 
 def test_normal_day_is_never_blocked():

@@ -2,7 +2,7 @@
 tick size, and ordinal suffixes ("2nd", not "2th").
 """
 
-from core.formatting import ordinal, round_to_tick
+from core.formatting import format_money, ordinal, round_to_tick
 
 
 def test_ordinal_covers_the_teens_exception():
@@ -34,3 +34,15 @@ def test_round_to_tick_rounds_half_up():
 
 def test_round_to_tick_with_no_point_returns_the_price_unchanged():
     assert round_to_tick(47215.10294, 0.0) == 47215.10294
+
+
+def test_format_money_puts_the_minus_before_the_dollar_sign():
+    assert format_money(-0.70) == "-$0.70"
+
+
+def test_format_money_is_explicitly_signed_for_a_gain():
+    assert format_money(0.70) == "+$0.70"
+
+
+def test_format_money_treats_zero_as_a_gain():
+    assert format_money(0.0) == "+$0.00"

@@ -90,7 +90,11 @@ def analyse_days(d1_candles, h1_candles, now_ts: float) -> dict:
     """
     days = completed(d1_candles, rules.DAY_SECONDS, now_ts)
     if len(days) < 2:
-        return {"available": False, "reason": "fewer than 2 completed daily candles"}
+        return {
+            "available": False,
+            "reason": "fewer than 2 completed daily candles",
+            "days_used": len(days),
+        }
 
     labelled = []
     for i in range(max(0, len(days) - rules.LAST_DAYS_SHOWN), len(days)):
@@ -106,4 +110,8 @@ def analyse_days(d1_candles, h1_candles, now_ts: float) -> dict:
         "yesterday": labelled[-1],
         "last_days": [d["label"] for d in labelled],
         "days": labelled,
+        # Screenshot-fixes follow-up: how many completed D1 candles fed
+        # this, so a short broker history (e.g. a newly listed symbol)
+        # shows up on the card instead of silently passing as normal.
+        "days_used": len(days),
     }

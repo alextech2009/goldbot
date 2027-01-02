@@ -31,3 +31,13 @@ def round_to_tick(price: float, point: float) -> float:
     point_d = Decimal(str(point))
     ticks = (Decimal(str(price)) / point_d).to_integral_value(rounding=ROUND_HALF_UP)
     return float(ticks * point_d)
+
+
+def format_money(amount: float, decimals: int = 2) -> str:
+    """Screenshot-fixes follow-up: a signed dollar amount with the sign
+    before the currency symbol ("-$0.70", "+$0.70") — `f"${amount:.2f}"`
+    puts Python's own minus after the "$" instead ("$-0.70"), which is
+    the bug this replaces on the live price line.
+    """
+    sign = "-" if amount < 0 else "+"
+    return f"{sign}${abs(amount):.{decimals}f}"

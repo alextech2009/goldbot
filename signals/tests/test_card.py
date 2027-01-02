@@ -431,6 +431,34 @@ def test_card_clears_frozen_state_once_no_direction_remains():
     assert not SignalCardState.objects.filter(symbol="EURUSDm").exists()
 
 
+def test_gap_usd_display_puts_the_minus_before_the_dollar_sign_on_a_losing_move():
+    """Screenshot-fixes follow-up: the live price line must read "-$5.00",
+    never "$-5.00" — regression test for a template bug where the minus
+    landed after the "$" because it came from floatformat on a raw float.
+    """
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0400, 1.0600, "")),
+    ):
+        first = card.build_signal_card("EURUSDm", now=_NOW)
+    assert first.entry_price == 1.0501  # frozen at the ask when the card was built
+
+    # Price drops well below the frozen buy entry — an unfavorable move.
+    Tick.objects.create(symbol="EURUSDm", bid=1.0450, ask=1.0451)
+    later = _NOW + timedelta(seconds=5)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+    ):
+        result = card.build_signal_card("EURUSDm", now=later)
+
+    assert result.gap_usd < 0
+    assert result.gap_usd_display == f"-${abs(result.gap_usd):.2f}"
+
+
 def test_check_both_sides_returns_none_without_cached_tick_or_spec():
     assert card.check_both_sides("EURUSDm", now=_NOW) is None
 

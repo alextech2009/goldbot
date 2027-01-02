@@ -16,7 +16,7 @@
     <p style="font-size:0.78rem;margin:0 0 4px;" class="{% if card.gap_favorable %}text-green{% else %}text-red{% endif %}">
       Live {{ card.live_price|floatformat:5 }}
       {% if card.gap_price is not None %}
-        ({{ card.gap_price|floatformat:2 }}{% if card.gap_atr is not None %}, {{ card.gap_atr|floatformat:2 }} ATR{% endif %}{% if card.gap_usd is not None %}, {% if card.gap_usd >= 0 %}+{% endif %}${{ card.gap_usd|floatformat:2 }}{% endif %})
+        ({{ card.gap_price|floatformat:2 }}{% if card.gap_atr is not None %}, {{ card.gap_atr|floatformat:2 }} ATR{% endif %}{% if card.gap_usd_display %}, {{ card.gap_usd_display }}{% endif %})
       {% endif %}
     </p>
   {% endif %}

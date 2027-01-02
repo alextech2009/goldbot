@@ -35,7 +35,7 @@ from django.utils import timezone
 from ai.models import RiskView
 from ai.risk_view import parse_risk_view_text
 from analysis.trade_impact import analyze_trade
-from core.formatting import round_to_tick
+from core.formatting import format_money, round_to_tick
 from core.models import AccountSnapshot, Tick
 from core.settings_store import get_setting
 from execution.pipeline import _news_ai_inputs
@@ -152,6 +152,10 @@ class SignalCard:
     gap_price: float | None = None
     gap_atr: float | None = None
     gap_usd: float | None = None
+    # Screenshot-fixes follow-up: "-$0.70"/"+$0.70", not gap_usd's raw
+    # float rendered through a template's own "${{ value }}" (which puts
+    # Python's minus after the "$" for a loss instead of before it).
+    gap_usd_display: str | None = None
     gap_favorable: bool | None = None
     # True once price has moved too far from the frozen entry (or too far
     # towards TP1) to still trust the frozen numbers without a reprice —
@@ -670,6 +674,7 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         target_prices=target_prices, target_lots=target_lots, copy_text=copy_text,
         created_at=created_at, active=active, lifecycle_note=lifecycle_note,
         live_price=current_price, gap_price=gap_price, gap_atr=gap_atr, gap_usd=gap_usd,
+        gap_usd_display=format_money(gap_usd) if gap_usd is not None else None,
         gap_favorable=gap_favorable, is_stale=is_stale, stale_reason=stale_reason,
         pullback_limit_price=pullback_limit_price,
     )

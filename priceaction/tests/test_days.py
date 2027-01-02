@@ -94,7 +94,13 @@ class TestAnalyseDays:
 
     def test_unavailable_with_under_two_completed_days(self):
         d1 = daily_bars(2, end_day_start=self.TODAY)  # one completed + today forming
-        assert analyse_days(d1, [], self.NOW)["available"] is False
+        result = analyse_days(d1, [], self.NOW)
+        assert result["available"] is False
+        assert result["days_used"] == 1
+
+    def test_days_used_counts_every_completed_day_not_just_the_last_ten_shown(self):
+        d1 = daily_bars(30, end_day_start=self.TODAY)
+        assert analyse_days(d1, [], self.NOW)["days_used"] == 29  # 30 bars, today's still forming
 
     def test_break_of_previous_high_is_marked_held_or_reversed(self):
         d1 = daily_bars(30, end_day_start=self.TODAY)

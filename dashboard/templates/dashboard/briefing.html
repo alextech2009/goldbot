@@ -1,68 +1,74 @@
 {% extends "dashboard/base.html" %}
 {% block title %}Briefing — GoldBot{% endblock %}
 {% block content %}
-  {% for symbol in active_symbols %}
+  <div class="tab-bar">
+    {% for symbol in active_symbols %}
+      <a href="?tab={{ symbol }}" class="tab-link {% if tab == symbol %}active{% endif %}">{{ symbol }}</a>
+    {% endfor %}
+  </div>
+
+  {% if tab %}
     <div class="card" style="margin-bottom:16px;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 style="margin-top:0;">{{ symbol }}</h2>
+        <h2 style="margin-top:0;">{{ tab }}</h2>
         <form method="post">
           {% csrf_token %}
-          <input type="hidden" name="symbol" value="{{ symbol }}">
+          <input type="hidden" name="symbol" value="{{ tab }}">
           <button type="submit" class="btn btn-secondary">Generate now</button>
         </form>
       </div>
 
-      {% for canonical, b in briefings.items %}
-        {% if symbol|slice:":6" == canonical %}
-          {% if b %}
-            <p class="text-muted" style="font-size:0.82rem;">
-              Generated {{ b.created_at|date:"M j, H:i" }}
-            </p>
+      {% with b=tab_briefing %}
+        {% if b %}
+          <p class="text-muted" style="font-size:0.82rem;">
+            Generated {{ b.created_at|date:"M j, H:i" }}
+          </p>
 
-            <h3>Drivers</h3>
-            <p>{{ b.drivers }}</p>
+          <h3>Drivers</h3>
+          <p>{{ b.drivers }}</p>
 
-            <h3>What the big players are probably doing</h3>
-            <p>{{ b.big_players|default:"—" }}</p>
+          <h3>What the big players are probably doing</h3>
+          <p>{{ b.big_players|default:"—" }}</p>
 
-            <h3>Scenarios</h3>
-            {% for scenario in b.scenarios %}
-              <div class="scenario-row">
-                <div class="scenario-label">
-                  {{ scenario.label|title }} — {{ scenario.probability_pct }}%
-                </div>
-                <div class="scenario-bar-track">
-                  <div class="scenario-bar-fill {{ scenario.label }}" style="width:{{ scenario.probability_pct }}%;"></div>
-                </div>
-                <p class="text-muted" style="font-size:0.82rem;margin:4px 0 0;">
-                  Trigger: {{ scenario.trigger }} · Target: {{ scenario.target_zone }}
-                </p>
+          <h3>Scenarios</h3>
+          {% for scenario in b.scenarios %}
+            <div class="scenario-row">
+              <div class="scenario-label">
+                {{ scenario.label|title }} — {{ scenario.probability_pct }}%
               </div>
-            {% endfor %}
+              <div class="scenario-bar-track">
+                <div class="scenario-bar-fill {{ scenario.label }}" style="width:{{ scenario.probability_pct }}%;"></div>
+              </div>
+              <p class="text-muted" style="font-size:0.82rem;margin:4px 0 0;">
+                Trigger: {{ scenario.trigger }} · Target: {{ scenario.target_zone }}
+              </p>
+            </div>
+          {% endfor %}
 
-            <h3>Key levels</h3>
+          <h3>Key levels</h3>
+          <div class="key-level-list">
+            {% for level in b.key_levels %}
+              <span class="key-level-chip">{{ level.label }}: {{ level.price }}</span>
+            {% endfor %}
+          </div>
+
+          <h3>Stay out if…</h3>
+          <p>{{ b.stay_out_reason|default:"—" }}</p>
+
+          {% if b.web_search_sources %}
+            <h3>Web-search cross-check sources <span class="text-muted" style="font-size:0.75rem;">(CC-12)</span></h3>
             <div class="key-level-list">
-              {% for level in b.key_levels %}
-                <span class="key-level-chip">{{ level.label }}: {{ level.price }}</span>
+              {% for source in b.web_search_sources %}
+                <a class="key-level-chip" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title|default:source.url }}</a>
               {% endfor %}
             </div>
-
-            <h3>Stay out if…</h3>
-            <p>{{ b.stay_out_reason|default:"—" }}</p>
-
-            {% if b.web_search_sources %}
-              <h3>Web-search cross-check sources <span class="text-muted" style="font-size:0.75rem;">(CC-12)</span></h3>
-              <div class="key-level-list">
-                {% for source in b.web_search_sources %}
-                  <a class="key-level-chip" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title|default:source.url }}</a>
-                {% endfor %}
-              </div>
-            {% endif %}
-          {% else %}
-            <p class="text-muted">No briefing yet for {{ symbol }}. Click "Generate now" to create one.</p>
           {% endif %}
+        {% else %}
+          <p class="text-muted">No briefing yet for {{ tab }}. Click "Generate now" to create one.</p>
         {% endif %}
-      {% endfor %}
+      {% endwith %}
     </div>
-  {% endfor %}
+  {% else %}
+    <p class="text-muted">No symbols enabled yet — turn one on in Instrument settings.</p>
+  {% endif %}
 {% endblock %}

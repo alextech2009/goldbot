@@ -4,6 +4,7 @@ from django.urls import reverse
 
 from ai.models import Briefing
 from core.models import Command
+from core.settings_store import set_setting
 
 
 class BriefingViewTests(TestCase):
@@ -45,7 +46,7 @@ class BriefingViewTests(TestCase):
     def test_generate_now_queues_a_command(self):
         self.client.force_login(self.user)
         response = self.client.post(self.url, {"symbol": "XAUUSDm"})
-        self.assertRedirects(response, self.url)
+        self.assertRedirects(response, f"{self.url}?tab=XAUUSDm")
         command = Command.objects.get()
         self.assertEqual(command.action, "generate_briefing")
         self.assertEqual(command.symbol, "XAUUSDm")
@@ -55,3 +56,33 @@ class BriefingViewTests(TestCase):
         self.client.force_login(self.user)
         self.client.post(self.url, {"symbol": ""})
         self.assertEqual(Command.objects.count(), 0)
+
+    def test_defaults_to_the_first_active_symbol_as_a_tab(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertEqual(response.context["tab"], "XAUUSDm")
+        self.assertContains(response, 'class="tab-link active">XAUUSDm<')
+
+    def test_one_tab_per_active_symbol_and_an_off_symbol_has_none(self):
+        set_setting("active_symbols", ["XAUUSDm", "EURUSDm"])
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertContains(response, ">XAUUSDm<")
+        self.assertContains(response, ">EURUSDm<")
+        self.assertNotContains(response, ">USDJPYm<")
+        self.assertNotContains(response, ">BTCUSDm<")
+
+    def test_selecting_a_tab_shows_that_symbols_briefing(self):
+        Briefing.objects.create(symbol="XAUUSD", drivers="Gold driver.")
+        Briefing.objects.create(symbol="EURUSD", drivers="Euro driver.")
+        self.client.force_login(self.user)
+
+        response = self.client.get(self.url, {"tab": "EURUSDm"})
+        self.assertEqual(response.context["tab"], "EURUSDm")
+        self.assertContains(response, "Euro driver.")
+        self.assertNotContains(response, "Gold driver.")
+
+    def test_an_unknown_tab_falls_back_to_the_first_active_symbol(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url, {"tab": "NOTREAL"})
+        self.assertEqual(response.context["tab"], "XAUUSDm")

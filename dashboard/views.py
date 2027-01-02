@@ -720,17 +720,26 @@ class BriefingView(LoginRequiredMixin, View):
     """FR-DASH-10: the latest AI briefing per symbol, with a "Generate now"
     button (FR-AI-04's "on demand") that queues a Command for run_bot to
     act on, the same pattern as the Trade page's manual controls.
+
+    Message-1 item 2: one tab per *enabled* symbol (active_symbols, which
+    can change), not a hardcoded stack of every CANONICAL_SYMBOLS card —
+    a symbol turned off in Instrument settings simply stops having a tab.
     """
 
     template_name = "dashboard/briefing.html"
 
     def get(self, request):
+        active_symbols = get_setting("active_symbols")
+        tab = request.GET.get("tab", "").strip()
+        if tab not in active_symbols:
+            tab = active_symbols[0] if active_symbols else ""
+        canonical = canonical_symbol(tab) if tab else None
         context = {
-            "active_symbols": get_setting("active_symbols"),
-            "briefings": {
-                symbol: Briefing.objects.filter(symbol=symbol).order_by("-created_at").first()
-                for symbol in CANONICAL_SYMBOLS
-            },
+            "active_symbols": active_symbols,
+            "tab": tab,
+            "tab_briefing": (
+                Briefing.objects.filter(symbol=canonical).order_by("-created_at").first() if canonical else None
+            ),
         }
         return render(request, self.template_name, context)
 
@@ -741,7 +750,7 @@ class BriefingView(LoginRequiredMixin, View):
         else:
             Command.objects.create(created_by=request.user, action="generate_briefing", symbol=symbol)
             messages.success(request, f"Queued a fresh briefing for {symbol}.")
-        return redirect(reverse("dashboard:briefing"))
+        return redirect(f"{reverse('dashboard:briefing')}?tab={symbol}")
 
 
 class HistoryView(LoginRequiredMixin, View):
@@ -799,6 +808,14 @@ class HistoryView(LoginRequiredMixin, View):
             "pa_stats_by_pattern": stats_by_pattern_presence(trades),
             "pa_stats_by_mode": stats_by_mode(trades),
             "news_exit_stats": news_exit_savings_stats(),  # NX-07
+            # Message-2 item 7: a manual trade taken past a red warning is
+            # tagged source="manual_override" at the moment it's placed
+            # (execution.pipeline) — shown here separately from every
+            # other trade, so overriding a warning is a visible, judged
+            # choice rather than something that quietly blends into the
+            # bot's own numbers.
+            "override_summary": trade_summary(trades.filter(source="manual_override")),
+            "non_override_summary": trade_summary(trades.exclude(source="manual_override")),
         }
         return render(request, self.template_name, context)
 

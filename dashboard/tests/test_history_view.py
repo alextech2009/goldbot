@@ -8,11 +8,12 @@ from django.utils import timezone
 from journal.models import Trade
 
 
-def _closed_trade(symbol="XAUUSDm", direction="buy", pnl=10.0, r_multiple=1.0):
+def _closed_trade(symbol="XAUUSDm", direction="buy", pnl=10.0, r_multiple=1.0, source=""):
     now = timezone.now()
     return Trade.objects.create(
         symbol=symbol, direction=direction, volume=0.01, open_price=2650.0, close_price=2660.0,
         opened_at=now - timedelta(minutes=30), closed_at=now, pnl=pnl, r_multiple=r_multiple,
+        source=source,
     )
 
 
@@ -65,3 +66,27 @@ class HistoryViewTests(TestCase):
         lines = body.strip().split("\r\n")
         assert lines[0].startswith("opened_at")
         assert len(lines) == 2
+
+    def test_override_trades_are_summarized_separately_from_everything_else(self):
+        _closed_trade(pnl=50.0, r_multiple=2.0, source="manual_override")
+        _closed_trade(pnl=-10.0, r_multiple=-1.0, source="manual_override")
+        _closed_trade(pnl=30.0, r_multiple=1.0)
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertEqual(response.context["override_summary"]["count"], 2)
+        self.assertEqual(response.context["non_override_summary"]["count"], 1)
+        self.assertContains(response, "Overrides vs. everything else")
+
+    def test_no_override_section_when_there_are_no_override_trades(self):
+        _closed_trade(pnl=30.0)
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertEqual(response.context["override_summary"]["count"], 0)
+        self.assertNotContains(response, "Overrides vs. everything else")
+
+    def test_override_summary_respects_the_symbol_filter(self):
+        _closed_trade(symbol="XAUUSDm", pnl=50.0, source="manual_override")
+        _closed_trade(symbol="EURUSDm", pnl=-10.0, source="manual_override")
+        self.client.force_login(self.user)
+        response = self.client.get(self.url, {"symbol": "XAUUSDm"})
+        self.assertEqual(response.context["override_summary"]["count"], 1)

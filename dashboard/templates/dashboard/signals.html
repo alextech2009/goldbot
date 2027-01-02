@@ -78,7 +78,7 @@
       {% if signals %}
         <table class="data-table">
           <thead>
-            <tr><th>Created</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Risk</th><th>Resolved</th><th>R</th><th>$</th></tr>
+            <tr><th>Created</th><th>Symbol</th><th>Dir</th><th>Status</th><th>Risk</th><th>Expires</th><th>Resolved</th><th>R</th><th>$</th></tr>
           </thead>
           <tbody>
             {% for sig in signals %}
@@ -88,6 +88,7 @@
                 <td><span class="badge badge-{{ sig.direction }}">{{ sig.direction|upper }}</span></td>
                 <td><span class="badge badge-{{ sig.status }}">{{ sig.get_status_display }}</span></td>
                 <td><span class="verdict-badge verdict-{{ sig.risk_status|lower }}">{{ sig.risk_status }}</span></td>
+                <td>{{ sig.expires_at|date:"M j, H:i"|default:"—" }}</td>
                 <td>{{ sig.resolved_at|date:"M j, H:i"|default:"—" }}</td>
                 <td>{% if sig.result_r != None %}<span class="{% if sig.result_r > 0 %}text-green{% else %}text-red{% endif %}">{{ sig.result_r|floatformat:2 }}R</span>{% else %}<span class="text-muted">—</span>{% endif %}</td>
                 <td>{% if sig.result_usd != None %}${{ sig.result_usd|floatformat:2 }}{% else %}<span class="text-muted">—</span>{% endif %}</td>

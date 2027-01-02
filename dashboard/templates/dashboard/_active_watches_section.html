@@ -1,0 +1,34 @@
+<div id="active-watches-section">
+  {% if active_watches %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Watches</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        Tells you once, then stops — fires the moment the direction
+        passes every strategy check, or quietly expires otherwise.
+      </p>
+      <table class="data-table">
+        <thead>
+          <tr><th>Symbol</th><th>Direction</th><th>Watching since</th><th>Expires</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for watch in active_watches %}
+            <tr>
+              <td>{{ watch.symbol }}</td>
+              <td><span class="badge badge-{{ watch.direction }}">{{ watch.direction|upper }}</span></td>
+              <td>{{ watch.created_at|date:"M j, H:i" }}</td>
+              <td>{{ watch.expires_at|date:"M j, H:i" }}</td>
+              <td>
+                <form method="post" style="display:inline;">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="cancel_watch">
+                  <input type="hidden" name="watch_id" value="{{ watch.id }}">
+                  <button type="submit" class="btn btn-secondary">Cancel</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>

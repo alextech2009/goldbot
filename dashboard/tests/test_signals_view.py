@@ -8,7 +8,7 @@ from django.utils import timezone
 import signals.card as card_module
 from core.models import AccountSnapshot, Command, Tick
 from marketdata.models import CandleBar, SymbolSpec
-from signals.models import Signal, SignalEvent
+from signals.models import Signal, SignalEvent, Watch
 from strategy.engine import CheckResult
 
 
@@ -191,6 +191,56 @@ class SignalsViewTests(TestCase):
 
         sig = response.context["active_signals"][0]
         self.assertTrue(sig.copy_text.startswith("BUY EURUSDm @"))
+
+    def test_active_watches_are_shown_on_the_active_tab(self):
+        Watch.objects.create(symbol="XAUUSDm", direction="buy", expires_at=timezone.now())
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertContains(response, "XAUUSDm")
+        self.assertEqual(len(response.context["active_watches"]), 1)
+
+    def test_check_both_sides_param_adds_the_breakdown_to_context(self):
+        import dashboard.views as views_module
+
+        self.client.force_login(self.user)
+        fake_result = {"symbol": "XAUUSDm", "buy": {"all_passed": True}, "sell": {"all_passed": False}}
+        with patch.object(views_module, "check_both_sides", return_value=fake_result) as mock_check:
+            response = self.client.get(self.url, {"check_both_sides": "XAUUSDm"})
+        mock_check.assert_called_once_with("XAUUSDm")
+        self.assertEqual(response.context["check_both_sides_symbol"], "XAUUSDm")
+        self.assertEqual(response.context["both_sides"], fake_result)
+
+    def test_watch_action_creates_a_watch_and_redirects(self):
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "watch", "symbol": "XAUUSDm", "direction": "sell"})
+        self.assertRedirects(response, self.url)
+        watch = Watch.objects.get()
+        self.assertEqual(watch.symbol, "XAUUSDm")
+        self.assertEqual(watch.direction, "sell")
+
+    def test_watch_action_without_a_symbol_is_rejected(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "watch", "symbol": "", "direction": "buy"})
+        self.assertFalse(Watch.objects.exists())
+
+    def test_cancel_watch_action_cancels_an_active_watch(self):
+        watch = Watch.objects.create(symbol="XAUUSDm", direction="buy", expires_at=timezone.now())
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "cancel_watch", "watch_id": str(watch.pk)})
+        self.assertRedirects(response, self.url)
+        watch.refresh_from_db()
+        self.assertIsNotNone(watch.cancelled_at)
+
+    def test_watch_and_cancel_watch_actions_never_fall_through_to_the_signal_lookup(self):
+        # Regression guard: these two actions must be handled before the
+        # fallback `get_object_or_404(SignalsSignal, ...)` logic, which
+        # would otherwise 404 since no signal_id is posted with them.
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "watch", "symbol": "XAUUSDm", "direction": "buy"})
+        self.assertEqual(response.status_code, 302)
+        watch = Watch.objects.get()
+        response = self.client.post(self.url, {"action": "cancel_watch", "watch_id": str(watch.pk)})
+        self.assertEqual(response.status_code, 302)
 
 
 class SignalsHistoryTabTests(TestCase):

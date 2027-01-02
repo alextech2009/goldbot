@@ -1,0 +1,37 @@
+<div id="both-sides-result" class="card" style="margin-bottom:16px;">
+  <h2 style="margin-top:0;">Check both sides: {{ check_both_sides_symbol }}</h2>
+  {% if both_sides is None %}
+    <p class="text-muted">Not enough cached market data yet for {{ check_both_sides_symbol }}.</p>
+  {% else %}
+    <div style="display:flex;gap:16px;flex-wrap:wrap;">
+      {% with buy=both_sides.buy sell=both_sides.sell %}
+        <div style="flex:1;min-width:220px;">
+          <strong>BUY:</strong>
+          {% if buy.all_passed %}<span class="text-green">Passes every strategy check.</span>{% endif %}
+          {% if buy.near_miss %}<div class="text-amber" style="font-size:0.82rem;">{{ buy.near_miss }}</div>{% endif %}
+          <ul style="margin:4px 0 0 18px;padding:0;font-size:0.82rem;">
+            {% for check in buy.checks %}
+              <li class="{% if check.passed %}text-green{% else %}text-red{% endif %}">
+                {{ check.label }}: {{ check.reason }}
+                {% if not check.passed and check.fix %}<br><span class="text-muted">Fix: {{ check.fix }}</span>{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+        <div style="flex:1;min-width:220px;">
+          <strong>SELL:</strong>
+          {% if sell.all_passed %}<span class="text-green">Passes every strategy check.</span>{% endif %}
+          {% if sell.near_miss %}<div class="text-amber" style="font-size:0.82rem;">{{ sell.near_miss }}</div>{% endif %}
+          <ul style="margin:4px 0 0 18px;padding:0;font-size:0.82rem;">
+            {% for check in sell.checks %}
+              <li class="{% if check.passed %}text-green{% else %}text-red{% endif %}">
+                {{ check.label }}: {{ check.reason }}
+                {% if not check.passed and check.fix %}<br><span class="text-muted">Fix: {{ check.fix }}</span>{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endwith %}
+    </div>
+  {% endif %}
+</div>

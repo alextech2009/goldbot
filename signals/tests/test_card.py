@@ -199,6 +199,32 @@ def test_ai_risk_view_text_is_none_without_a_cached_view():
     assert result.ai_risk_view_text is None
 
 
+def test_check_both_sides_returns_none_without_cached_tick_or_spec():
+    assert card.check_both_sides("EURUSDm", now=_NOW) is None
+
+
+def test_check_both_sides_returns_both_directions_breakdowns():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with patch("strategy.explain.evaluate_direction_verbose", return_value=_passing_checklist()):
+        result = card.check_both_sides("EURUSDm", now=_NOW)
+    assert result["symbol"] == "EURUSDm"
+    assert result["buy"]["direction"] == "buy"
+    assert result["sell"]["direction"] == "sell"
+    assert result["buy"]["all_passed"] is True
+    assert result["sell"]["all_passed"] is True
+
+
+def test_check_both_sides_reflects_a_failing_side():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with patch("strategy.explain.evaluate_direction_verbose", return_value=_failing_checklist()):
+        result = card.check_both_sides("EURUSDm", now=_NOW)
+    assert result["buy"]["all_passed"] is False
+    assert result["sell"]["all_passed"] is False
+    assert result["buy"]["near_miss"] is not None
+
+
 def test_target_prices_and_copy_text_are_populated_for_a_real_card():
     seed_analysis_cache()
     seed_m15_candles()

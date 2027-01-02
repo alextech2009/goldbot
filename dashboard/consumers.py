@@ -30,7 +30,12 @@ from django.template.loader import render_to_string
 
 from core.models import Command
 from core.settings_store import get_setting
-from dashboard.views import _build_active_signals, _build_open_trades, _build_signal_cards
+from dashboard.views import (
+    _build_active_signals,
+    _build_active_watches,
+    _build_open_trades,
+    _build_signal_cards,
+)
 from strategy.models import Signal
 
 POLL_SECONDS = 5.0  # matches run_bot's own SIGNAL_REFRESH_SECONDS/MANAGE_TRADES_SECONDS order of magnitude
@@ -63,6 +68,9 @@ def build_realtime_snapshot(csrf_token: str = "") -> dict:
         ),
         "active_signals": render(
             "dashboard/_active_signals_section.html", {"active_signals": _build_active_signals()},
+        ),
+        "active_watches": render(
+            "dashboard/_active_watches_section.html", {"active_watches": _build_active_watches()},
         ),
     }
 

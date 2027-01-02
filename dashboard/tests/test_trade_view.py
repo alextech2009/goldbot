@@ -11,6 +11,7 @@ from ai.models import RiskView
 from core.models import AccountSnapshot, Command, Tick
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
+from signals.models import Watch
 from strategy.engine import CheckResult
 from strategy.models import Signal as StrategyDecisionLog
 
@@ -321,6 +322,66 @@ class TradeViewTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(self.url)
         self.assertNotIn("impact", response.context)
+
+    def test_check_both_sides_param_adds_the_breakdown_to_context(self):
+        import dashboard.views as views_module
+
+        self.client.force_login(self.user)
+        fake_result = {"symbol": "XAUUSDm", "buy": {"all_passed": True}, "sell": {"all_passed": False}}
+        with patch.object(views_module, "check_both_sides", return_value=fake_result) as mock_check:
+            response = self.client.get(self.url, {"check_both_sides": "XAUUSDm"})
+        mock_check.assert_called_once_with("XAUUSDm")
+        self.assertEqual(response.context["check_both_sides_symbol"], "XAUUSDm")
+        self.assertEqual(response.context["both_sides"], fake_result)
+
+    def test_without_check_both_sides_param_nothing_is_added_to_context(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertNotIn("both_sides", response.context)
+
+    def test_watch_action_creates_a_watch_and_shows_a_success_message(self):
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "watch", "symbol": "XAUUSDm", "direction": "buy"})
+        self.assertRedirects(response, self.url)
+        watch = Watch.objects.get()
+        self.assertEqual(watch.symbol, "XAUUSDm")
+        self.assertEqual(watch.direction, "buy")
+        self.assertTrue(watch.is_active)
+
+    def test_watch_action_without_a_symbol_is_rejected(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "watch", "symbol": "", "direction": "buy"})
+        self.assertFalse(Watch.objects.exists())
+
+    def test_watch_action_without_a_direction_is_rejected(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "watch", "symbol": "XAUUSDm", "direction": ""})
+        self.assertFalse(Watch.objects.exists())
+
+    def test_cancel_watch_action_cancels_an_active_watch(self):
+        watch = Watch.objects.create(symbol="XAUUSDm", direction="buy", expires_at=timezone.now())
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "cancel_watch", "watch_id": str(watch.pk)})
+        self.assertRedirects(response, self.url)
+        watch.refresh_from_db()
+        self.assertIsNotNone(watch.cancelled_at)
+        self.assertFalse(watch.is_active)
+
+    def test_cancel_watch_action_never_touches_an_already_fired_watch(self):
+        watch = Watch.objects.create(
+            symbol="XAUUSDm", direction="buy", expires_at=timezone.now(), fired_at=timezone.now(),
+        )
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "cancel_watch", "watch_id": str(watch.pk)})
+        watch.refresh_from_db()
+        self.assertIsNone(watch.cancelled_at)
+
+    def test_active_watches_are_shown_on_the_trade_page(self):
+        Watch.objects.create(symbol="XAUUSDm", direction="buy", expires_at=timezone.now())
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertContains(response, "XAUUSDm")
+        self.assertEqual(len(response.context["active_watches"]), 1)
 
     def test_open_trade_without_cached_data_shows_no_risk_badge(self):
         self.client.force_login(self.user)

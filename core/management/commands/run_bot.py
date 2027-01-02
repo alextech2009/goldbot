@@ -51,6 +51,7 @@ from risk.limit_monitor import check_and_engage_limits
 from signals.jobs import expire_stale_signals
 from signals.outcome import resolve_signal_outcomes
 from signals.trade_management import manage_taken_signals, reconcile_taken_signals
+from signals.watches import check_watches
 
 ACCOUNT_REFRESH_SECONDS = 2
 CANDLE_REFRESH_SECONDS = 20
@@ -67,6 +68,7 @@ EABRIDGE_RELAUNCH_MIN_INTERVAL_SECONDS = 120  # SETUP-07: don't call `open -a` e
 SIGNAL_EXPIRY_CHECK_SECONDS = 60  # SIG-05
 SIGNAL_OUTCOME_CHECK_SECONDS = 60  # SIG-16 to SIG-19
 NEWS_EXIT_CHECK_SECONDS = 60  # NX-01
+WATCH_CHECK_SECONDS = 60  # "Watch and tell me"
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +202,7 @@ class Command(BaseCommand):
         last_signal_expiry_check = 0.0
         last_signal_outcome_check = 0.0
         last_news_exit_check = 0.0
+        last_watch_check = 0.0
         clock_drift_notified = False
         reconnect_attempts = 0
         last_reconnect_attempt = 0.0
@@ -311,6 +314,10 @@ class Command(BaseCommand):
                 if loop_start - last_news_exit_check >= NEWS_EXIT_CHECK_SECONDS:  # NX-01 to NX-08
                     check_news_exits(client)
                     last_news_exit_check = loop_start
+
+                if loop_start - last_watch_check >= WATCH_CHECK_SECONDS:  # "Watch and tell me"
+                    check_watches()
+                    last_watch_check = loop_start
 
                 news_poll_seconds = max(get_setting("news_poll_minutes"), 15) * 60  # FR-NEWS-01
                 if loop_start - last_news_refresh >= news_poll_seconds:

@@ -84,6 +84,10 @@
 
     <div>
       {% include "dashboard/_signal_cards_section.html" %}
+      {% include "dashboard/_active_watches_section.html" %}
+      {% if check_both_sides_symbol %}
+        {% include "dashboard/_both_sides_result.html" %}
+      {% endif %}
 
       {% if preview_symbol %}
         <div class="card" style="margin-bottom:16px;">

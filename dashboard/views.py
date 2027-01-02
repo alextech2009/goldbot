@@ -82,8 +82,8 @@ from news.symbols import CANONICAL_SYMBOLS, canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
-from signals.card import build_signal_card
-from signals.models import STATUS_CHOICES, SignalEvent
+from signals.card import build_signal_card, check_both_sides
+from signals.models import STATUS_CHOICES, SignalEvent, Watch
 from signals.models import Signal as SignalsSignal
 from signals.stats import signal_csv_rows, signal_stats
 from signals.trading import copy_signal_text
@@ -290,6 +290,39 @@ def _build_open_trades():
     return open_trades
 
 
+def _build_active_watches():
+    """Shared by TradeView.get and dashboard.consumers' realtime snapshot
+    — "Watch and tell me" alerts still waiting to fire or expire.
+    """
+    return Watch.objects.filter(fired_at__isnull=True, cancelled_at__isnull=True)[:20]
+
+
+def _create_watch_from_post(request) -> str | None:
+    """Shared by TradeView.post and SignalsView.post's "watch" action.
+    Returns the success message, or None if the form was incomplete.
+    """
+    symbol = request.POST.get("symbol", "").strip()
+    direction = request.POST.get("direction", "").strip()
+    if not symbol or direction not in ("buy", "sell"):
+        return None
+    hours = get_setting("sig_watch_hours")
+    Watch.objects.create(
+        symbol=symbol, direction=direction, created_by=request.user,
+        expires_at=timezone.now() + timedelta(hours=hours),
+    )
+    return (
+        f"Watching {symbol} {direction.upper()} — I'll tell you if it starts passing every "
+        f"check, for up to {hours:g}h."
+    )
+
+
+def _cancel_watch_from_post(request) -> None:
+    watch_id = request.POST.get("watch_id", "").strip()
+    Watch.objects.filter(pk=watch_id, fired_at__isnull=True, cancelled_at__isnull=True).update(
+        cancelled_at=timezone.now(),
+    )
+
+
 def _build_active_signals():
     """Shared by SignalsView.get (Active tab) and dashboard.consumers'
     realtime snapshot.
@@ -352,6 +385,7 @@ class TradeView(LoginRequiredMixin, View):
             "recent_signals": Signal.objects.all()[:20],
             "recent_commands": Command.objects.all()[:20],
             "signal_cards": _build_signal_cards(active_symbols),
+            "active_watches": _build_active_watches(),
             # message-2 item 7: a small aggregate, not the full
             # trade_summary breakdown — just enough for one running line
             # ("Your overrides: N trades, W% win rate").
@@ -372,6 +406,11 @@ class TradeView(LoginRequiredMixin, View):
                     symbol=preview_symbol, direction=preview_direction, entry_price=entry_price,
                     sl_price=sl, tp_price=tp, volume=volume,
                 )
+
+        check_both_sides_symbol = request.GET.get("check_both_sides", "").strip()
+        if check_both_sides_symbol:
+            context["check_both_sides_symbol"] = check_both_sides_symbol
+            context["both_sides"] = check_both_sides(check_both_sides_symbol)
 
         return render(request, self.template_name, context)
 
@@ -421,6 +460,15 @@ class TradeView(LoginRequiredMixin, View):
         elif action in ("pause", "resume"):
             Command.objects.create(created_by=request.user, action=action)
             messages.success(request, f"Queued {action}.")
+        elif action == "watch":
+            message = _create_watch_from_post(request)
+            if message is None:
+                messages.error(request, "Choose a symbol and direction before watching it.")
+            else:
+                messages.success(request, message)
+        elif action == "cancel_watch":
+            _cancel_watch_from_post(request)
+            messages.success(request, "Watch cancelled.")
         else:
             messages.error(request, "Unknown action.")
 
@@ -496,6 +544,13 @@ class SignalsView(LoginRequiredMixin, View):
             context["tab"] = "active"
             context["active_signals"] = _build_active_signals()
             context["signal_cards"] = _build_signal_cards(context["active_symbols"])
+            context["active_watches"] = _build_active_watches()
+
+        check_both_sides_symbol = request.GET.get("check_both_sides", "").strip()
+        if check_both_sides_symbol:
+            context["check_both_sides_symbol"] = check_both_sides_symbol
+            context["both_sides"] = check_both_sides(check_both_sides_symbol)
+
         return render(request, self.template_name, context)
 
     def post(self, request):
@@ -523,6 +578,19 @@ class SignalsView(LoginRequiredMixin, View):
                     )
                 label = "a buy and a sell signal" if direction == "both" else f"a {direction} signal"
                 messages.success(request, f"Queued generating {label} for {symbol}.")
+            return redirect(reverse("dashboard:signals"))
+
+        if action == "watch":
+            message = _create_watch_from_post(request)
+            if message is None:
+                messages.error(request, "Choose a symbol and direction before watching it.")
+            else:
+                messages.success(request, message)
+            return redirect(reverse("dashboard:signals"))
+
+        if action == "cancel_watch":
+            _cancel_watch_from_post(request)
+            messages.success(request, "Watch cancelled.")
             return redirect(reverse("dashboard:signals"))
 
         signal_id = request.POST.get("signal_id")

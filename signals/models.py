@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 # Every status the lifecycle will eventually use (SIG-16), listed up front
@@ -157,3 +158,31 @@ class SignalEvent(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class Watch(models.Model):
+    """The "Watch and tell me" button: a user-initiated, one-shot alert —
+    never a recurring one for the same thing, and never silent forever.
+    `signals.watches.check_watches` fires it the moment `direction`'s own
+    strategy checks on `symbol` all pass (the same evaluate_direction_verbose
+    every other explanation feature here already uses), notifies once, and
+    marks it fired; a watch nobody's check ever satisfies before
+    `expires_at` is cancelled instead, silently.
+    """
+
+    symbol = models.CharField(max_length=20)  # broker symbol, e.g. "XAUUSDm"
+    direction = models.CharField(max_length=4)  # "buy" or "sell"
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="signal_watches",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    fired_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def is_active(self) -> bool:
+        return self.fired_at is None and self.cancelled_at is None

@@ -90,7 +90,7 @@ def _recent_candles(symbol: str, timeframe: str, count: int):
     return rows
 
 
-def _build_context(symbol: str, now) -> tuple[StrategyContext, float | None, str] | None:
+def build_cached_context(symbol: str, now) -> tuple[StrategyContext, float | None, str] | None:
     tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
     spec = SymbolSpec.objects.filter(symbol=symbol).first()
     if tick is None or spec is None:
@@ -106,6 +106,26 @@ def _build_context(symbol: str, now) -> tuple[StrategyContext, float | None, str
         ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp, settings=load_strategy_settings(symbol),
     )
     return ctx, confidence, provider
+
+
+def check_both_sides(symbol: str, *, now=None) -> dict | None:
+    """The always-show-signal card's own "Check both sides" button: the
+    full strategy-layer breakdown for *both* directions, side by side —
+    unlike execution.pipeline._opposite_side_outcome, which only ever
+    runs automatically after a trade or signal was actually blocked,
+    this lets the user look at either side on demand even when the
+    card's own side is already fine. Cached data only, same as the rest
+    of this module — never an MT5 call. None if there isn't enough
+    cached data yet for this symbol.
+    """
+    from strategy.explain import explain_direction
+
+    now = now or timezone.now()
+    built = build_cached_context(symbol, now)
+    if built is None:
+        return None
+    ctx, _confidence, _provider = built
+    return {"symbol": symbol, "buy": explain_direction(ctx, "buy"), "sell": explain_direction(ctx, "sell")}
 
 
 def _pick_direction(ctx: StrategyContext) -> str | None:
@@ -163,7 +183,7 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
     from WAIT, which means "there is data, but no side has support."
     """
     now = now or timezone.now()
-    built = _build_context(symbol, now)
+    built = build_cached_context(symbol, now)
     if built is None:
         return None
     ctx, confidence, _provider = built

@@ -10,6 +10,7 @@ from core.models import Command
 from dashboard.consumers import TradeSignalsConsumer, build_realtime_snapshot
 from journal.models import Trade
 from signals.models import Signal as SignalsSignal
+from signals.models import Watch
 from strategy.models import Signal as StrategyDecisionLog
 
 _NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
@@ -40,9 +41,15 @@ def test_authenticated_connection_is_accepted():
 def test_snapshot_has_every_fragment_the_pages_can_show():
     snapshot = build_realtime_snapshot()
     assert set(snapshot) == {
-        "signal_cards", "open_trades", "recent_commands", "recent_signals", "active_signals",
+        "signal_cards", "open_trades", "recent_commands", "recent_signals", "active_signals", "active_watches",
     }
     assert all(isinstance(html, str) for html in snapshot.values())
+
+
+def test_snapshot_reflects_an_active_watch():
+    Watch.objects.create(symbol="XAUUSDm", direction="buy", expires_at=_NOW)
+    snapshot = build_realtime_snapshot()
+    assert "XAUUSDm" in snapshot["active_watches"]
 
 
 def test_snapshot_reflects_an_open_trade():

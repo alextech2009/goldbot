@@ -120,6 +120,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("sig_score_maths_weight", "Maths (history) weight", "How much the historical win-rate score counts toward the overall score.", "float", min=0.0, max=100.0),
         SettingField("sig_score_checklist_weight", "Trader checklist weight", "How much the code-computed checklist score counts toward the overall score.", "float", min=0.0, max=100.0),
         SettingField("sig_score_news_weight", "News weight", "How much the news-agreement score counts toward the overall score.", "float", min=0.0, max=100.0),
+        SettingField("sig_watch_hours", "Watch duration (hours)", "How long a \"Watch and tell me\" alert stays active before it's quietly cancelled if the setup never clears every check.", "float", min=0.5, max=48.0),
     ]),
     SettingGroup("News exit", "Protects open profit from adverse news on an open trade or taken signal (NX).", [
         SettingField("nx_enabled", "Enable news exit", "Act automatically (or just alert) when news turns against an open, profitable trade.", "bool"),

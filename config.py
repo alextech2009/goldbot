@@ -138,6 +138,7 @@ DEFAULTS = {
     "sig_score_maths_weight": 30.0,
     "sig_score_checklist_weight": 25.0,
     "sig_score_news_weight": 15.0,
+    "sig_watch_hours": 4.0,  # "Watch and tell me": how long a watch stays active before it's quietly cancelled
     # --- News exit (NX). Protects open profit from adverse news; every
     # close/SL change still goes through the normal order path (NX-06).
     "nx_enabled": True,  # NX section 9

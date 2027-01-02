@@ -70,6 +70,20 @@
           Copy
         </button>
       {% endif %}
+      <a href="?check_both_sides={{ card.symbol|urlencode }}#both-sides-result" class="btn btn-secondary">
+        Check both sides
+      </a>
+      {% if card.status != "GREEN" %}
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="watch">
+          <input type="hidden" name="symbol" value="{{ card.symbol }}">
+          <input type="hidden" name="direction" value="{{ card.direction }}">
+          <button type="submit" class="btn btn-secondary" title="Tell me once this starts passing every check">
+            Watch and tell me
+          </button>
+        </form>
+      {% endif %}
     </div>
   {% endif %}
 

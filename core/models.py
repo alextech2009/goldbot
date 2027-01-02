@@ -329,6 +329,7 @@ class NotificationEvent(models.Model):
         ("tp_hit", "Signal target hit"), ("sl_hit", "Signal SL hit"),
         ("expired", "Signal expired"), ("news_exit", "News exit"),
         ("news_exit_alert", "News exit alert"),
+        ("watch_fired", "Watch alert"),
     ]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)

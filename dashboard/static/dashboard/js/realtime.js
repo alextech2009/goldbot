@@ -3,7 +3,7 @@
   // of these in its DOM; a missing one is just never swapped.
   const CONTAINER_IDS = [
     "signal-cards-section", "open-trades-section", "recent-commands-section",
-    "recent-signals-section", "active-signals-section",
+    "recent-signals-section", "active-signals-section", "active-watches-section",
   ];
   const FIELD_TO_CONTAINER = {
     signal_cards: "signal-cards-section",
@@ -11,6 +11,7 @@
     recent_commands: "recent-commands-section",
     recent_signals: "recent-signals-section",
     active_signals: "active-signals-section",
+    active_watches: "active-watches-section",
   };
 
   const hasAnyContainer = CONTAINER_IDS.some((id) => document.getElementById(id));

@@ -274,6 +274,24 @@ class TradeViewTests(TestCase):
         self.assertContains(response, "Replaced the stale XAUUSDm signal")
         self.assertFalse(SignalCardState.objects.filter(symbol="XAUUSDm").exists())
 
+    def test_refresh_signal_action_sets_replaced_at_not_resolved_at(self):
+        # Never-overwrite-signals feature, point 1: a refreshed (stale)
+        # card keeps being virtually tracked rather than getting a
+        # blank, final-looking resolved_at with no result.
+        from signals.models import Signal as SignalsSignal
+        from signals.models import SignalCardState
+
+        self.client.force_login(self.user)
+        SignalCardState.objects.create(
+            symbol="XAUUSDm", direction="buy", entry_price=2000.0, sl_price=1990.0, tp_price=2020.0,
+            volume=0.1, created_at=timezone.now(),
+        )
+        self.client.post(self.url, {"action": "refresh_signal", "symbol": "XAUUSDm"})
+        sig = SignalsSignal.objects.get(status="replaced_stale")
+        self.assertIsNotNone(sig.replaced_at)
+        self.assertIsNone(sig.resolved_at)
+        self.assertIsNone(sig.result_r)
+
     def test_refresh_signal_action_with_nothing_frozen_is_reported(self):
         self.client.force_login(self.user)
         response = self.client.post(self.url, {"action": "refresh_signal", "symbol": "XAUUSDm"}, follow=True)

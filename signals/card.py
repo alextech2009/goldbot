@@ -308,13 +308,25 @@ def _log_resolved_preview(*, symbol: str, direction: str, state: SignalCardState
     if result_r is not None and spec is not None:
         result_usd = result_r * risk_distance / spec.point * spec.tick_value * state.volume
 
+    # Never-overwrite-signals feature, point 1: "Expired"/"Replaced
+    # (stale)" aren't real outcomes yet (result_r is still None on both
+    # above) — `expired_at`/`replaced_at` instead of `resolved_at`, so
+    # signals.outcome keeps virtually tracking this row for its
+    # post-lifecycle grace window rather than leaving it permanently
+    # blank. "Hit take-profit"/"Hit stop loss" already have a real
+    # result, so `resolved_at` is correct for those, same as today.
+    resolved_at = now if result_r is not None else None
+    expired_at = now if lifecycle_note == "Expired" else None
+    replaced_at = now if lifecycle_note == "Replaced (stale)" else None
+
     sig = SignalsSignal.objects.create(
         symbol=symbol, direction=direction, entry_price=state.entry_price, sl_price=state.sl_price,
         reason=f"Always-show card preview — {lifecycle_note}.",
         risk_status=state.risk_status or "AMBER", risk_reason=state.status_reason or lifecycle_note,
         suggested_volume=state.volume, status=_LIFECYCLE_STATUS[lifecycle_note],
         expires_at=now, mode=get_setting("trading_mode"), source="card_preview",
-        resolved_at=now, result_r=result_r, result_usd=result_usd,
+        resolved_at=resolved_at, result_r=result_r, result_usd=result_usd,
+        expired_at=expired_at, replaced_at=replaced_at,
     )
     SignalsSignal.objects.filter(pk=sig.pk).update(created_at=state.created_at)
     SignalTarget.objects.create(

@@ -428,6 +428,15 @@ def test_card_expires_and_refreshes_after_sig_expiry_minutes():
     assert result.active is False
     assert result.lifecycle_note == "Expired"
 
+    # Never-overwrite-signals feature, point 1: expired_at, not
+    # resolved_at — the row keeps being virtually tracked.
+    from signals.models import Signal as SignalsSignal
+
+    sig = SignalsSignal.objects.get(status="expired", source="card_preview")
+    assert sig.expired_at is not None
+    assert sig.resolved_at is None
+    assert sig.result_r is None
+
 
 def test_card_refreezes_immediately_when_direction_flips():
     seed_analysis_cache()

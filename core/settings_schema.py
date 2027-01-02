@@ -115,6 +115,7 @@ SETTINGS_SCHEMA: list[SettingGroup] = [
         SettingField("sig_watchlist_for_low_confidence", "Watchlist low-confidence signals", "Instead of dropping a below-minimum-confidence setup, keep it on a Watchlist.", "bool"),
         SettingField("sig_price_moved_atr_mult", "Re-check price move (x ATR)", "\"Take this trade\" re-checks the setup if price has moved more than this many ATR from the signal's entry. Also the always-show card's stale-price threshold.", "float", min=0.05, max=2.0),
         SettingField("sig_stale_tp_progress_pct", "Stale once this close to TP1 (%)", "The always-show card is marked stale once price has covered this much of the way from entry to TP1 — the easy part of the move is gone.", "float", min=10.0, max=95.0),
+        SettingField("sig_post_lifecycle_tracking_hours", "Keep tracking after replace/expire (hours)", "Once a signal is replaced or expires, keep checking whether it would have hit TP or SL for this long afterward before giving up on it.", "float", min=1.0, max=168.0),
     ]),
     SettingGroup("Signal scoring", "Weights for the four 0-100% scores shown on every signal. Any score that isn't available yet (no AI opinion, not enough history) is left out and the rest re-weighted — these don't need to add to 100.", [
         SettingField("sig_score_ai_weight", "AI confidence weight", "How much the AI confidence score counts toward the overall score.", "float", min=0.0, max=100.0),

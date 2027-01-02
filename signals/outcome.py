@@ -16,11 +16,13 @@ already on the Signal/SignalTarget rows, and it only ever reads candles
 with `time` at or after the signal's own progress so far.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from core.models import Tick
+from core.settings_store import get_setting
 from marketdata.models import CandleBar
 from signals.alerts import notify_signal_event
 from signals.models import Signal, SignalEvent
@@ -29,6 +31,13 @@ from signals.resolution import compute_result_r_and_usd
 LIVE_STATUSES = ["active", "entry_triggered", "tp1_hit", "tp2_hit"]
 _SL_EXIT_STATUSES = {"sl_hit", "stopped_breakeven", "stopped_tp1"}
 _M15_SECONDS = 900
+# Never-overwrite-signals feature, point 1: a signal that's left the
+# live lifecycle (Generate/Refresh's replace, or aged out unresolved)
+# keeps being virtually tracked for `sig_post_lifecycle_tracking_hours`
+# after `replaced_at`/`expired_at` — `status` itself is never touched
+# again once it's one of these (that's the user's own record of what
+# happened to the row); only `virtual_outcome` moves from here on.
+_POST_LIFECYCLE_STATUSES = {"replaced", "replaced_stale", "expired"}
 
 
 def _candle_dt(candle) -> "datetime":
@@ -71,16 +80,52 @@ def _first_touch_m1(symbol: str, candle, sl_price: float, target_price: float):
     return None
 
 
-def _close_signal(sig: Signal, *, status: str, exit_candle, exit_price: float, reached_targets, now):
+def _grace_deadline(sig: Signal):
+    lifecycle_at = sig.replaced_at or sig.expired_at
+    if lifecycle_at is None:
+        return None
+    hours = get_setting("sig_post_lifecycle_tracking_hours")
+    return lifecycle_at + timedelta(hours=hours)
+
+
+def _finalize_grace_window_if_elapsed(sig: Signal, now) -> bool:
+    """Point 1's "Entry never reached" / "Neither reached": once the
+    post-lifecycle grace window passes with no TP/SL touch, the signal
+    gets a definitive (if resultless) outcome instead of sitting blank
+    forever. Never touches `status`.
+    """
+    deadline = _grace_deadline(sig)
+    if deadline is None or now < deadline:
+        return False
+    sig.virtual_outcome = "entry_never_reached" if sig.entry_triggered_at is None else "neither_reached"
+    sig.virtual_outcome_resolved_at = now
+    sig.save(update_fields=["virtual_outcome", "virtual_outcome_resolved_at"])
+    SignalEvent.objects.create(
+        signal=sig, event_type=sig.virtual_outcome, detail="Post-lifecycle tracking window elapsed.",
+    )
+    return True
+
+
+def _close_signal(sig: Signal, *, status: str, exit_candle, exit_price: float, reached_targets, now, post_lifecycle: bool):
     """Records the final outcome: result in R (against the original SL
     distance, SIG-18) and in $ for the suggested size, blending any
     already-closed target lots with the remaining lot closed at
-    `exit_price`.
+    `exit_price`. `virtual_outcome` is set either way — it's the one
+    field History reads for "what would have happened" regardless of
+    whether the signal resolved while still live or during its
+    post-lifecycle grace window; `status`/`resolved_at` are only ever
+    touched for the still-live case — a lifecycle status
+    (replaced/expired/...) is never overwritten once set.
     """
-    sig.status = status
-    sig.resolved_at = _candle_dt(exit_candle) if exit_candle is not None else now
+    sig.virtual_outcome = "would_hit_sl" if status in _SL_EXIT_STATUSES else "would_hit_tp"
+    sig.virtual_outcome_resolved_at = _candle_dt(exit_candle) if exit_candle is not None else now
     sig.result_r, sig.result_usd = compute_result_r_and_usd(sig, reached_targets, exit_price)
-    sig.save(update_fields=["status", "resolved_at", "result_usd", "result_r"])
+    update_fields = ["virtual_outcome", "virtual_outcome_resolved_at", "result_usd", "result_r"]
+    if not post_lifecycle:
+        sig.status = status
+        sig.resolved_at = sig.virtual_outcome_resolved_at
+        update_fields += ["status", "resolved_at"]
+    sig.save(update_fields=update_fields)
     SignalEvent.objects.create(
         signal=sig, event_type=status, detail=f"Resolved at {exit_price:.5g}.", price=exit_price,
     )
@@ -91,20 +136,24 @@ def _close_signal(sig: Signal, *, status: str, exit_candle, exit_price: float, r
 
 
 def _resolve_one(sig: Signal, now) -> bool:
+    post_lifecycle = sig.status in _POST_LIFECYCLE_STATUSES
     changed = False
     sign = 1 if sig.direction == "buy" else -1
 
     candles = _m15_candles_from(sig.symbol, sig.created_at.timestamp())
     if not candles:
-        return False
+        return post_lifecycle and _finalize_grace_window_if_elapsed(sig, now)
 
     if sig.entry_triggered_at is None:
         trigger_candle = next((c for c in candles if _touches(c, sig.entry_price)), None)
         if trigger_candle is None:
-            return False
+            return post_lifecycle and _finalize_grace_window_if_elapsed(sig, now)
         sig.entry_triggered_at = _candle_dt(trigger_candle)
-        sig.status = "entry_triggered"
-        sig.save(update_fields=["entry_triggered_at", "status"])
+        update_fields = ["entry_triggered_at"]
+        if not post_lifecycle:
+            sig.status = "entry_triggered"
+            update_fields.append("status")
+        sig.save(update_fields=update_fields)
         SignalEvent.objects.create(signal=sig, event_type="entry_triggered", price=sig.entry_price)
         notify_signal_event(
             "entry_triggered", f"{sig.symbol} signal entry triggered at {sig.entry_price:.5g}.", symbol=sig.symbol,
@@ -148,16 +197,24 @@ def _resolve_one(sig: Signal, now) -> bool:
         if sl_touched and target_touched:
             winner = _first_touch_m1(sig.symbol, candle, current_sl, next_target.price)
             if winner is None:
-                sig.status = "ambiguous"
-                sig.resolved_at = _candle_dt(candle)
-                sig.save(update_fields=["status", "resolved_at", "max_favorable_price", "max_adverse_price"])
+                sig.virtual_outcome = "ambiguous"
+                sig.virtual_outcome_resolved_at = _candle_dt(candle)
+                update_fields = ["virtual_outcome", "virtual_outcome_resolved_at", "max_favorable_price", "max_adverse_price"]
+                if not post_lifecycle:
+                    sig.status = "ambiguous"
+                    sig.resolved_at = sig.virtual_outcome_resolved_at
+                    update_fields += ["status", "resolved_at"]
+                sig.save(update_fields=update_fields)
                 SignalEvent.objects.create(signal=sig, event_type="ambiguous", detail="SL and a target fell in the same candle.")
                 return True
             sl_touched, target_touched = (winner == "sl"), (winner == "target")
 
         if sl_touched:
             terminal = {0: "sl_hit", 1: "stopped_breakeven", 2: "stopped_tp1"}.get(len(reached_targets), "stopped_tp1")
-            _close_signal(sig, status=terminal, exit_candle=candle, exit_price=current_sl, reached_targets=reached_targets, now=now)
+            _close_signal(
+                sig, status=terminal, exit_candle=candle, exit_price=current_sl, reached_targets=reached_targets,
+                now=now, post_lifecycle=post_lifecycle,
+            )
             return True
 
         if target_touched:
@@ -166,9 +223,11 @@ def _resolve_one(sig: Signal, now) -> bool:
             next_target.save(update_fields=["reached", "reached_at"])
             reached_targets.append(next_target)
             pending.pop(0)
-            sig.status = f"tp{next_target.target_index}_hit"
+            tp_status = f"tp{next_target.target_index}_hit"
+            if not post_lifecycle:
+                sig.status = tp_status
             SignalEvent.objects.create(
-                signal=sig, event_type=sig.status, detail=f"Target {next_target.target_index} reached.", price=next_target.price,
+                signal=sig, event_type=tp_status, detail=f"Target {next_target.target_index} reached.", price=next_target.price,
             )
             notify_signal_event(
                 "tp_hit", f"{sig.symbol} target {next_target.target_index} reached at {next_target.price:.5g}.",
@@ -184,14 +243,19 @@ def _resolve_one(sig: Signal, now) -> bool:
 
             if next_target.target_index == last_target_index:
                 _close_signal(
-                    sig, status=sig.status, exit_candle=candle, exit_price=next_target.price,
-                    reached_targets=reached_targets, now=now,
+                    sig, status=tp_status, exit_candle=candle, exit_price=next_target.price,
+                    reached_targets=reached_targets, now=now, post_lifecycle=post_lifecycle,
                 )
                 return True
-            sig.save(update_fields=["status", "current_sl", "max_favorable_price", "max_adverse_price"])
+            update_fields = ["current_sl", "max_favorable_price", "max_adverse_price"]
+            if not post_lifecycle:
+                update_fields.append("status")
+            sig.save(update_fields=update_fields)
             notify_signal_event("sl_moved", f"{sig.symbol} signal SL moved to {current_sl:.5g}.", symbol=sig.symbol)
             changed = True
 
+    if post_lifecycle and _finalize_grace_window_if_elapsed(sig, now):
+        changed = True
     if changed:
         sig.save(update_fields=["max_favorable_price", "max_adverse_price", "current_sl"])
     return changed
@@ -204,10 +268,20 @@ def resolve_signal_outcomes(now=None) -> int:
     execution.pipeline._resolve_pending_limit_orders (a real fill) may
     move those. Without this, the candle simulator used to race both,
     sometimes overwriting a real result with a simulated one.
+
+    Never-overwrite-signals feature, point 1: also picks up a signal
+    that's left the live lifecycle (replaced/replaced_stale/expired) but
+    hasn't been given a `virtual_outcome` yet — kept tracking exactly
+    like a live one (_resolve_one treats it identically except it never
+    writes `status`/`resolved_at` again) until it resolves for real or
+    its post-lifecycle grace window elapses.
     """
     now = now or timezone.now()
     resolved = 0
-    query = Signal.objects.filter(status__in=LIVE_STATUSES, trade__isnull=True, order_pending=False)
+    query = Signal.objects.filter(
+        Q(status__in=LIVE_STATUSES) | Q(status__in=_POST_LIFECYCLE_STATUSES, virtual_outcome=""),
+        trade__isnull=True, order_pending=False,
+    )
     for sig in query.prefetch_related("targets"):
         if _resolve_one(sig, now):
             resolved += 1

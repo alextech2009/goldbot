@@ -35,6 +35,21 @@ def test_expires_only_past_expiry_active_signals():
     assert fresh.status == "active"
 
 
+def test_expiring_sets_expired_at_not_resolved_at():
+    # Never-overwrite-signals feature, point 1: an expired signal keeps
+    # being virtually tracked (signals.outcome) rather than being given
+    # a blank, final-looking resolved_at with no result.
+    now = timezone.now()
+    stale = _make_signal(status="active", expires_in_minutes=-10)
+
+    expire_stale_signals(now=now)
+
+    stale.refresh_from_db()
+    assert stale.expired_at == now
+    assert stale.resolved_at is None
+    assert stale.result_r is None
+
+
 def test_non_active_signals_are_left_untouched():
     now = timezone.now()
     cancelled = _make_signal(status="cancelled", expires_in_minutes=-10)

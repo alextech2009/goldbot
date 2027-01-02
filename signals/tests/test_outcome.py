@@ -152,6 +152,81 @@ def test_resumes_correctly_across_two_calls():
     assert sig.targets.get(target_index=2).reached is True
 
 
+def test_a_live_signals_resolution_also_sets_virtual_outcome_for_consistency():
+    sig = _make_signal()
+    _target(sig, 1, 1.0515)
+    _seed_spec()
+    _candle(0, o=1.0500, h=1.0502, low=1.0499, c=1.0501)
+    _candle(1, o=1.0501, h=1.0518, low=1.0500, c=1.0516)
+    resolve_signal_outcomes()
+    sig.refresh_from_db()
+    assert sig.status == "tp1_hit"
+    assert sig.virtual_outcome == "would_hit_tp"
+    assert sig.resolved_at is not None
+
+
+def test_a_replaced_signal_keeps_tracking_and_shows_would_have_hit_tp():
+    # User's explicit acceptance test: a replaced/expired signal whose
+    # grace window hasn't elapsed keeps being tracked exactly like a
+    # live one, and "Would have hit TP" carries a real R and $ — status
+    # itself stays "replaced" forever, never touched again.
+    replaced_at = datetime.fromtimestamp(BASE_TS, tz=UTC) + timedelta(minutes=1)
+    sig = _make_signal(status="replaced", replaced_at=replaced_at)
+    _target(sig, 1, 1.0515)
+    _seed_spec()
+    _candle(0, o=1.0500, h=1.0502, low=1.0499, c=1.0501)  # triggers entry
+    _candle(1, o=1.0501, h=1.0518, low=1.0500, c=1.0516)  # would hit TP1
+    resolve_signal_outcomes(now=replaced_at + timedelta(minutes=5))
+    sig.refresh_from_db()
+    assert sig.status == "replaced"
+    assert sig.virtual_outcome == "would_hit_tp"
+    assert sig.result_r == pytest.approx(1.5, rel=0.05)
+    assert sig.result_usd == pytest.approx((1.0515 - 1.0500) * 0.10 * 100000.0, rel=0.01)
+    assert sig.resolved_at is None
+
+
+def test_a_replaced_signal_keeps_tracking_and_shows_would_have_hit_sl():
+    replaced_at = datetime.fromtimestamp(BASE_TS, tz=UTC) + timedelta(minutes=1)
+    sig = _make_signal(status="replaced", replaced_at=replaced_at)
+    _target(sig, 1, 1.0515)
+    _candle(0, o=1.0500, h=1.0505, low=1.0498, c=1.0500)  # triggers entry
+    _candle(1, o=1.0498, h=1.0499, low=1.0485, c=1.0488)  # would hit SL
+    resolve_signal_outcomes(now=replaced_at + timedelta(minutes=5))
+    sig.refresh_from_db()
+    assert sig.status == "replaced"
+    assert sig.virtual_outcome == "would_hit_sl"
+    assert sig.result_r == pytest.approx(-1.0, rel=0.05)
+
+
+def test_a_replaced_signal_past_its_grace_window_with_no_touch_is_neither_reached():
+    replaced_at = datetime.fromtimestamp(BASE_TS, tz=UTC)
+    sig = _make_signal(status="replaced", replaced_at=replaced_at)
+    _target(sig, 1, 1.0515)
+    _candle(0, o=1.0500, h=1.0502, low=1.0499, c=1.0501)  # triggers entry, no TP/SL touch
+    set_setting("sig_post_lifecycle_tracking_hours", 1.0)
+    later = replaced_at + timedelta(hours=2)
+    resolve_signal_outcomes(now=later)
+    sig.refresh_from_db()
+    assert sig.status == "replaced"
+    assert sig.virtual_outcome == "neither_reached"
+    assert sig.entry_triggered_at is not None
+    assert sig.result_r is None
+
+
+def test_an_expired_signal_past_its_grace_window_with_no_entry_trigger_is_entry_never_reached():
+    expired_at = datetime.fromtimestamp(BASE_TS, tz=UTC)
+    sig = _make_signal(status="expired", expired_at=expired_at)
+    _target(sig, 1, 1.0515)
+    _candle(0, o=1.0700, h=1.0720, low=1.0695, c=1.0710)  # never revisits entry
+    set_setting("sig_post_lifecycle_tracking_hours", 1.0)
+    later = expired_at + timedelta(hours=2)
+    resolve_signal_outcomes(now=later)
+    sig.refresh_from_db()
+    assert sig.status == "expired"
+    assert sig.virtual_outcome == "entry_never_reached"
+    assert sig.entry_triggered_at is None
+
+
 def test_resolve_signal_outcomes_ignores_terminal_statuses():
     sig = _make_signal(status="cancelled")
     _target(sig, 1, 1.0515)

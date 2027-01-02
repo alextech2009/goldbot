@@ -15,7 +15,12 @@ def expire_stale_signals(now=None):
     count = 0
     for sig in stale:
         sig.status = "expired"
-        sig.save(update_fields=["status"])
+        # Never-overwrite-signals feature, point 1: `expired_at`, never
+        # `resolved_at` — this row keeps being virtually tracked for
+        # signals.outcome's post-lifecycle grace window; `resolved_at`
+        # means "a real outcome is known," which isn't true yet.
+        sig.expired_at = now
+        sig.save(update_fields=["status", "expired_at"])
         SignalEvent.objects.create(signal=sig, event_type="expired", detail="Expired without being acted on.")
         notify_signal_event("expired", f"{sig.symbol} signal expired without being acted on.", symbol=sig.symbol)
         count += 1

@@ -25,6 +25,24 @@ STATUS_CHOICES = [
     # one and archives the old one under this status, same spirit as
     # expired/cancelled.
     ("replaced_stale", "Replaced (stale)"),
+    # Never-overwrite-signals feature, point 2/5: Generate/Refresh
+    # archiving a conflicting signal of the user's own, to make way for
+    # a fresh one — see signals.pipeline.publish_signal_from_pipeline.
+    ("replaced", "Replaced"),
+]
+
+# Never-overwrite-signals feature, point 1: what the candle simulator
+# (signals.outcome.resolve_signal_outcomes) eventually decides a
+# not-taken signal's fate was, independent of `status` — which, once a
+# signal leaves the live lifecycle (replaced/replaced_stale/expired),
+# is never touched again. Blank means "not decided yet" (still live, or
+# still within its post-lifecycle grace window).
+VIRTUAL_OUTCOME_CHOICES = [
+    ("would_hit_tp", "Would have hit TP"),
+    ("would_hit_sl", "Would have hit SL"),
+    ("entry_never_reached", "Entry never reached"),
+    ("neither_reached", "Neither reached"),
+    ("ambiguous", "Ambiguous"),
 ]
 
 RISK_STATUS_CHOICES = [("GREEN", "Green"), ("AMBER", "Amber"), ("RED", "Red")]
@@ -118,6 +136,16 @@ class Signal(models.Model):
     result_usd = models.FloatField(null=True, blank=True)
     max_favorable_price = models.FloatField(null=True, blank=True)
     max_adverse_price = models.FloatField(null=True, blank=True)
+    # Never-overwrite-signals feature, point 1: set the moment this
+    # signal is archived (Generate/Refresh's replace, or aging out
+    # unresolved) — kept separate from `resolved_at`, which a
+    # replaced/expired signal never gets at that moment; tracking
+    # continues for `sig_post_lifecycle_tracking_hours` after whichever
+    # of these is set (see signals.outcome._grace_deadline).
+    replaced_at = models.DateTimeField(null=True, blank=True)
+    expired_at = models.DateTimeField(null=True, blank=True)
+    virtual_outcome = models.CharField(max_length=20, choices=VIRTUAL_OUTCOME_CHOICES, blank=True, default="")
+    virtual_outcome_resolved_at = models.DateTimeField(null=True, blank=True)
     # Never-overwrite-signals feature, point 3: True while this signal is
     # backed by a not-yet-filled limit order (see core.models.PendingOrder.
     # signal) — excludes it from signals.outcome.resolve_signal_outcomes

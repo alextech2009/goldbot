@@ -579,14 +579,11 @@ def test_fr_risk_20_fails_when_live_trading_disabled():
     assert not result.passed
 
 
-def test_fr_risk_20_fails_with_too_few_demo_trades():
-    ctx = make_context(live_trading_enabled=True, demo_trades_completed=5)
-    result = engine.check_risk_20_demo_lock(make_request(is_live_account=True), ctx)
-    assert not result.passed
-
-
-def test_fr_risk_20_passes_when_enabled_and_demo_requirement_met():
-    ctx = make_context(live_trading_enabled=True, demo_trades_completed=20)
+def test_fr_risk_20_passes_when_enabled_even_with_few_demo_trades():
+    # message-2 amendment: the "N demo trades completed" requirement no
+    # longer blocks anything here — it's shown as a warning on the
+    # Settings page's one-time "Enable live trading" dialog instead.
+    ctx = make_context(live_trading_enabled=True, demo_trades_completed=0)
     result = engine.check_risk_20_demo_lock(make_request(is_live_account=True), ctx)
     assert result.passed
 
@@ -650,6 +647,44 @@ def test_evaluate_trade_still_enforces_tighten_only_on_an_edit():
     result = engine.evaluate_trade(request, ctx)
     assert not result.passed
     assert any(r.rule_id == "FR-RISK-02" for r in result.rejections)
+
+
+# --- message-2 amendment: warnings, not blocks, for a manual trade ----------------
+
+def test_automatic_trade_is_still_blocked_by_every_failing_rule():
+    ctx = make_context(kill_switch_locked=True)  # FR-RISK-09, not in HARD_BLOCK_FOR_MANUAL_RULES
+    result = engine.evaluate_trade(make_request(is_manual=False), ctx)
+    assert not result.passed
+    assert any(r.rule_id == "FR-RISK-09" for r in result.blocking_rejections)
+    assert result.warnings == []  # no override path for automatic trading
+
+
+def test_manual_trade_is_only_blocked_by_the_hard_block_rules():
+    ctx = make_context(kill_switch_locked=True)  # FR-RISK-09 fails, but isn't a hard block for manual
+    result = engine.evaluate_trade(make_request(is_manual=True), ctx)
+    assert result.passed  # not blocked
+    assert result.blocking_rejections == []
+    assert any(r.rule_id == "FR-RISK-09" for r in result.warnings)
+
+
+def test_manual_trade_is_still_blocked_by_no_stop_loss():
+    result = engine.evaluate_trade(make_request(is_manual=True, sl_price=None), make_context())
+    assert not result.passed
+    assert any(r.rule_id == "FR-RISK-01" for r in result.blocking_rejections)
+
+
+def test_manual_trade_is_still_blocked_by_not_enough_margin():
+    ctx = make_context(margin_free=0.01, required_margin=500.0)
+    result = engine.evaluate_trade(make_request(is_manual=True), ctx)
+    assert not result.passed
+    assert any(r.rule_id == "FR-RISK-13" for r in result.blocking_rejections)
+
+
+def test_manual_trade_is_still_blocked_when_live_trading_is_not_enabled():
+    ctx = make_context(live_trading_enabled=False)
+    result = engine.evaluate_trade(make_request(is_manual=True, is_live_account=True), ctx)
+    assert not result.passed
+    assert any(r.rule_id == "FR-RISK-20" for r in result.blocking_rejections)
 
 
 def test_fr_risk_22_goals_never_appear_in_risk_data_structures():

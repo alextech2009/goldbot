@@ -99,17 +99,52 @@ class RuleResult:
     message: str
 
 
+# message-2 amendment ("no demo vs live, warnings not blocks"): for a
+# MANUAL trade, only these can actually still block the order. FR-RISK-01/
+# 13 are money-safety facts the broker would reject anyway (no stop loss,
+# not enough margin); FR-RISK-20 isn't a per-trade risk judgement at all —
+# it's the one-time "Enable live trading" switch, which stays a hard gate
+# for manual and automatic trades alike (turning it on is already the
+# user's own deliberate confirmation, so there's no separate override for
+# it). Every other rule becomes a `warning` for a manual trade — shown
+# with its exact numbers, placed anyway only once the user types "I
+# ACCEPT". Automatic trading is untouched: every rule still blocks it,
+# exactly as before this amendment.
+HARD_BLOCK_FOR_MANUAL_RULES = frozenset({"FR-RISK-01", "FR-RISK-13", "FR-RISK-20"})
+
+
 @dataclass
 class RiskCheckResult:
     checks: list
-
-    @property
-    def passed(self) -> bool:
-        return all(check.passed for check in self.checks)
+    is_manual: bool = False
 
     @property
     def rejections(self) -> list:
         return [check for check in self.checks if not check.passed]
+
+    @property
+    def blocking_rejections(self) -> list:
+        """What actually stops the order. For an automatic trade this is
+        every failing rule, same as `rejections` — unchanged from before
+        the message-2 amendment. For a manual trade, only
+        HARD_BLOCK_FOR_MANUAL_RULES can appear here.
+        """
+        if not self.is_manual:
+            return self.rejections
+        return [c for c in self.rejections if c.rule_id in HARD_BLOCK_FOR_MANUAL_RULES]
+
+    @property
+    def warnings(self) -> list:
+        """Failing rules that don't block a manual trade outright. Always
+        empty for an automatic trade, which has no override path at all.
+        """
+        if not self.is_manual:
+            return []
+        return [c for c in self.rejections if c.rule_id not in HARD_BLOCK_FOR_MANUAL_RULES]
+
+    @property
+    def passed(self) -> bool:
+        return not self.blocking_rejections
 
 
 # ---------------------------------------------------------------------------
@@ -514,21 +549,18 @@ def check_risk_18_ai_confidence(request: TradeRequest, ctx: RiskContext) -> Rule
 
 
 def check_risk_20_demo_lock(request: TradeRequest, ctx: RiskContext) -> RuleResult:
-    """FR-RISK-20: live trading stays locked until explicitly enabled and
-    until a minimum number of demo trades has been completed.
+    """FR-RISK-20: live trading stays locked until explicitly enabled in
+    Settings. (message-2 amendment: the "N demo trades completed" half of
+    this used to block live trades too; it no longer blocks anything —
+    it's shown as a warning in the Settings page's one-time "Enable live
+    trading" dialog instead, since flipping that switch on at all is
+    already the user's own deliberate, password + typed confirmation.)
     """
     if not request.is_live_account:
         return RuleResult("FR-RISK-20", True, "Demo account — the live-trading gate doesn't apply.")
     if not ctx.live_trading_enabled:
         return RuleResult("FR-RISK-20", False, "Live trading is not enabled in Settings.")
-
-    min_demo_trades = ctx.settings.get("min_demo_trades_for_live", 20)
-    if ctx.demo_trades_completed >= min_demo_trades:
-        return RuleResult("FR-RISK-20", True, "Live trading is enabled and the demo-trade requirement is met.")
-    return RuleResult(
-        "FR-RISK-20", False,
-        f"Only {ctx.demo_trades_completed} of {min_demo_trades} required demo trades completed.",
-    )
+    return RuleResult("FR-RISK-20", True, "Live trading is enabled.")
 
 
 def check_risk_21_max_trades_per_day(request: TradeRequest, ctx: RiskContext) -> RuleResult:
@@ -623,4 +655,4 @@ def evaluate_trade(request: TradeRequest, ctx: RiskContext) -> RiskCheckResult:
             results.append(RuleResult(rule_id, True, "SL/TP edit — this limit only applies to new trades."))
         else:
             results.append(check(request, ctx))
-    return RiskCheckResult(checks=results)
+    return RiskCheckResult(checks=results, is_manual=request.is_manual)

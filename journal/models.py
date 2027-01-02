@@ -48,6 +48,12 @@ class Trade(models.Model):
     # the always-show-signal card, blank otherwise (the bot's own trades
     # included). Used later for the win-rate-by-source breakdown.
     source = models.CharField(max_length=25, blank=True, default="")
+    # message-2 amendment: which risk-rule/strategy-check warning(s), if
+    # any, were live and accepted at the moment this manual trade was
+    # placed — "FR-RISK-09: ..." style, one per line. Free text, so kept
+    # on its own field rather than crammed into the 25-char `source`.
+    # Blank whenever `source` isn't "manual_override".
+    override_reason = models.TextField(blank=True, default="")
 
     class Meta:
         ordering = ["-opened_at"]

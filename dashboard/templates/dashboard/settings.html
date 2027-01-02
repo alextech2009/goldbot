@@ -234,12 +234,20 @@
       <h2 style="margin-top:0;">Live trading</h2>
       <p class="text-muted" style="font-size:0.85rem;">
         Currently: <strong class="{% if live_trading_enabled %}text-green{% else %}text-red{% endif %}">{{ live_trading_enabled|yesno:"Enabled,Disabled" }}</strong>.
-        Requires {{ 20 }}+ completed demo trades (FR-RISK-20) and your password to change.
+        Your password, and typing "I ACCEPT", are both required to turn this on.
       </p>
+      {% if not live_trading_enabled %}
+        <p class="text-amber" style="font-size:0.85rem;">
+          ⚠ You've completed {{ demo_trades_completed }} demo trade{{ demo_trades_completed|pluralize }}
+          ({{ min_demo_trades_for_live }} is the usual amount to be confident first) — this is a warning,
+          not a block: turning live trading on is itself your confirmation.
+        </p>
+      {% endif %}
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="action" value="toggle_live">
         <div class="field-group"><label><input type="checkbox" name="live_trading_enabled" {% if live_trading_enabled %}checked{% endif %}> Enable live trading</label></div>
+        <div class="field-group"><label>Type "I ACCEPT" (only needed to turn it on)</label><input type="text" name="live_confirm" style="width:100%;padding:8px;"></div>
         <div class="field-group"><label>Your password, to confirm</label><input type="password" name="confirm_password" style="width:100%;padding:8px;"></div>
         <button type="submit" class="btn btn-danger">Update live trading</button>
       </form>

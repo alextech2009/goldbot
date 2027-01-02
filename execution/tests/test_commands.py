@@ -6,7 +6,7 @@ import pytest
 from django.utils import timezone
 
 from core.models import Command
-from core.settings_store import get_setting, set_setting
+from core.settings_store import get_setting
 from execution.commands import process_pending_commands
 from execution.tests.test_pipeline import BiggerBalanceClient, seed_analysis_cache
 from journal.models import Trade
@@ -239,8 +239,7 @@ def test_take_signal_command_opens_a_trade_and_links_it():
 
 def test_take_signal_command_with_a_red_signal_marks_done_with_a_reason():
     client = connected_client_with_a_real_balance()
-    set_setting("risk_kill_switch_locked", True)
-    sig = published_signal(client)
+    sig = published_signal(client, margin_free=0.01)  # FR-RISK-13: still a hard block
     assert sig.risk_status == "RED"
     command = Command.objects.create(action="take_signal", signal=sig)
 

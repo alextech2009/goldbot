@@ -207,16 +207,32 @@ class SettingsViewTests(TestCase):
 
     def test_toggle_live_requires_password_confirmation(self):
         self.client.post(reverse("dashboard:settings"), {
-            "action": "toggle_live", "live_trading_enabled": "on",
+            "action": "toggle_live", "live_trading_enabled": "on", "live_confirm": "I ACCEPT",
         })
         self.assertFalse(get_setting("live_trading_enabled"))
 
         self.client.post(reverse("dashboard:settings"), {
-            "action": "toggle_live", "live_trading_enabled": "on",
+            "action": "toggle_live", "live_trading_enabled": "on", "live_confirm": "I ACCEPT",
             "confirm_password": "correct-horse-battery",
         })
         self.assertTrue(get_setting("live_trading_enabled"))
         self.assertTrue(AuditLog.objects.filter(action="live_trading_changed").exists())
+
+    def test_toggle_live_on_requires_typed_confirmation(self):
+        # message-2 amendment: turning live trading ON also needs "I
+        # ACCEPT" typed — the password alone isn't enough any more.
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "toggle_live", "live_trading_enabled": "on",
+            "confirm_password": "correct-horse-battery",
+        })
+        self.assertFalse(get_setting("live_trading_enabled"))
+
+    def test_toggle_live_off_does_not_need_typed_confirmation(self):
+        set_setting("live_trading_enabled", True, user=self.user)
+        self.client.post(reverse("dashboard:settings"), {
+            "action": "toggle_live", "confirm_password": "correct-horse-battery",
+        })
+        self.assertFalse(get_setting("live_trading_enabled"))
 
     def test_reset_kill_switch_requires_password_confirmation(self):
         set_setting("risk_kill_switch_locked", True, user=self.user)

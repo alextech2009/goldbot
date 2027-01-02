@@ -194,19 +194,14 @@ def publish_signal_from_pipeline(
         if canonical else None
     )
 
-    # Multi-instrument addon: a real trade that would push total open risk
-    # past the global cap (RISK-MULTI-01) is hard-rejected — but a Signal
-    # is only ever a suggestion, not a placed order, so when that's the
-    # *only* failing rule it's softened to AMBER instead of RED, same as
-    # every other "passes every rule but still needs a second look" case.
+    # Multi-instrument addon: a real AUTOMATIC trade that would push total
+    # open risk past the global cap (RISK-MULTI-01) is hard-rejected —
+    # but `analyze_trade` always evaluates as a manual trade here (message-
+    # 2 amendment: RISK-MULTI-01 isn't in HARD_BLOCK_FOR_MANUAL_RULES), so
+    # it already comes back AMBER, not RED, whenever that's the only
+    # failing rule — a Signal is only ever a suggestion, not a placed
+    # order, so that's exactly right without any extra softening here.
     verdict_base, verdict_reason_base = result.verdict, result.verdict_reason
-    failing_rules = [c.rule_id for c in result.risk_checks if not c.passed]
-    if verdict_base == "RED" and failing_rules == ["RISK-MULTI-01"]:
-        verdict_base = "AMBER"
-        verdict_reason_base = (
-            "Passes every risk rule except the global open-risk cap across all "
-            "symbols — needs an extra confirmation before it can be taken as a real trade."
-        )
 
     # SIG-15: combined risk across all active signals can soften a clean
     # verdict to AMBER, but never overrides an individual RED.

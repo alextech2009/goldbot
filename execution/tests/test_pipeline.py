@@ -116,7 +116,7 @@ def seed_scaled_atr_candles(symbol, price, candle_range, timeframe="M15", count=
     CandleBar.objects.bulk_create(rows)
 
 
-def seed_analysis_cache(symbol="EURUSDm"):
+def seed_analysis_cache(symbol="EURUSDm", margin_free=1000.0):
     """SIG-10/11/12's risk-status preview (analysis.trade_impact.analyze_trade,
     called from signals.pipeline) needs this cached data to be available at
     all — without it, publish_signal_from_pipeline skips cleanly rather
@@ -125,7 +125,7 @@ def seed_analysis_cache(symbol="EURUSDm"):
     AccountSnapshot.objects.update_or_create(
         pk=1, defaults={
             "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
-            "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
+            "margin_used": 0.0, "margin_free": margin_free, "margin_level_pct": 0.0, "leverage": 100,
         },
     )
     SymbolSpec.objects.update_or_create(
@@ -508,12 +508,32 @@ def test_manual_trade_tags_the_trade_as_mock_when_the_real_simulator_is_used():
 
 
 def test_manual_trade_still_goes_through_the_risk_engine():
+    # FR-RISK-13 (margin) is one of the few rules still a hard block for
+    # a manual trade (message-2 amendment) — most others (e.g. the kill
+    # switch) are warnings now, see test_manual_trade_places_past_a_risk_
+    # warning_and_tags_it_as_an_override below.
+    client = connected_client()
+    seed_small_atr_candles()
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=True,
+        margin=0.0, margin_free=0.01, margin_level=0.0,
+    )
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
+    assert trade is None
+    assert Signal.objects.filter(reason__icontains="REJECTED").exists()
+
+
+def test_manual_trade_places_past_a_risk_warning_and_tags_it_as_an_override():
+    # message-2 amendment: a non-hard-blocking risk-rule failure (the
+    # kill switch here) doesn't stop a manual trade — it places, tagged
+    # "manual_override" with the warning recorded for the report card.
     client = connected_client()
     seed_small_atr_candles()
     set_setting("risk_kill_switch_locked", True)
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
-    assert trade is None
-    assert Signal.objects.filter(reason__icontains="REJECTED").exists()
+    assert trade is not None
+    assert trade.source == "manual_override"
+    assert "FR-RISK-09" in trade.override_reason
 
 
 def test_manual_trade_with_no_atr_history_logs_and_skips():
@@ -526,7 +546,10 @@ def test_manual_trade_with_no_atr_history_logs_and_skips():
 def test_manual_trade_rejection_logs_a_strategy_breakdown_for_both_sides():
     client = connected_client()
     seed_small_atr_candles()
-    set_setting("risk_kill_switch_locked", True)
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=True,
+        margin=0.0, margin_free=0.01, margin_level=0.0,
+    )
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is None
     logged = Signal.objects.get(reason__icontains="REJECTED")
@@ -661,8 +684,7 @@ def test_generate_manual_signal_with_no_atr_history_logs_and_skips():
 def test_generate_manual_signal_still_goes_through_the_risk_status():
     client = connected_client()
     seed_small_atr_candles()
-    seed_analysis_cache()
-    set_setting("risk_kill_switch_locked", True)
+    seed_analysis_cache(margin_free=0.01)  # FR-RISK-13: still a hard block
 
     created = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
 
@@ -730,7 +752,10 @@ def test_news_ai_inputs_ignores_a_stale_trade_plan():
     assert (bias, confidence, provider) == (None, None, "")
 
 
-def test_news_blackout_rejects_a_manual_trade_via_fr_risk_15():
+def test_news_blackout_only_warns_a_manual_trade_via_fr_risk_15():
+    # message-2 amendment: FR-RISK-15 isn't a hard block for a manual
+    # trade any more — it's a warning, and the trade still places,
+    # tagged as an override with the warning recorded.
     client = connected_client()
     seed_small_atr_candles()
     CalendarEvent.objects.create(
@@ -738,8 +763,9 @@ def test_news_blackout_rejects_a_manual_trade_via_fr_risk_15():
         currency="USD", title="FOMC rate decision", impact="high",
     )
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
-    assert trade is None
-    assert Signal.objects.filter(reason__icontains="FR-RISK-15").exists()
+    assert trade is not None
+    assert trade.source == "manual_override"
+    assert "FR-RISK-15" in trade.override_reason
 
 
 # --- process_test_order_runs() — message-1 item 10 --------------------------
@@ -783,19 +809,40 @@ def test_test_order_is_not_closed_before_its_delay_elapses():
     assert run.closed_at is None
 
 
-def test_test_order_refuses_a_live_account():
+def test_test_order_refuses_an_unconfirmed_live_account():
     client = MockMT5Client()
     client.connect(login=1, password="x", server="demo")
     client.account_info = lambda: MT5AccountInfo(
         login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=False,
     )
-    run = OrderTestRun.objects.create(symbol="EURUSDm")
+    run = OrderTestRun.objects.create(symbol="EURUSDm")  # live_confirmed defaults to False
 
     process_test_order_runs(client, now=timezone.now())
     run.refresh_from_db()
     assert run.status == "blocked"
     assert run.ticket is None
-    assert run.steps == [{"label": "Account", "ok": False, "detail": "Refused — login 1 is a LIVE account. Test orders only run on demo."}]
+    assert len(run.steps) == 1
+    assert run.steps[0]["ok"] is False
+    assert "wasn't confirmed" in run.steps[0]["detail"]
+
+
+def test_test_order_runs_on_a_confirmed_live_account():
+    # message-2 amendment: a live account is now allowed too, once the
+    # dashboard's own typed "I ACCEPT" has already set live_confirmed.
+    client = connected_client()
+    seed_small_atr_candles()
+    set_setting("live_trading_enabled", True)  # FR-RISK-20 still gates a live trade on this
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=False,
+        margin=0.0, margin_free=1000.0, margin_level=0.0,
+    )
+    run = OrderTestRun.objects.create(symbol="EURUSDm", live_confirmed=True)
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "placed"
+    assert run.ticket is not None
+    assert any(s["label"] == "Account" and "LIVE ACCOUNT" in s["detail"] for s in run.steps)
 
 
 def test_test_order_fails_cleanly_for_an_unknown_symbol():
@@ -820,9 +867,15 @@ def test_test_order_with_no_atr_history_fails_on_the_stop_loss_step():
 
 
 def test_test_order_reports_a_risk_engine_rejection():
+    # FR-RISK-13 (margin) is one of the few rules still a hard block for
+    # a manual trade — the test order is manual too, so a non-hard
+    # warning (e.g. the kill switch) would no longer fail it.
     client = connected_client()
     seed_small_atr_candles()
-    set_setting("risk_kill_switch_locked", True)
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=True,
+        margin=0.0, margin_free=0.01, margin_level=0.0,
+    )
     run = OrderTestRun.objects.create(symbol="EURUSDm")
 
     process_test_order_runs(client, now=timezone.now())
@@ -830,4 +883,19 @@ def test_test_order_reports_a_risk_engine_rejection():
     assert run.status == "failed"
     assert run.steps[-1]["label"] == "Risk engine"
     assert run.steps[-1]["ok"] is False
+    assert "FR-RISK-13" in run.steps[-1]["detail"]
     assert run.ticket is None
+
+
+def test_test_order_is_not_blocked_by_a_mere_risk_warning():
+    # message-2 amendment: the kill switch is a warning, not a block,
+    # for a manual trade — the test order still places.
+    client = connected_client()
+    seed_small_atr_candles()
+    set_setting("risk_kill_switch_locked", True)
+    run = OrderTestRun.objects.create(symbol="EURUSDm")
+
+    process_test_order_runs(client, now=timezone.now())
+    run.refresh_from_db()
+    assert run.status == "placed"
+    assert run.ticket is not None

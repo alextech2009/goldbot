@@ -60,11 +60,11 @@ def connected_client():
     return client
 
 
-def seed_analysis_cache(symbol="EURUSDm"):
+def seed_analysis_cache(symbol="EURUSDm", margin_free=1000.0):
     AccountSnapshot.objects.update_or_create(
         pk=1, defaults={
             "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
-            "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
+            "margin_used": 0.0, "margin_free": margin_free, "margin_level_pct": 0.0, "leverage": 100,
         },
     )
     SymbolSpec.objects.update_or_create(
@@ -306,7 +306,8 @@ def test_global_open_risk_cap_alone_downgrades_a_signal_to_amber_not_red():
     created = publish_signal_from_pipeline(client, buy_signal(), 75.0, "gemini", mode="signals_only", now=_NOW)
     assert created is not None
     assert created.risk_status == "AMBER"
-    assert "global open-risk cap" in created.risk_reason.lower()
+    assert "risk-multi-01" in created.risk_reason.lower()
+    assert "global cap" in created.risk_reason.lower()
     assert created.status == "active"
 
 

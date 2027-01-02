@@ -194,9 +194,13 @@ def _execute_signal(
     """Takes a signal that already has a direction and SL/TP and runs it
     through sizing, the risk engine, and (if approved) order_send. Shared
     by the automated pipeline and manual Buy/Sell (FR-EXEC-04) — a manual
-    trade reaches here having skipped only the strategy layers, never this:
-    FR-RISK-15 (news blackout applies to manual trades too) is enforced by
-    the risk engine regardless of `is_manual`.
+    trade reaches here having skipped only the strategy layers, never the
+    risk engine itself. Automatic trading is still blocked by every rule
+    that fails; a manual trade (message-2 amendment) is only actually
+    blocked by `risk.engine.HARD_BLOCK_FOR_MANUAL_RULES` (no valid stop
+    loss, not enough margin, live trading not enabled) — every other
+    failing rule, FR-RISK-15's news blackout included, is recorded as a
+    warning and tags the resulting Trade "manual_override" instead.
     """
     symbol = signal.symbol
     symbol_info = next(s for s in mt5_client.symbols_get() if s.name == symbol)
@@ -226,7 +230,7 @@ def _execute_signal(
     risk_result = evaluate_trade(trade_request, risk_ctx)
     record_risk_check_result(symbol, risk_result)
     if not risk_result.passed:
-        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.rejections)
+        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.blocking_rejections)
         _log_signal(
             symbol, f"REJECTED by risk engine — {reasons}", direction=signal.direction, pa_context=signal.pa_context,
             explanation=explain() if explain else None,
@@ -241,11 +245,22 @@ def _execute_signal(
         _log_signal(symbol, f"Order failed: {order_result.message}", direction=signal.direction, pa_context=signal.pa_context)
         return None
 
+    # message-2 amendment: a manual trade placed past a risk-rule warning
+    # (not blocking, but real — daily loss limit, kill switch, per-trade
+    # ceiling, etc.) is always tagged "manual_override" with the exact
+    # warning(s) recorded, regardless of what `source` the caller passed
+    # in — the dashboard's own card already required "I ACCEPT" before
+    # this point was ever reached.
+    overridden_warnings = risk_result.warnings if is_manual else []
+    if overridden_warnings:
+        source = "manual_override"
+    override_reason = "; ".join(f"{w.rule_id}: {w.message}" for w in overridden_warnings)
+
     trade = Trade.objects.create(
         ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
         open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
         initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
-        pa_context=signal.pa_context,
+        pa_context=signal.pa_context, override_reason=override_reason,
         # Data-purge item 1: the simulator is tagged even when a caller
         # already set a more specific source, so a mock-sourced override
         # is never mistaken for a real one — "mock" always wins here.
@@ -338,10 +353,13 @@ def execute_manual_trade(mt5_client, symbol: str, direction: str, *, now=None, s
     """FR-EXEC-04: a manual Buy/Sell override skips the strategy layers
     (session, regime, trend, news, entry trigger, spread) but still prices
     its SL/TP the same way (FR-STRAT-09) and still goes through sizing and
-    the full, unskippable risk engine — including FR-RISK-15's news
-    blackout, which applies to manual trades too. `source` just tags the
-    resulting Trade (message-2 item 6's "manual_override" from an AMBER
-    "Place anyway" confirm) — it never changes what gets checked.
+    the full, unskippable risk engine — every rule still runs and is still
+    recorded, but only `risk.engine.HARD_BLOCK_FOR_MANUAL_RULES` can
+    actually stop it (message-2 amendment). `source` is overridden to
+    "manual_override" automatically whenever a warning was live at
+    placement time (see `_execute_signal`); passing it explicitly only
+    matters for the AMBER "Place anyway" confirm's own EV/news reasons,
+    which don't show up as a risk-engine warning at all.
     """
     now = now or _broker_now(mt5_client, symbol)
     blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
@@ -417,13 +435,16 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
 TEST_ORDER_CLOSE_DELAY_SECONDS = 10
 
 
-def _place_test_order(mt5_client, symbol: str) -> dict:
+def _place_test_order(mt5_client, symbol: str, *, live_confirmed: bool = False) -> dict:
     """Message-1 item 10: places the smallest possible BUY with a real
     SL/TP through the exact strategy-SL/TP, risk-engine and order_send
     path a real trade uses, except sized to the broker's minimum lot
     instead of the usual risk-%% sizing — proving the mechanics work is
-    the point, not producing a realistic position size. Demo-only,
-    checked before anything else even runs. Returns
+    the point, not producing a realistic position size. Message-2
+    amendment: also runs on a live account, but only once `live_confirmed`
+    is True — the dashboard's own typed "I ACCEPT" confirmation, already
+    collected before this ever queued (dashboard.views.AccountsView.post),
+    never here. Returns
     {"steps": [{"label", "ok", "detail"}, ...], "success": bool, "ticket": int | None}
     — stops at the first failing step, since nothing past it actually happened.
     """
@@ -433,10 +454,21 @@ def _place_test_order(mt5_client, symbol: str) -> dict:
         steps.append({"label": label, "ok": ok, "detail": detail})
 
     account = mt5_client.account_info()
-    if not account.is_demo:
-        step("Account", False, f"Refused — login {account.login} is a LIVE account. Test orders only run on demo.")
+    if not account.is_demo and not live_confirmed:
+        step(
+            "Account", False,
+            f"Refused — login {account.login} is a LIVE account and this wasn't confirmed. "
+            "Type \"I ACCEPT\" on the Broker page to run a test order with real money.",
+        )
         return {"steps": steps, "success": False, "ticket": None}
-    step("Account", True, f"Demo account, login {account.login}, balance {account.balance:.2f} {account.currency}.")
+    if account.is_demo:
+        step("Account", True, f"Demo account, login {account.login}, balance {account.balance:.2f} {account.currency}.")
+    else:
+        step(
+            "Account", True,
+            f"LIVE ACCOUNT — real money. Login {account.login}, balance {account.balance:.2f} "
+            f"{account.currency}. Confirmed by the user.",
+        )
 
     try:
         symbol_info = next(s for s in mt5_client.symbols_get() if s.name == symbol)
@@ -477,7 +509,7 @@ def _place_test_order(mt5_client, symbol: str) -> dict:
     risk_result = evaluate_trade(trade_request, risk_ctx)
     record_risk_check_result(symbol, risk_result)
     if not risk_result.passed:
-        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.rejections)
+        reasons = "; ".join(f"{r.rule_id}: {r.message}" for r in risk_result.blocking_rejections)
         step("Risk engine", False, reasons)
         return {"steps": steps, "success": False, "ticket": None}
     step("Risk engine", True, "Every risk rule passed.")
@@ -520,7 +552,7 @@ def process_test_order_runs(mt5_client, *, now=None) -> None:
     now = now or timezone.now()
 
     for run in OrderTestRun.objects.filter(status="pending"):
-        report = _place_test_order(mt5_client, run.symbol)
+        report = _place_test_order(mt5_client, run.symbol, live_confirmed=run.live_confirmed)
         run.steps = report["steps"]
         if report["success"]:
             run.ticket = report["ticket"]

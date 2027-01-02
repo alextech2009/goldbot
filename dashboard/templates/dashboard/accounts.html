@@ -89,14 +89,27 @@
   </div>
 
   <div class="card" style="margin-top:16px;">
-    <h2 style="margin-top:0;">Test order (demo only)</h2>
+    <h2 style="margin-top:0;">Test order{% if not active_account_is_live %} (demo only){% endif %}</h2>
     <p class="text-muted" style="font-size:0.85rem;">
       Places the smallest possible BUY with a real stop loss and take profit, through the
       exact same risk engine and order path a real trade uses, then closes it again about
-      10 seconds later. Refuses outright on a live account. Queued here; run_bot places and
-      closes it on its own next couple of loop ticks.
+      10 seconds later. Queued here; run_bot places and closes it on its own next couple of
+      loop ticks.
     </p>
-    <form method="post" class="btn-row">
+    {% if test_order_cost_estimates %}
+      <p class="text-muted" style="font-size:0.78rem;">
+        Estimated cost (spread only, smallest lot):
+        {% for symbol, cost in test_order_cost_estimates.items %}
+          {{ symbol }} ≈ ${{ cost|floatformat:2 }}{% if not forloop.last %}, {% endif %}
+        {% endfor %}
+      </p>
+    {% endif %}
+    {% if active_account_is_live %}
+      <p class="text-red" style="font-weight:600;">
+        ⚠ LIVE ACCOUNT: real money. This places a REAL trade (smallest lot, closed after 10s).
+      </p>
+    {% endif %}
+    <form method="post" class="btn-row" style="flex-wrap:wrap;">
       {% csrf_token %}
       <input type="hidden" name="action" value="test_order">
       <select name="symbol" style="flex:1;padding:8px;">
@@ -104,7 +117,13 @@
           <option value="{{ symbol }}">{{ symbol }}</option>
         {% endfor %}
       </select>
-      <button type="submit" class="btn btn-secondary">Run test order</button>
+      {% if active_account_is_live %}
+        <input type="text" name="live_confirm" placeholder='Type &quot;I ACCEPT&quot;' required
+               style="flex:1;padding:8px;">
+      {% endif %}
+      <button type="submit" class="btn {% if active_account_is_live %}btn-danger{% else %}btn-secondary{% endif %}">
+        Run test order
+      </button>
     </form>
 
     {% if test_order_runs %}

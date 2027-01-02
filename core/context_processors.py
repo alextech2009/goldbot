@@ -9,6 +9,7 @@ from core.clock_sanity import check_clock_drift
 from core.git_info import current_git_commit
 from core.models import BotHeartbeat
 from core.settings_store import get_setting
+from execution.accounts import get_active_account
 
 
 def dashboard_globals(request):
@@ -51,4 +52,11 @@ def dashboard_globals(request):
     # page's own view instead (dashboard/views.py::OverviewView).
     context["nav_bot_online"] = bot_process.heartbeat_is_fresh()
     context["nav_bot_tracked_running"] = bot_process.is_tracked_as_running()
+
+    # Amendment: "The only difference on a live account is a clear red
+    # 'LIVE ACCOUNT: real money' banner on every page and in every
+    # confirm box." — one cheap lookup here puts it on every page at
+    # once; individual views add it to their own confirm boxes too.
+    active_account = get_active_account()
+    context["nav_live_account"] = bool(active_account and not active_account.is_demo)
     return context

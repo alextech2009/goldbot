@@ -29,16 +29,36 @@
     </p>
   {% endif %}
 
-  {% if card.risk_rejections %}
-    <p class="text-red" style="font-size:0.82rem;">
-      {{ card.risk_rejections.0.rule_id }}: {{ card.risk_rejections.0.message }}
+  {% if card.money %}
+    <p class="text-muted" style="font-size:0.8rem;margin:2px 0 6px;">
+      If SL hits: ${{ card.money.loss_at_sl_usd|floatformat:2 }} (₦{{ card.money.loss_at_sl_ngn|floatformat:0 }}, {{ card.money.loss_pct_of_balance|floatformat:1 }}% of balance) &middot;
+      If TP hits: ${{ card.money.gain_at_tp_usd|floatformat:2 }} (₦{{ card.money.gain_at_tp_ngn|floatformat:0 }}, {{ card.money.gain_pct_of_balance|floatformat:1 }}% of balance)
     </p>
   {% endif %}
 
+  {% if card.risk_rejections %}
+    <p class="text-red" style="font-size:0.82rem;font-weight:600;">
+      ⚠ Blocked — {{ card.risk_rejections.0.rule_id }}: {{ card.risk_rejections.0.message }}
+    </p>
+  {% endif %}
+
+  {% if card.warnings %}
+    <div class="text-red" style="font-size:0.82rem;margin:4px 0;">
+      {% for warning in card.warnings %}
+        <p style="margin:2px 0;">⚠ {{ warning.rule_id }}: {{ warning.message }}</p>
+      {% endfor %}
+    </div>
+  {% endif %}
+
   {% if card.direction and card.entry_price %}
+    {% if nav_live_account %}
+      <p class="text-red" style="font-size:0.78rem;font-weight:600;margin:4px 0;">
+        ⚠ LIVE ACCOUNT: this places a real order with real money.
+      </p>
+    {% endif %}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;">
       {% if card.status == "RED" %}
-        <button type="button" class="btn btn-secondary" disabled title="Fails a risk rule — can't be placed.">
+        <button type="button" class="btn btn-secondary" disabled title="Blocked — can't be placed.">
           Place trade
         </button>
       {% elif card.status == "AMBER" %}
@@ -50,7 +70,7 @@
           <input type="hidden" name="card_status" value="AMBER">
           <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
             <input type="checkbox" name="confirm_amber" value="1" required>
-            I understand this fails a strategy check
+            I ACCEPT — I've read the warning(s) above
           </label>
           <button type="submit" class="btn btn-amber">Place anyway</button>
         </form>

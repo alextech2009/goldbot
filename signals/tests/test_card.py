@@ -125,7 +125,10 @@ def test_amber_when_a_strategy_check_fails_but_risk_passes():
     assert "Almost" in result.near_miss
 
 
-def test_red_when_a_risk_rule_fails():
+def test_amber_when_a_risk_rule_only_warns():
+    # message-2 amendment: the kill switch is a warning for a manual
+    # trade, not a block — the card still offers a Place button (under
+    # "I ACCEPT"), it's just AMBER instead of hidden.
     seed_analysis_cache()
     seed_m15_candles()
     set_setting("risk_kill_switch_locked", True)
@@ -135,9 +138,28 @@ def test_red_when_a_risk_rule_fails():
         patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
     ):
         result = card.build_signal_card("EURUSDm", now=_NOW)
-    assert result.status == "RED"
+    assert result.status == "AMBER"
     assert "FR-RISK-09" in result.status_reason
-    assert any(r["rule_id"] == "FR-RISK-09" for r in result.risk_rejections)
+    assert any(w["rule_id"] == "FR-RISK-09" for w in result.warnings)
+    assert not result.risk_rejections  # not a hard block
+
+
+def test_red_when_margin_is_not_enough():
+    # FR-RISK-13 is one of the few rules still a hard block for a manual
+    # trade — the broker would reject an order it can't afford the margin
+    # for regardless.
+    seed_analysis_cache()
+    seed_m15_candles()
+    AccountSnapshot.objects.update_or_create(pk=1, defaults={"margin_free": 0.01, "margin_used": 0.0})
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.status == "RED"
+    assert "FR-RISK-13" in result.status_reason
+    assert any(r["rule_id"] == "FR-RISK-13" for r in result.risk_rejections)
 
 
 def test_waits_when_sl_cannot_be_sized():

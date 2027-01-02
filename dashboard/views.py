@@ -68,11 +68,12 @@ from core.settings_store import get_setting, set_setting
 from core.telegram import send_telegram_message
 from core.update_check import check_for_updates
 from dashboard.reauth import password_confirmed
-from execution.accounts import set_account_password
+from execution.accounts import get_active_account, set_account_password
 from execution.news_exit import news_exit_savings_stats
 from execution.sizing import calculate_volume
 from journal.analytics import per_symbol_summary, today_pnl_by_symbol, trade_csv_rows, trade_summary
 from journal.models import Trade
+from journal.stats import demo_trades_completed_count
 from marketdata.indicators import atr
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.eabridge.ea_install import install_ea
@@ -795,11 +796,24 @@ class AccountsView(LoginRequiredMixin, View):
     template_name = "dashboard/accounts.html"
 
     def get(self, request):
+        active_account = get_active_account()
+        test_order_cost_estimates = {}
+        for symbol in get_setting("active_symbols"):
+            tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
+            spec = SymbolSpec.objects.filter(symbol=symbol).first()
+            if tick is not None and spec is not None:
+                test_order_cost_estimates[symbol] = (tick.ask - tick.bid) * spec.volume_min * spec.contract_size
+
         context = {
             "accounts": BrokerAccount.objects.all(),
             "recent_commands": Command.objects.filter(action__in=["test_account", "switch_account"])[:10],
             "active_symbols": get_setting("active_symbols"),
             "test_order_runs": OrderTestRun.objects.all()[:10],
+            # message-2 amendment: the test order now also runs on a live
+            # account, behind a typed confirmation + this estimated cost
+            # (spread only — the smallest lot is closed ~10s later).
+            "active_account_is_live": active_account is not None and not active_account.is_demo,
+            "test_order_cost_estimates": test_order_cost_estimates,
         }
         return render(request, self.template_name, context)
 
@@ -853,8 +867,20 @@ class AccountsView(LoginRequiredMixin, View):
             if not symbol:
                 messages.error(request, "Pick a symbol to test.")
             else:
-                OrderTestRun.objects.create(created_by=request.user, symbol=symbol)
-                messages.success(request, f"Queued a test order for {symbol} (demo only) — results below shortly.")
+                active_account = get_active_account()
+                is_live = active_account is not None and not active_account.is_demo
+                if is_live and request.POST.get("live_confirm", "").strip().upper() != "I ACCEPT":
+                    messages.error(
+                        request,
+                        'This account is LIVE — type "I ACCEPT" to run a test order with real money.',
+                    )
+                    return redirect(reverse("dashboard:accounts"))
+                OrderTestRun.objects.create(created_by=request.user, symbol=symbol, live_confirmed=is_live)
+                messages.success(
+                    request,
+                    f"Queued a test order for {symbol} "
+                    f"({'LIVE — real money' if is_live else 'demo only'}) — results below shortly.",
+                )
         else:
             messages.error(request, "Unknown action.")
 
@@ -1010,6 +1036,11 @@ class SettingsView(LoginRequiredMixin, View):
             "grouped_by_tab": self._grouped_by_tab(groups),
             "values": {f.key: get_setting(f.key) for f in (field for group in groups for field in group.fields)},
             "live_trading_enabled": get_setting("live_trading_enabled"),
+            # message-2 amendment: the "N demo trades completed" number no
+            # longer blocks any trade — it's shown here, once, as a
+            # warning on the one-time enable-live-trading dialog instead.
+            "demo_trades_completed": demo_trades_completed_count(),
+            "min_demo_trades_for_live": get_setting("risk_min_demo_trades_for_live"),
             "kill_switch_locked": get_setting("risk_kill_switch_locked"),
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
             "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
@@ -1161,6 +1192,13 @@ class SettingsView(LoginRequiredMixin, View):
                 messages.error(request, "Enter your password to change live trading.")
                 return redirect(reverse("dashboard:settings"))
             enable = request.POST.get("live_trading_enabled") == "on"
+            # message-2 amendment: turning live trading ON is the one
+            # deliberate, typed confirmation that replaces the old
+            # per-trade "N demo trades completed" block — turning it off
+            # needs no extra typing, there's nothing risky about that.
+            if enable and request.POST.get("live_confirm", "").strip().upper() != "I ACCEPT":
+                messages.error(request, 'Type "I ACCEPT" to turn on live trading — it trades real money.')
+                return redirect(reverse("dashboard:settings"))
             set_setting("live_trading_enabled", enable, user=request.user)
             AuditLog.objects.create(user=request.user, action="live_trading_changed", detail=f"enabled={enable}")
             messages.success(request, "Live trading enabled." if enable else "Live trading disabled.")

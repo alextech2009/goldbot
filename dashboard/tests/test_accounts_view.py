@@ -82,6 +82,21 @@ class AccountsViewTests(TestCase):
         self.assertRedirects(response, reverse("dashboard:accounts"))
         self.assertFalse(OrderTestRun.objects.exists())
 
+    def test_test_order_on_a_live_account_requires_typed_confirmation(self):
+        BrokerAccount.objects.create(nickname="Live", login=1, server="S", is_demo=False, is_active=True)
+
+        response = self.client.post(reverse("dashboard:accounts"), {
+            "action": "test_order", "symbol": "BTCUSDm",
+        })
+        self.assertRedirects(response, reverse("dashboard:accounts"))
+        self.assertFalse(OrderTestRun.objects.exists())
+
+        self.client.post(reverse("dashboard:accounts"), {
+            "action": "test_order", "symbol": "BTCUSDm", "live_confirm": "I ACCEPT",
+        })
+        run = OrderTestRun.objects.get(symbol="BTCUSDm")
+        self.assertTrue(run.live_confirmed)
+
     def test_test_order_runs_and_active_symbols_are_shown_on_the_page(self):
         OrderTestRun.objects.create(
             symbol="BTCUSDm", status="closed",

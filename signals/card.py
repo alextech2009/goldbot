@@ -4,12 +4,17 @@ EV, and its own GREEN/AMBER/RED/WAIT status — built from cached data
 alone and shown even when nothing would actually publish or place.
 
 This status is deliberately a *separate* field from `analysis.verdict`'s
-(already live, used by the Signals feature's own Stats/Rejected tabs,
-and meaning something different — EV/news-based, not strategy-based).
-Here:
-  GREEN  — passes every strategy check AND the risk engine.
-  AMBER  — passes the risk engine, but a strategy check fails.
-  RED    — fails a risk rule (shown with that rule's id + its own reason).
+(already live, used by the Signals feature's own Stats/Rejected tabs) —
+since the message-2 amendment, the two now agree on what RED means
+(only risk.engine.HARD_BLOCK_FOR_MANUAL_RULES can cause it), but this
+one also folds in the strategy checklist, which `analysis.verdict`
+knows nothing about. Here:
+  GREEN  — nothing blocks it and no strategy check or risk rule warns.
+  AMBER  — nothing blocks it, but a strategy check fails and/or a risk
+           rule (other than the hard-block ones) warns — needs "I
+           ACCEPT" before Place actually sends the order.
+  RED    — fails a rule in HARD_BLOCK_FOR_MANUAL_RULES: no valid stop
+           loss, not enough margin, or live trading isn't enabled.
   WAIT   — no side has a real direction yet (no trend, no AI opinion),
            or there isn't enough cached history to size a stop or a lot.
 
@@ -32,6 +37,7 @@ from marketdata.models import CandleBar, SymbolSpec
 from news.scoring import compute_news_score
 from news.symbols import canonical_symbol
 from priceaction.models import PriceActionSnapshot
+from risk.engine import HARD_BLOCK_FOR_MANUAL_RULES
 from signals.history_score import adx_band, maths_score, session_label
 from signals.scoring import overall_score
 from signals.stats import _confidence_band_label
@@ -66,7 +72,17 @@ class SignalCard:
     checklist: list = field(default_factory=list)
     near_miss: str | None = None
     ev_usd: float | None = None
+    # message-2 amendment: "what it costs if the stop hits and what it
+    # gains at each target, in $, ₦ and % of balance" — analysis.money_view
+    # already computes every one of these fields; analyze_trade's
+    # .money dict is passed through unchanged (empty dict when impact
+    # isn't available, e.g. WAIT).
+    money: dict = field(default_factory=dict)
     risk_rejections: list = field(default_factory=list)
+    # message-2 amendment: every non-blocking concern (a risk-rule warning
+    # or a failed strategy check) — shown in red, needing "I ACCEPT"
+    # before an AMBER card's Place button actually places the trade.
+    warnings: list = field(default_factory=list)
     ai_score_pct: float | None = None
     maths_score_pct: float | None = None
     checklist_score_pct: float | None = None
@@ -231,19 +247,28 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         symbol=symbol, direction=direction, entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume,
         news_blackout_active=ctx.news_blackout_active, now=now,
     )
+    # message-2 amendment: for a manual trade (what this card always
+    # previews — analyze_trade/preview_risk_check always evaluate with
+    # is_manual=True) only HARD_BLOCK_FOR_MANUAL_RULES can actually block
+    # placing it; everything else here — a non-hard risk-rule failure or
+    # a failed strategy check — is a warning shown with its exact
+    # numbers, needing "I ACCEPT" (trade.html) rather than hiding the
+    # trade outright.
     risk_rejections = (
         [{"rule_id": c.rule_id, "message": c.message} for c in impact.risk_checks if not c.passed]
         if impact.available else []
     )
-    strategy_passed = all(c.passed for c in checklist)
+    hard_rejections = [r for r in risk_rejections if r["rule_id"] in HARD_BLOCK_FOR_MANUAL_RULES]
+    risk_warnings = [r for r in risk_rejections if r["rule_id"] not in HARD_BLOCK_FOR_MANUAL_RULES]
+    strategy_warnings = [{"rule_id": c.rule_id, "message": f"{c.label}: {c.reason}"} for c in checklist if not c.passed]
+    warnings = risk_warnings + strategy_warnings
 
-    if risk_rejections:
+    if hard_rejections:
         status = "RED"
-        status_reason = f"{risk_rejections[0]['rule_id']}: {risk_rejections[0]['message']}"
-    elif not strategy_passed:
+        status_reason = f"{hard_rejections[0]['rule_id']}: {hard_rejections[0]['message']}"
+    elif warnings:
         status = "AMBER"
-        failing = next(c for c in checklist if not c.passed)
-        status_reason = f"{failing.label}: {failing.reason}"
+        status_reason = f"{warnings[0]['rule_id']}: {warnings[0]['message']}"
     else:
         status = "GREEN"
         status_reason = "Passes every strategy check and the risk engine."
@@ -290,7 +315,9 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         symbol=symbol, direction=direction, status=status, status_reason=status_reason,
         entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume, r_multiple=r_multiple,
         checklist=checklist_dicts, near_miss=near_miss,
-        ev_usd=impact.ev.get("ev_per_trade_usd") if impact.available else None, risk_rejections=risk_rejections,
+        ev_usd=impact.ev.get("ev_per_trade_usd") if impact.available else None,
+        money=impact.money if impact.available else {}, risk_rejections=hard_rejections,
+        warnings=warnings,
         ai_score_pct=confidence, maths_score_pct=maths_pct, checklist_score_pct=checklist_pct,
         news_score_pct=news_pct, overall_score_pct=overall_pct,
         ai_risk_view_text=ai_risk_view_text, ai_risk_view_age_minutes=ai_risk_view_age_minutes,

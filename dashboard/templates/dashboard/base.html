@@ -90,6 +90,11 @@
         {% endif %}
         <button id="theme-toggle" class="theme-toggle">Light mode</button>
       </div>
+      {% if nav_live_account %}
+        <div class="card" style="background:#3a0d0d;border:2px solid #ff4d4d;color:#ff9b9b;font-weight:700;text-align:center;">
+          ⚠ LIVE ACCOUNT: real money &mdash; every trade here uses your real broker balance.
+        </div>
+      {% endif %}
       {% if messages %}
         <ul class="messages">
           {% for message in messages %}

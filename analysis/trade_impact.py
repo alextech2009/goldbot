@@ -35,6 +35,7 @@ class TradeImpactResult:
     news: dict = field(default_factory=dict)
     human: dict = field(default_factory=dict)
     risk_checks: list = field(default_factory=list)
+    risk_warnings: list = field(default_factory=list)
     verdict: str = ""
     verdict_reason: str = ""
 
@@ -96,16 +97,21 @@ def analyze_trade(*, symbol: str, direction: str, entry_price: float, sl_price: 
     if risk_result is None:
         risk_passed = True
         risk_checks = []
+        risk_warnings = []
         verdict_note = " (not enough cached account data to verify every risk rule yet)"
     else:
         risk_passed = risk_result.passed
         risk_checks = risk_result.checks
+        risk_warnings = risk_result.warnings
         verdict_note = ""
 
-    verdict_result = compute_verdict(risk_passed=risk_passed, ev_usd=ev["ev_per_trade_usd"], news_agreement=news["agreement"])
+    verdict_result = compute_verdict(
+        risk_passed=risk_passed, risk_warnings=risk_warnings,
+        ev_usd=ev["ev_per_trade_usd"], news_agreement=news["agreement"],
+    )
 
     return TradeImpactResult(
         available=True, money=money, distance=distance, historical=historical, ev=ev,
-        survival=survival, news=news, human=human, risk_checks=risk_checks,
+        survival=survival, news=news, human=human, risk_checks=risk_checks, risk_warnings=risk_warnings,
         verdict=verdict_result["verdict"], verdict_reason=verdict_result["reason"] + verdict_note,
     )

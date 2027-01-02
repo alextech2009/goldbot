@@ -34,14 +34,16 @@ def seed_wide_atr_candles(symbol="EURUSDm", count=20):
     CandleBar.objects.bulk_create(rows)
 
 
-def published_signal(client, *, confidence=75.0, **overrides):
+def published_signal(client, *, confidence=75.0, margin_free=1000.0, **overrides):
     # A smaller risk-per-trade % keeps the sized volume's margin usage
-    # under FR-RISK-13's ceiling, so the only thing left to vary is
-    # whatever the test itself sets up (AMBER via combined risk, RED via
-    # the kill switch, etc). sl/tp give 2R headroom on a 0.006 stop —
+    # under FR-RISK-13's ceiling by default, so the only thing left to
+    # vary is whatever the test itself sets up (AMBER via combined risk,
+    # RED via `margin_free` below — message-2 amendment: FR-RISK-13 is
+    # one of the few rules still a hard block, so it's what simulates a
+    # RED verdict here now). sl/tp give 2R headroom on a 0.006 stop —
     # FR-RISK-05 allows up to 3xATR(0.004) = 0.012.
     set_setting("risk_max_risk_pct", 1.0)
-    seed_analysis_cache()
+    seed_analysis_cache(margin_free=margin_free)
     seed_wide_atr_candles()
     defaults = {"entry_price": 1.0500, "sl_price": 1.0440, "tp_price": 1.0620}
     defaults.update(overrides)
@@ -105,8 +107,7 @@ def test_taking_a_signal_respects_the_entry_triggered_toggle():
 
 def test_rejected_status_signal_cannot_be_taken():
     client = connected_client()
-    set_setting("risk_kill_switch_locked", True)
-    sig = published_signal(client)
+    sig = published_signal(client, margin_free=0.01)  # FR-RISK-13: still a hard block
     assert sig.status == "rejected"
     assert sig.risk_status == "RED"
 
@@ -158,12 +159,19 @@ def test_no_targets_cannot_be_taken():
 
 
 def test_rejected_by_risk_engine_at_current_price_raises_and_opens_nothing():
+    from mt5.client import AccountInfo
+
     client = connected_client()
     sig = published_signal(client)
     assert sig.status == "active"
-    # Engaged only after publish — simulates "no longer passes" at
+    # Degraded only after publish — simulates "no longer passes" at
     # take-time, without needing to fabricate a specific price move.
-    set_setting("risk_kill_switch_locked", True)
+    # FR-RISK-13 (margin) is still a hard block for a manual trade
+    # (message-2 amendment), unlike most other risk rules now.
+    client.account_info = lambda: AccountInfo(
+        login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=True,
+        margin=0.0, margin_free=0.01, margin_level=0.0,
+    )
 
     with pytest.raises(TakeSignalError):
         take_signal_trade(client, sig, confirmed_amber=True)

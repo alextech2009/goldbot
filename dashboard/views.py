@@ -447,6 +447,61 @@ def _price_moved_too_much(symbol: str, direction: str, submitted_entry_price: fl
     return False, ""
 
 
+def _handle_signal_card_action(request, action: str):
+    """Shared by TradeView.post and SignalsView.post: the always-show
+    signal card (_signal_card.html) is rendered on both the Trade page
+    and the Signals page's Active tab, and its own Place/Place anyway/
+    Refresh-signal forms have no form `action=` target, so they submit
+    back to whichever page rendered the card — this one handler covers
+    both instead of only TradeView knowing about them (that gap was a
+    404 on the Signals page: its POST fell through to a signal_id lookup
+    that a card form never sends). Returns None if `action` isn't one of
+    these, else (ok, message) for the caller to flash and redirect.
+    """
+    symbol = request.POST.get("symbol", "").strip()
+
+    if action in ("buy", "sell"):
+        if not symbol:
+            return False, "Choose a symbol before placing a manual trade."
+
+        # The plain Buy/Sell dropdown doesn't send these — only a signal
+        # card's own Place/Place anyway form does, so a card status of ""
+        # (never "RED"/"AMBER") is indistinguishable from that older,
+        # simpler form and skips these checks the same way it always has.
+        card_status = request.POST.get("card_status", "").strip()
+        if card_status == "RED":
+            return False, "This signal fails a risk rule and can't be placed."
+        if card_status == "WAIT":
+            return False, "No sizeable trade is available for this symbol right now."
+        if card_status == "AMBER" and not request.POST.get("confirm_amber"):
+            return False, "Check the confirmation box before placing an AMBER signal."
+
+        entry_price_raw = request.POST.get("entry_price", "").strip()
+        if entry_price_raw:
+            try:
+                submitted_entry = float(entry_price_raw)
+            except ValueError:
+                submitted_entry = None
+            if submitted_entry is not None:
+                moved, detail = _price_moved_too_much(symbol, action, submitted_entry)
+                if moved:
+                    return False, detail
+
+        source = "manual_override" if card_status == "AMBER" else ""
+        Command.objects.create(created_by=request.user, action=action, symbol=symbol, source=source)
+        return True, f"Queued a manual {action} on {symbol}."
+
+    if action == "refresh_signal":
+        # Real-time-page amendment round 2: replaces a stale frozen
+        # setup with a fresh one, archiving the old one to Signals
+        # History as "Replaced (stale)".
+        if refresh_signal_card(symbol):
+            return True, f"Replaced the stale {symbol} signal with a fresh one."
+        return False, "There was no frozen signal to refresh for that symbol."
+
+    return None
+
+
 class TradeView(LoginRequiredMixin, View):
     """FR-EXEC-04/05's front end: manual Buy/Sell, Close all and Pause/Resume.
 
@@ -507,48 +562,14 @@ class TradeView(LoginRequiredMixin, View):
 
     def post(self, request):
         action = request.POST.get("action")
-        # Symbol case matters: MT5 broker suffixes (e.g. "XAUUSDm") are
-        # case-sensitive, so this is taken as-is from the active-symbols
-        # dropdown rather than normalized.
-        symbol = request.POST.get("symbol", "").strip()
 
-        if action in ("buy", "sell"):
-            if not symbol:
-                messages.error(request, "Choose a symbol before placing a manual trade.")
-                return redirect(reverse("dashboard:trade"))
+        card_result = _handle_signal_card_action(request, action)
+        if card_result is not None:
+            ok, detail = card_result
+            (messages.success if ok else messages.error)(request, detail)
+            return redirect(reverse("dashboard:trade"))
 
-            # The plain Buy/Sell dropdown above doesn't send these — only
-            # a signal card's own Place/Place anyway form does, so a card
-            # status of "" (never "RED"/"AMBER") is indistinguishable
-            # from that older, simpler form and skips these checks the
-            # same way it always has.
-            card_status = request.POST.get("card_status", "").strip()
-            if card_status == "RED":
-                messages.error(request, "This signal fails a risk rule and can't be placed.")
-                return redirect(reverse("dashboard:trade"))
-            if card_status == "WAIT":
-                messages.error(request, "No sizeable trade is available for this symbol right now.")
-                return redirect(reverse("dashboard:trade"))
-            if card_status == "AMBER" and not request.POST.get("confirm_amber"):
-                messages.error(request, "Check the confirmation box before placing an AMBER signal.")
-                return redirect(reverse("dashboard:trade"))
-
-            entry_price_raw = request.POST.get("entry_price", "").strip()
-            if entry_price_raw:
-                try:
-                    submitted_entry = float(entry_price_raw)
-                except ValueError:
-                    submitted_entry = None
-                if submitted_entry is not None:
-                    moved, detail = _price_moved_too_much(symbol, action, submitted_entry)
-                    if moved:
-                        messages.error(request, detail)
-                        return redirect(reverse("dashboard:trade"))
-
-            source = "manual_override" if card_status == "AMBER" else ""
-            Command.objects.create(created_by=request.user, action=action, symbol=symbol, source=source)
-            messages.success(request, f"Queued a manual {action} on {symbol}.")
-        elif action == "close_all":
+        if action == "close_all":
             Command.objects.create(created_by=request.user, action="close_all")
             messages.success(request, "Queued Close all.")
         elif action in ("pause", "resume"):
@@ -575,14 +596,6 @@ class TradeView(LoginRequiredMixin, View):
                 id=pending_id, status__in=("pending", "cancel_requested"),
             ).update(status="cancel_requested")
             messages.success(request, "Cancel requested." if updated else "That limit order is no longer pending.")
-        elif action == "refresh_signal":
-            # Real-time-page amendment round 2: replaces a stale frozen
-            # setup with a fresh one, archiving the old one to Signals
-            # History as "Replaced (stale)".
-            if refresh_signal_card(symbol):
-                messages.success(request, f"Replaced the stale {symbol} signal with a fresh one.")
-            else:
-                messages.error(request, "There was no frozen signal to refresh for that symbol.")
         else:
             messages.error(request, "Unknown action.")
 
@@ -669,6 +682,17 @@ class SignalsView(LoginRequiredMixin, View):
 
     def post(self, request):
         action = request.POST.get("action", "cancel")
+
+        # The always-show signal card (_signal_card.html) is rendered on
+        # this page's Active tab too, and its own Place/Place anyway/
+        # Refresh-signal forms have no form `action=` target — they land
+        # here, and used to 404 (fell through to the signal_id lookup
+        # below, which a card form never sends).
+        card_result = _handle_signal_card_action(request, action)
+        if card_result is not None:
+            ok, detail = card_result
+            (messages.success if ok else messages.error)(request, detail)
+            return redirect(reverse("dashboard:signals"))
 
         if action == "generate":
             symbol = request.POST.get("symbol", "").strip()

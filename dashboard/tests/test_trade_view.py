@@ -262,6 +262,23 @@ class TradeViewTests(TestCase):
         })
         self.assertEqual(Command.objects.count(), 1)
 
+    def test_refresh_signal_action_replaces_the_frozen_card(self):
+        from signals.models import SignalCardState
+
+        self.client.force_login(self.user)
+        SignalCardState.objects.create(
+            symbol="XAUUSDm", direction="buy", entry_price=2000.0, sl_price=1990.0, tp_price=2020.0,
+            volume=0.1, created_at=timezone.now(),
+        )
+        response = self.client.post(self.url, {"action": "refresh_signal", "symbol": "XAUUSDm"}, follow=True)
+        self.assertContains(response, "Replaced the stale XAUUSDm signal")
+        self.assertFalse(SignalCardState.objects.filter(symbol="XAUUSDm").exists())
+
+    def test_refresh_signal_action_with_nothing_frozen_is_reported(self):
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, {"action": "refresh_signal", "symbol": "XAUUSDm"}, follow=True)
+        self.assertContains(response, "no frozen signal to refresh")
+
     def test_close_all_queues_a_command(self):
         self.client.force_login(self.user)
         self.client.post(self.url, {"action": "close_all"})

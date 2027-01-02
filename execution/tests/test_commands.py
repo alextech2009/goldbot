@@ -251,6 +251,32 @@ def test_take_signal_command_with_a_red_signal_marks_done_with_a_reason():
     assert Trade.objects.count() == 0
 
 
+def test_a_queued_trade_is_processed_before_an_older_generate_signal_command():
+    """Screenshot-fixes follow-up: a real trade jumps the queue ahead of
+    a non-trade command queued earlier, so a slow generate_signal/
+    generate_briefing ahead of it can't itself push the trade past
+    COMMAND_EXPIRY_SECONDS.
+    """
+    client = connected_client_with_a_real_balance()
+    seed_candles()
+    seed_analysis_cache()
+    older_generate = Command.objects.create(action="generate_signal", symbol="EURUSDm", direction="buy")
+    newer_buy = Command.objects.create(action="buy", symbol="EURUSDm")
+    original_save = Command.save
+    processed_order = []
+
+    def recording_save(self, *args, **kwargs):
+        if self.status in ("done", "failed"):
+            processed_order.append(self.pk)
+        return original_save(self, *args, **kwargs)
+
+    with frozen_now(), patch.object(Command, "save", recording_save):
+        process_pending_commands(client)
+
+    assert processed_order[0] == newer_buy.pk
+    assert processed_order[1] == older_generate.pk
+
+
 def test_the_same_action_from_a_different_user_is_not_a_duplicate(django_user_model):
     client = connected_client_with_a_real_balance()
     seed_candles()

@@ -242,6 +242,35 @@ class SignalsViewTests(TestCase):
         response = self.client.post(self.url, {"action": "cancel_watch", "watch_id": str(watch.pk)})
         self.assertEqual(response.status_code, 302)
 
+    def test_place_anyway_from_a_signal_card_on_this_page_queues_a_command_not_a_404(self):
+        """Regression test for a real bug: the always-show signal card
+        (_signal_card.html) is rendered on this page's Active tab too,
+        and its Place/Place anyway form has no form `action=` target, so
+        it posts back here — this used to fall through to the
+        `get_object_or_404(SignalsSignal, id=None, ...)` lookup below
+        and 404.
+        """
+        self.client.force_login(self.user)
+        response = self.client.post(
+            self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "AMBER", "confirm_amber": "1"},
+        )
+        self.assertEqual(response.status_code, 302)
+        command = Command.objects.get(action="buy")
+        self.assertEqual(command.symbol, "XAUUSDm")
+        self.assertEqual(command.source, "manual_override")
+
+    def test_refresh_signal_from_a_signal_card_on_this_page_works_not_a_404(self):
+        from signals.models import SignalCardState
+
+        self.client.force_login(self.user)
+        SignalCardState.objects.create(
+            symbol="XAUUSDm", direction="buy", entry_price=2000.0, sl_price=1990.0, tp_price=2020.0,
+            volume=0.1, created_at=timezone.now(),
+        )
+        response = self.client.post(self.url, {"action": "refresh_signal", "symbol": "XAUUSDm"}, follow=True)
+        self.assertContains(response, "Replaced the stale XAUUSDm signal")
+        self.assertFalse(SignalCardState.objects.filter(symbol="XAUUSDm").exists())
+
 
 class SignalsHistoryTabTests(TestCase):
     def setUp(self):

@@ -23,6 +23,13 @@ from signals.trading import TakeSignalError, take_signal_trade
 # trades instead of one.
 COMMAND_EXPIRY_SECONDS = 30
 DUPLICATE_WINDOW_SECONDS = 5
+# Screenshot-fixes follow-up: a real trade is priced off a live tick that
+# keeps moving, so it jumps the queue ahead of anything else pending — a
+# generate_signal or generate_briefing (the latter can make a slow AI
+# call) processed first, strictly FIFO, could itself push a trade past
+# COMMAND_EXPIRY_SECONDS before it's even looked at. list.sort() is
+# stable, so ties still break by created_at (the queryset's own order).
+_PRIORITY_ACTIONS = {"buy", "sell", "take_signal"}
 
 
 def _is_duplicate(command) -> bool:
@@ -40,7 +47,9 @@ def _is_duplicate(command) -> bool:
 
 
 def process_pending_commands(mt5_client) -> None:
-    for command in Command.objects.filter(status="pending").order_by("created_at"):
+    pending = list(Command.objects.filter(status="pending").order_by("created_at"))
+    pending.sort(key=lambda c: c.action not in _PRIORITY_ACTIONS)
+    for command in pending:
         age_seconds = (timezone.now() - command.created_at).total_seconds()
         if age_seconds > COMMAND_EXPIRY_SECONDS:
             command.status = "failed"

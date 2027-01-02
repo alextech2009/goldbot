@@ -152,8 +152,8 @@ class Command(BaseCommand):
             # keeps asking to be reloaded.
             sys.exit(run_supervised([str(BASE_DIR / "manage.py"), "run_bot", "--autoreload"], cwd=BASE_DIR))
 
-        client = get_client()
         try:
+            client = get_client()
             client = _connect_client_with_fallback(self, client)
         except Exception as exc:
             self.stderr.write(self.style.ERROR(f"Could not connect to MT5: {exc}"))

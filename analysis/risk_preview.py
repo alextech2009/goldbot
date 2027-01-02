@@ -81,7 +81,7 @@ def build_cached_risk_context(symbol: str, direction: str, volume: float, *,
         for t in open_trades
     ]
 
-    today_stats = get_or_create_daily_stats(snapshot.balance)
+    today_stats = get_or_create_daily_stats(snapshot.balance, is_mock=snapshot.is_mock)
     last_closed = last_closed_trade(symbol)
 
     return RiskContext(

@@ -48,6 +48,7 @@ from backtest.models import BacktestRun
 from core import bot_process, mt5_detect, port_check
 from core.backups import create_backup, list_backups, restore_backup
 from core.build_flavor import is_customer_build
+from core.data_purge import preview_mock_data, purge_mock_data
 from core.diagnostics import export_diagnostics
 from core.models import (
     AccountSnapshot,
@@ -1214,13 +1215,18 @@ class BackupsView(LoginRequiredMixin, View):
     """FR-SET-08: Backup now, Restore (password-gated — NFR-SEC-03),
     automatic daily backups (run by run_bot, see core/backups.py) keeping
     the last 7. A pure database-file operation, so unlike MT5 this is
-    safe for the dashboard process to do directly.
+    safe for the dashboard process to do directly. Also holds the
+    data-purge item 1 tool: preview, then back up and delete, every row
+    tagged as coming from the simulator rather than a real connection.
     """
 
     template_name = "dashboard/backups.html"
 
     def get(self, request):
-        return render(request, self.template_name, {"backups": list_backups()})
+        return render(
+            request, self.template_name,
+            {"backups": list_backups(), "mock_data_preview": preview_mock_data()},
+        )
 
     def post(self, request):
         action = request.POST.get("action")
@@ -1240,6 +1246,24 @@ class BackupsView(LoginRequiredMixin, View):
                 restore_backup(backup_path)
                 AuditLog.objects.create(user=request.user, action="backup_restored", detail=filename)
                 messages.success(request, f"Restored {filename}. Restart GoldBot now for the change to take full effect.")
+        elif action == "purge_mock_data":
+            if not password_confirmed(request):
+                messages.error(request, "Enter your password to purge mock data.")
+                return redirect(reverse("dashboard:backups"))
+            result = purge_mock_data()
+            if result["total_deleted"] == 0:
+                messages.success(request, "No mock-tagged rows found — nothing to delete.")
+            else:
+                detail = ", ".join(f"{table}: {count}" for table, count in result["deleted"].items() if count)
+                AuditLog.objects.create(
+                    user=request.user, action="mock_data_purged",
+                    detail=f"Backup {Path(result['backup_path']).name}. Deleted — {detail}.",
+                )
+                messages.success(
+                    request,
+                    f"Deleted {result['total_deleted']} mock-tagged row(s) after backing up to "
+                    f"{Path(result['backup_path']).name}. ({detail})",
+                )
         else:
             messages.error(request, "Unknown action.")
         return redirect(reverse("dashboard:backups"))

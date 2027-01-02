@@ -20,6 +20,7 @@ from core.notifications import notify
 from core.settings_store import get_setting, set_setting
 from execution.controls import close_all
 from journal.stats import get_or_create_daily_stats, week_start_balance
+from mt5.mock_client import MockMT5Client
 from risk.engine import (
     RiskContext,
     is_daily_loss_limit_triggered,
@@ -37,7 +38,7 @@ def _build_minimal_context(mt5_client, *, now) -> RiskContext:
     account = mt5_client.account_info()
     snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
     peak_equity = snapshot.peak_equity if snapshot else account.equity
-    today_stats = get_or_create_daily_stats(account.balance)
+    today_stats = get_or_create_daily_stats(account.balance, is_mock=type(mt5_client) is MockMT5Client)
 
     return RiskContext(
         now=now, balance=account.balance, equity=account.equity, peak_equity=peak_equity,

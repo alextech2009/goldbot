@@ -2,6 +2,7 @@ import pytest
 
 from core.models import AccountSnapshot, NotificationEvent
 from core.settings_store import get_setting
+from journal.models import DailyStats
 from mt5.mock_client import MockMT5Client
 from risk.limit_monitor import check_and_engage_limits
 
@@ -19,6 +20,12 @@ def test_no_notification_when_everything_is_within_limits():
     check_and_engage_limits(client)
     assert NotificationEvent.objects.count() == 0
     assert get_setting("risk_kill_switch_locked") is False
+
+
+def test_daily_stats_row_is_tagged_mock_for_the_simulator():
+    client = connected_client()
+    check_and_engage_limits(client)
+    assert DailyStats.objects.get().source == "mock"
 
 
 def test_daily_loss_limit_notifies_once():

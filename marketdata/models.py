@@ -15,6 +15,8 @@ class CandleBar(models.Model):
     low = models.FloatField()
     close = models.FloatField()
     volume = models.IntegerField(default=0)
+    # Data-purge item 1: see core.models.Tick.is_mock.
+    is_mock = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
@@ -38,3 +40,5 @@ class SymbolSpec(models.Model):
     volume_max = models.FloatField()
     volume_step = models.FloatField()
     updated_at = models.DateTimeField(auto_now=True)
+    # Data-purge item 1: see core.models.Tick.is_mock.
+    is_mock = models.BooleanField(default=False)

@@ -19,6 +19,7 @@ from journal.stats import (
 )
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
+from mt5.mock_client import MockMT5Client
 from news.symbols import canonical_symbol
 from risk.engine import OpenPosition, RiskContext, risk_budget_usd
 
@@ -122,7 +123,7 @@ def build_context(
     snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
     peak_equity = snapshot.peak_equity if snapshot else account.equity
 
-    today_stats = get_or_create_daily_stats(account.balance)
+    today_stats = get_or_create_daily_stats(account.balance, is_mock=type(mt5_client) is MockMT5Client)
     last_closed = last_closed_trade(symbol)
 
     return RiskContext(

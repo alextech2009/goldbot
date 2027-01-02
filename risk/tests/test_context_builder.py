@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from core.models import AccountSnapshot, InstrumentSettings
 from core.settings_store import set_setting
-from journal.models import Trade
+from journal.models import DailyStats, Trade
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
@@ -70,6 +70,13 @@ def test_build_context_populates_account_and_symbol_fields():
     assert ctx.point == 0.01
     assert ctx.tick_value == 1.0
     assert ctx.trade_stops_level_points == 50
+
+
+def test_build_context_tags_the_daily_stats_row_as_mock():
+    client = connected_client()
+    seed_candles()
+    build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+    assert DailyStats.objects.get().source == "mock"
 
 
 def test_build_context_raises_for_unknown_symbol():

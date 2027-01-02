@@ -21,6 +21,7 @@ from core.notifications import notify
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
 from journal.models import Trade
+from mt5.mock_client import MockMT5Client
 from news.strategy_inputs import news_blackout_active
 from news.symbols import canonical_symbol
 from risk.audit import record_risk_check_result
@@ -244,7 +245,11 @@ def _execute_signal(
         ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
         open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
         initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
-        pa_context=signal.pa_context, source=source,
+        pa_context=signal.pa_context,
+        # Data-purge item 1: the simulator is tagged even when a caller
+        # already set a more specific source, so a mock-sourced override
+        # is never mistaken for a real one — "mock" always wins here.
+        source="mock" if type(mt5_client) is MockMT5Client else source,
     )
     _log_signal(
         symbol, "Trade opened." if not is_manual else "Manual trade opened.", direction=signal.direction,

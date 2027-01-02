@@ -74,3 +74,19 @@ def find_macos_wine_data_folder() -> Path | None:
         / "drive_c" / "Program Files" / "MetaTrader 5"
     )
     return base if base.is_dir() else None
+
+
+def real_terminal_detected() -> bool:
+    """Whether a real MT5 terminal is reachable on this machine at all —
+    the signal `mt5/factory.py::get_client` uses to refuse the simulator
+    (section 1's data-purge item: mock must never write to the same DB a
+    real terminal is feeding). Windows: any installed terminal counts —
+    `RealMT5Client` just needs *a* terminal to point `terminal_path` at.
+    Mac: only the Wine-wrapped data folder counts, matching the one path
+    `EABridgeClient` actually knows how to drive.
+    """
+    if sys.platform == "win32":
+        return bool(find_windows_terminals())
+    if sys.platform == "darwin":
+        return find_macos_wine_data_folder() is not None
+    return False

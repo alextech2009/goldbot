@@ -7,6 +7,7 @@ from core.mt5_detect import (
     find_macos_terminals,
     find_macos_wine_data_folder,
     find_windows_terminals,
+    real_terminal_detected,
 )
 
 
@@ -112,3 +113,31 @@ class TestFindInstalledTerminals:
     def test_returns_empty_elsewhere(self):
         with patch.object(sys, "platform", "linux"):
             assert find_installed_terminals() == []
+
+
+class TestRealTerminalDetected:
+    def test_true_on_windows_with_a_terminal_found(self):
+        with patch.object(sys, "platform", "win32"), patch("core.mt5_detect.find_windows_terminals", return_value=["x"]):
+            assert real_terminal_detected() is True
+
+    def test_false_on_windows_with_none_found(self):
+        with patch.object(sys, "platform", "win32"), patch("core.mt5_detect.find_windows_terminals", return_value=[]):
+            assert real_terminal_detected() is False
+
+    def test_true_on_macos_with_the_wine_data_folder_found(self, tmp_path):
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("core.mt5_detect.find_macos_wine_data_folder", return_value=tmp_path),
+        ):
+            assert real_terminal_detected() is True
+
+    def test_false_on_macos_without_the_wine_data_folder(self):
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("core.mt5_detect.find_macos_wine_data_folder", return_value=None),
+        ):
+            assert real_terminal_detected() is False
+
+    def test_false_elsewhere(self):
+        with patch.object(sys, "platform", "linux"):
+            assert real_terminal_detected() is False

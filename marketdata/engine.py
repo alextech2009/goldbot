@@ -12,6 +12,7 @@ from core.models import AccountSnapshot, BotHeartbeat, Tick
 from core.settings_store import get_setting
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import TIMEFRAMES
+from mt5.mock_client import MockMT5Client
 
 STALE_AFTER_SECONDS = 10
 
@@ -22,10 +23,11 @@ def stream_ticks(client, symbols):
     check (NFR-REL-05) — don't have to make a second symbol_info_tick call
     just to get one.
     """
+    is_mock = type(client) is MockMT5Client
     tick = None
     for symbol in symbols:
         tick = client.symbol_info_tick(symbol)
-        Tick.objects.create(symbol=symbol, bid=tick.bid, ask=tick.ask)
+        Tick.objects.create(symbol=symbol, bid=tick.bid, ask=tick.ask, is_mock=is_mock)
     return tick
 
 
@@ -43,6 +45,7 @@ def update_account_snapshot(client):
             "margin_free": account.margin_free,
             "margin_level_pct": account.margin_level,
             "leverage": account.leverage,
+            "is_mock": type(client) is MockMT5Client,
         },
     )
 
@@ -51,6 +54,7 @@ def refresh_symbol_specs(client, symbols):
     """Caches static broker metadata (FR-ANL money/distance math, done in
     the web process from this cache rather than a live MT5 call).
     """
+    is_mock = type(client) is MockMT5Client
     by_name = {s.name: s for s in client.symbols_get()}
     for symbol in symbols:
         info = by_name.get(symbol)
@@ -66,11 +70,13 @@ def refresh_symbol_specs(client, symbols):
                 "volume_min": info.volume_min,
                 "volume_max": info.volume_max,
                 "volume_step": info.volume_step,
+                "is_mock": is_mock,
             },
         )
 
 
 def refresh_candles(client, symbols, timeframes=TIMEFRAMES, count=300):
+    is_mock = type(client) is MockMT5Client
     for symbol in symbols:
         for timeframe in timeframes:
             bars = client.copy_rates(symbol, timeframe, count)
@@ -85,6 +91,7 @@ def refresh_candles(client, symbols, timeframes=TIMEFRAMES, count=300):
                     low=c.low,
                     close=c.close,
                     volume=c.volume,
+                    is_mock=is_mock,
                 )
                 for c in bars
             )

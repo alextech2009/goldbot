@@ -140,6 +140,10 @@ class Tick(models.Model):
     bid = models.FloatField()
     ask = models.FloatField()
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    # Data-purge item 1: stamped True when written while the simulator
+    # (not a real terminal) was the active MT5 client — lets the purge
+    # tool tell real ticks from simulator ones without guessing.
+    is_mock = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-created_at"]
@@ -162,6 +166,8 @@ class AccountSnapshot(models.Model):
     margin_level_pct = models.FloatField(default=0.0)
     leverage = models.IntegerField(default=100)
     updated_at = models.DateTimeField(default=timezone.now)
+    # Data-purge item 1: see Tick.is_mock.
+    is_mock = models.BooleanField(default=False)
 
 
 class RecoveryCode(models.Model):

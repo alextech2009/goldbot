@@ -11,9 +11,11 @@ from django.utils import timezone
 from journal.models import DailyStats, Trade
 
 
-def get_or_create_daily_stats(current_balance, today=None):
+def get_or_create_daily_stats(current_balance, today=None, *, is_mock=False):
     today = today or timezone.localdate()
-    stats, _ = DailyStats.objects.get_or_create(date=today, defaults={"starting_balance": current_balance})
+    stats, _ = DailyStats.objects.get_or_create(
+        date=today, defaults={"starting_balance": current_balance, "source": "mock" if is_mock else ""},
+    )
     return stats
 
 

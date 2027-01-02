@@ -43,3 +43,31 @@ class BackupsViewTests(TestCase):
         })
         mock_restore.assert_called_once()
         self.assertTrue(AuditLog.objects.filter(action="backup_restored").exists())
+
+    def test_page_shows_the_mock_data_preview(self):
+        response = self.client.get(reverse("dashboard:backups"))
+        self.assertContains(response, "Data &amp; storage")
+        self.assertIn("mock_data_preview", response.context)
+
+    @patch("dashboard.views.purge_mock_data")
+    def test_purge_requires_password_confirmation(self, mock_purge):
+        self.client.post(reverse("dashboard:backups"), {"action": "purge_mock_data"})
+        mock_purge.assert_not_called()
+
+        mock_purge.return_value = {
+            "backup_path": "/data/backups/goldbot-2026-01-01.sqlite3",
+            "deleted": {"journal_trade": 12}, "total_deleted": 12,
+        }
+        self.client.post(reverse("dashboard:backups"), {
+            "action": "purge_mock_data", "confirm_password": "correct-horse-battery",
+        })
+        mock_purge.assert_called_once()
+        self.assertTrue(AuditLog.objects.filter(action="mock_data_purged").exists())
+
+    @patch("dashboard.views.purge_mock_data")
+    def test_purge_with_nothing_to_delete_does_not_log_an_audit_entry(self, mock_purge):
+        mock_purge.return_value = {"backup_path": None, "deleted": {}, "total_deleted": 0}
+        self.client.post(reverse("dashboard:backups"), {
+            "action": "purge_mock_data", "confirm_password": "correct-horse-battery",
+        })
+        self.assertFalse(AuditLog.objects.filter(action="mock_data_purged").exists())

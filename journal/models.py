@@ -66,6 +66,10 @@ class DailyStats(models.Model):
 
     date = models.DateField(unique=True)
     starting_balance = models.FloatField()
+    # Data-purge item 1: "mock" when the balance behind this row came from
+    # the simulator, matching Trade.source's own convention — blank for
+    # every row written from a real connection.
+    source = models.CharField(max_length=25, blank=True, default="")
 
 
 class NewsExitEvent(models.Model):

@@ -13,6 +13,13 @@ DEFAULTS = {
     # "auto" picks windows_native on win32, eabridge on darwin (once that
     # backend exists), mock elsewhere — see mt5/factory.py (MAC-01).
     "mt5_adapter": "auto",
+    # Data-purge item 1: the simulator refuses to start at all once a real
+    # terminal is reachable on this machine (mt5/factory.py), so a mock
+    # run can never silently mix fake rows into a DB a real terminal is
+    # also feeding. Turning this on is a deliberate opt-in to bypass that
+    # guard — for dev/testing on a machine that also happens to have a
+    # real terminal installed — never flipped automatically.
+    "mt5_allow_mock_with_real_terminal": False,
     "mt5_eabridge_port": 53535,  # MAC-01a: the Python bridge server's TCP port; the EA dials out to it
     # MAC-03: "auto" (the default) runs the socket and file transports at
     # once — the EA retries the socket every 10s while it's on the file

@@ -23,6 +23,7 @@ from execution.pipeline import (
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import RETCODE_NO_MONEY
+from mt5.client import AccountInfo as MT5AccountInfo
 from mt5.client import Tick as MT5Tick
 from mt5.mock_client import MockMT5Client
 from news.models import CalendarEvent
@@ -485,6 +486,24 @@ def test_manual_trade_tags_the_trade_with_the_given_source():
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW, source="manual_override")
     assert trade is not None
     assert trade.source == "manual_override"
+
+
+def test_manual_trade_tags_the_trade_as_mock_when_the_real_simulator_is_used():
+    # A plain MockMT5Client (data-purge item 1's actual production
+    # simulator), not the BiggerBalanceClient test double used everywhere
+    # else above — its own hardcoded ~$33 balance is overridden on the
+    # instance, not by subclassing, so `type(client) is MockMT5Client`
+    # still holds and the tagging actually fires.
+    client = MockMT5Client()
+    client.connect(login=1, password="x", server="demo")
+    client.account_info = lambda: MT5AccountInfo(
+        login=1, balance=100000.0, equity=100000.0, currency="USD", leverage=100, is_demo=True,
+        margin=0.0, margin_free=100000.0, margin_level=0.0,
+    )
+    seed_small_atr_candles()
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
+    assert trade is not None
+    assert trade.source == "mock"
 
 
 def test_manual_trade_still_goes_through_the_risk_engine():

@@ -11,6 +11,8 @@ from marketdata.engine import (
     update_account_snapshot,
 )
 from marketdata.models import CandleBar, SymbolSpec
+from mt5.client import AccountInfo, Candle, SymbolInfo
+from mt5.client import Tick as MT5Tick
 from mt5.mock_client import MockMT5Client
 
 
@@ -19,6 +21,26 @@ def connected_client():
     client = MockMT5Client()
     client.connect(login=1, password="hunter2", server="Mock")
     return client
+
+
+class FakeRealClient:
+    """A stand-in for a real terminal's client — deliberately not a
+    MockMT5Client subclass — so the data-purge item 1 tagging
+    (marketdata/engine.py's `isinstance(client, MockMT5Client)` checks)
+    can be tested against a genuinely non-mock backend too.
+    """
+
+    def symbol_info_tick(self, symbol):
+        return MT5Tick(symbol=symbol, bid=1.0, ask=1.0001, time=0.0)
+
+    def account_info(self):
+        return AccountInfo(login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=True)
+
+    def symbols_get(self):
+        return [SymbolInfo(name="XAUUSDm", description="Gold", digits=2)]
+
+    def copy_rates(self, symbol, timeframe, count):
+        return [Candle(time=i, open=1, high=1, low=1, close=1, volume=1) for i in range(count)]
 
 
 @pytest.mark.django_db
@@ -145,3 +167,51 @@ def test_build_snapshot_bot_offline_when_heartbeat_stale():
     BotHeartbeat.objects.create(pk=1, last_seen=timezone.now() - timezone.timedelta(minutes=5), mt5_connected=True)
     snapshot = build_snapshot({})
     assert snapshot["bot_online"] is False
+
+
+@pytest.mark.django_db
+def test_stream_ticks_tags_mock_rows(connected_client):
+    stream_ticks(connected_client, ["XAUUSDm"])
+    assert Tick.objects.get().is_mock is True
+
+
+@pytest.mark.django_db
+def test_stream_ticks_never_tags_a_real_client_as_mock():
+    stream_ticks(FakeRealClient(), ["XAUUSDm"])
+    assert Tick.objects.get().is_mock is False
+
+
+@pytest.mark.django_db
+def test_update_account_snapshot_tags_mock_rows(connected_client):
+    update_account_snapshot(connected_client)
+    assert AccountSnapshot.objects.get(pk=1).is_mock is True
+
+
+@pytest.mark.django_db
+def test_update_account_snapshot_never_tags_a_real_client_as_mock():
+    update_account_snapshot(FakeRealClient())
+    assert AccountSnapshot.objects.get(pk=1).is_mock is False
+
+
+@pytest.mark.django_db
+def test_refresh_symbol_specs_tags_mock_rows(connected_client):
+    refresh_symbol_specs(connected_client, ["XAUUSDm"])
+    assert SymbolSpec.objects.get(symbol="XAUUSDm").is_mock is True
+
+
+@pytest.mark.django_db
+def test_refresh_symbol_specs_never_tags_a_real_client_as_mock():
+    refresh_symbol_specs(FakeRealClient(), ["XAUUSDm"])
+    assert SymbolSpec.objects.get(symbol="XAUUSDm").is_mock is False
+
+
+@pytest.mark.django_db
+def test_refresh_candles_tags_mock_rows(connected_client):
+    refresh_candles(connected_client, ["XAUUSDm"], timeframes=["M15"], count=5)
+    assert all(CandleBar.objects.filter(symbol="XAUUSDm", timeframe="M15").values_list("is_mock", flat=True))
+
+
+@pytest.mark.django_db
+def test_refresh_candles_never_tags_a_real_client_as_mock():
+    refresh_candles(FakeRealClient(), ["XAUUSDm"], timeframes=["M15"], count=5)
+    assert not any(CandleBar.objects.filter(symbol="XAUUSDm", timeframe="M15").values_list("is_mock", flat=True))

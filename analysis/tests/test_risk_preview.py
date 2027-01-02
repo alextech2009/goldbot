@@ -4,15 +4,16 @@ from django.utils import timezone
 from analysis.risk_preview import build_cached_risk_context, preview_risk_check
 from core.models import AccountSnapshot, InstrumentSettings, Tick
 from core.settings_store import set_setting
-from journal.models import Trade
+from journal.models import DailyStats, Trade
 from marketdata.models import CandleBar, SymbolSpec
 
 
-def _seed_cache(balance=1000.0, leverage=100):
+def _seed_cache(balance=1000.0, leverage=100, is_mock=False):
     AccountSnapshot.objects.update_or_create(
         pk=1, defaults={
             "balance": balance, "equity": balance, "currency": "USD", "peak_equity": balance,
             "margin_used": 0.0, "margin_free": balance, "margin_level_pct": 0.0, "leverage": leverage,
+            "is_mock": is_mock,
         },
     )
     SymbolSpec.objects.update_or_create(
@@ -43,6 +44,20 @@ def test_builds_a_context_once_cache_is_populated():
     assert ctx.balance == 1000.0
     assert ctx.point == 0.01
     assert ctx.required_margin == pytest.approx((0.1 * 100.0 * 2650.3) / 100)
+
+
+@pytest.mark.django_db
+def test_daily_stats_row_is_tagged_mock_when_the_account_snapshot_is_mock():
+    _seed_cache(is_mock=True)
+    build_cached_risk_context("XAUUSDm", "buy", 0.1)
+    assert DailyStats.objects.get().source == "mock"
+
+
+@pytest.mark.django_db
+def test_daily_stats_row_is_not_tagged_mock_for_a_real_account_snapshot():
+    _seed_cache(is_mock=False)
+    build_cached_risk_context("XAUUSDm", "buy", 0.1)
+    assert DailyStats.objects.get().source == ""
 
 
 @pytest.mark.django_db

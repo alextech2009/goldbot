@@ -8,8 +8,18 @@ import sys
 from django.conf import settings
 
 from core.settings_store import get_setting
-from mt5.client import MT5Client
+from mt5.client import MT5Client, MT5ClientError
 from mt5.mock_client import MockMT5Client
+
+
+class MockBlockedByRealTerminalError(MT5ClientError):
+    """Raised instead of silently starting the simulator (data-purge item
+    1): a real terminal is reachable on this machine, so letting the
+    simulator run too would risk mixing fake rows into the same database
+    it feeds. The "auto" adapter never hits this — it already only picks
+    the simulator when no real terminal was found in the first place;
+    this only guards the explicit "mock"/"Simulator" choice.
+    """
 
 
 def get_client() -> MT5Client:
@@ -18,6 +28,15 @@ def get_client() -> MT5Client:
 
     adapter = get_setting("mt5_adapter")
     if adapter == "mock":
+        from core.mt5_detect import real_terminal_detected
+
+        if real_terminal_detected() and not get_setting("mt5_allow_mock_with_real_terminal"):
+            raise MockBlockedByRealTerminalError(
+                "A real MT5 terminal is installed on this machine, so the simulator refuses to "
+                "start — it would risk writing fake data into the same database a real terminal "
+                "can feed. Pick a real adapter above, or turn on \"Allow simulator despite a real "
+                "terminal\" in Advanced settings if this really is deliberate testing.",
+            )
         return MockMT5Client()
     if adapter == "windows_native":
         from mt5.real_client import RealMT5Client

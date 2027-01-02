@@ -38,6 +38,18 @@ def test_get_or_create_daily_stats_creates_once():
 
 
 @pytest.mark.django_db
+def test_get_or_create_daily_stats_tags_mock_source():
+    stats = get_or_create_daily_stats(current_balance=100.0, today=date(2026, 1, 6), is_mock=True)
+    assert stats.source == "mock"
+
+
+@pytest.mark.django_db
+def test_get_or_create_daily_stats_defaults_to_no_source():
+    stats = get_or_create_daily_stats(current_balance=100.0, today=date(2026, 1, 7))
+    assert stats.source == ""
+
+
+@pytest.mark.django_db
 def test_week_start_balance_uses_monday_row():
     monday = date(2026, 1, 5)  # a Monday
     DailyStats.objects.create(date=monday, starting_balance=200.0)

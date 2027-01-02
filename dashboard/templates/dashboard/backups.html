@@ -39,4 +39,32 @@
       </tbody>
     </table>
   </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2 style="margin-top:0;">Data &amp; storage: mock data</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Rows written while the simulator (not a real broker connection) was
+      active, or known leftovers from before this tool existed. Real
+      demo/live broker data is never counted here. Deleting backs up the
+      database first and runs a cleanup pass afterward.
+    </p>
+    <table class="data-table">
+      <thead><tr><th>Table</th><th>Mock-tagged rows</th></tr></thead>
+      <tbody>
+        {% for row in mock_data_preview %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>{{ row.count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <form method="post" style="margin-top:12px;"
+          data-confirm="Back up the database, then permanently delete every mock-tagged row shown above?">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="purge_mock_data">
+      <input type="password" name="confirm_password" placeholder="Your password" style="padding:6px;">
+      <button type="submit" class="btn btn-danger">Back up and delete mock data</button>
+    </form>
+  </div>
 {% endblock %}

@@ -154,6 +154,35 @@ class SignalsViewTests(TestCase):
         self.assertEqual([c.direction for c in commands], ["buy", "sell"])
         self.assertTrue(all(c.symbol == "EURUSDm" for c in commands))
 
+    def test_generate_action_end_to_end_never_shows_the_old_stale_no_signal_message(self):
+        """Regression test for a real bug: a since-fixed wording of this
+        message ("...see the signal log for why.") was once shown here, and
+        a stale build kept serving it from a frozen copy of the code long
+        after the live source had already moved on to something better (a
+        full why/fix breakdown under "Recent signals"). Clicks the exact
+        "Generate signal" button's endpoint, processes the resulting queued
+        Command the same way run_bot would, then checks the page a user
+        would actually see next — so this fails the instant that wording,
+        or anything like it, reappears anywhere on either page.
+        """
+        from execution.commands import process_pending_commands
+        from execution.tests.test_commands import connected_client
+
+        self.client.force_login(self.user)
+
+        self.client.post(self.url, {"action": "generate", "symbol": "EURUSDm", "direction": "buy"})
+        command = Command.objects.get(action="generate_signal")
+
+        process_pending_commands(connected_client())  # no candles seeded -> ATR unavailable
+
+        command.refresh_from_db()
+        self.assertEqual(command.status, "done")
+        self.assertNotIn("signal log", command.result_detail)
+
+        trade_response = self.client.get(reverse("dashboard:trade"))
+        self.assertNotContains(trade_response, "signal log")
+        self.assertContains(trade_response, "Not enough ATR history to size a stop loss.")
+
     def test_active_tab_signals_carry_their_own_copy_text(self):
         _make_signal(status="active")
         self.client.force_login(self.user)

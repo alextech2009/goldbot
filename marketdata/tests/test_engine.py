@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from django.utils import timezone
 
@@ -137,6 +139,18 @@ def test_refresh_candles_replaces_old_rows(connected_client):
 
     refresh_candles(connected_client, ["XAUUSDm"], timeframes=["M15"], count=50)
     assert CandleBar.objects.filter(symbol="XAUUSDm", timeframe="M15").count() == 50
+
+
+@pytest.mark.django_db
+def test_refresh_candles_logs_a_warning_when_the_broker_returns_too_few_bars(connected_client, caplog):
+    # Screenshot-fixes round item 7: a real cause, not silence, when the
+    # backfill falls short of what was asked for.
+    short_bars = connected_client.copy_rates("XAUUSDm", "M15", 50)[:20]
+    with patch.object(connected_client, "copy_rates", return_value=short_bars), caplog.at_level("WARNING"):
+        refresh_candles(connected_client, ["XAUUSDm"], timeframes=["M15"], count=50)
+    assert CandleBar.objects.filter(symbol="XAUUSDm", timeframe="M15").count() == 20
+    assert "XAUUSDm" in caplog.text and "M15" in caplog.text
+    assert "20" in caplog.text and "50" in caplog.text
 
 
 @pytest.mark.django_db

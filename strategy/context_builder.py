@@ -131,7 +131,11 @@ def build_context(
         point=symbol_info.point,
         h1_candles=_recent_candles(symbol, "H1", 250),
         m15_candles=_recent_candles(symbol, "M15", 150),
-        m5_candles=_recent_candles(symbol, "M5", 10),
+        # Screenshot-fixes round item 7: 10 M5 candles can never satisfy
+        # atr()'s own period+1=15 minimum — check_strat_recent_momentum
+        # reported "Not enough ATR history" unconditionally regardless of
+        # how much M5 history was actually backfilled. 20 leaves headroom.
+        m5_candles=_recent_candles(symbol, "M5", 20),
         news_blackout_active=news_blackout_active,
         news_bias=None if python_only else news_bias,
         news_confidence_pct=None if python_only else news_confidence_pct,

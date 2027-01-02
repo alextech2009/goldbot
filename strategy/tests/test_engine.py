@@ -187,9 +187,12 @@ def test_strat_03_fails_when_atr_percentile_is_extreme():
     spike = Candle(time=last.time + 1, open=last.close, high=last.close + 15.0, low=last.close - 15.0,
                     close=last.close + 1.0, volume=1)
     ctx = make_ctx(m15_candles=candles + [spike])
-    passed, reason, _ = engine.check_strat_03_regime_filter(ctx)
+    passed, reason, data = engine.check_strat_03_regime_filter(ctx)
     assert not passed
     assert "percentile" in reason.lower()
+    # screenshot-fixes item 8: a correct ordinal suffix ("2nd", not "2th").
+    from core.formatting import ordinal
+    assert f"{ordinal(round(data['atr_percentile']))} percentile" in reason
 
 
 # --- FR-STRAT-04: multi-timeframe trend agreement ---------------------------
@@ -228,6 +231,29 @@ def test_strat_04_fails_when_h1_is_flat():
     flat_h1 = [_candle(100.0, time=i) for i in range(250)]  # ema50 == ema200, no clear direction
     ctx = make_ctx(h1_candles=flat_h1, m15_candles=_trend_candles(60))
     assert not engine.check_strat_04_trend_agreement(ctx)[0]
+
+
+# --- screenshot-fixes round item 10: pick_best_direction ("Best side") -----
+
+def test_pick_best_direction_uses_trend_agreement_when_no_ai_bias():
+    ctx = make_ctx(h1_candles=_trend_candles(250, start=300.0, step=-1.0), m15_candles=_trend_candles(60, start=300.0, step=-1.0))
+    assert engine.pick_best_direction(ctx) == "sell"
+
+
+def test_pick_best_direction_prefers_ai_bias_over_trend():
+    ctx = make_ctx(
+        h1_candles=_trend_candles(250), m15_candles=_trend_candles(60),  # trend agrees on "buy"
+        news_bias="sell",
+    )
+    assert engine.pick_best_direction(ctx) == "sell"
+
+
+def test_pick_best_direction_is_none_without_trend_agreement_or_ai_bias():
+    ctx = make_ctx(
+        h1_candles=_trend_candles(250, start=100.0, step=1.0),
+        m15_candles=_trend_candles(60, start=300.0, step=-1.0),
+    )
+    assert engine.pick_best_direction(ctx) is None
 
 
 # --- recent momentum filter: optional, off by default -----------------------
@@ -450,6 +476,19 @@ def test_strat_06_passes_on_a_confirmed_pullback():
         m5_candles=[_candle(101.0, open_=100.0)],  # closed up, confirms the buy
     )
     assert engine.check_strat_06_entry_trigger(ctx, "buy")[0]
+
+
+def test_strat_06_always_reports_the_m15_ema20_pullback_level():
+    # screenshot-fixes round item 4: the "Limit price" pre-fill needs this
+    # regardless of which branch the check actually returns from.
+    from marketdata.indicators import ema
+
+    candles = _pullback_m15_candles()
+    expected = ema(candles, 20)
+    _passed, _reason, data = engine.check_strat_06_entry_trigger(
+        make_ctx(m15_candles=candles, m5_candles=[_candle(101.0, open_=100.0)]), "buy",
+    )
+    assert data["m15_ema20"] == expected
 
 
 # --- FR-STRAT-07: spread filter ----------------------------------------------
@@ -761,3 +800,50 @@ def test_evaluate_direction_verbose_reward_risk_fails_without_enough_atr_history
     rr = next(r for r in results if r.rule_id == "STRAT-RR")
     assert not rr.passed
     assert "stop loss" in rr.reason.lower()
+
+
+# --- screenshot-fixes round item 5: hide checks irrelevant to the symbol --
+
+def test_evaluate_direction_verbose_hides_the_jpy_check_for_other_symbols():
+    with ExitStack() as stack:
+        for p in _all_checks_passing_patches():
+            stack.enter_context(p)
+        ctx = make_ctx(symbol="XAUUSDm", m15_candles=_pullback_m15_candles())
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    assert "STRAT-JPY" not in {r.rule_id for r in results}
+
+
+def test_evaluate_direction_verbose_shows_the_jpy_check_for_usdjpy():
+    with ExitStack() as stack:
+        for p in _all_checks_passing_patches():
+            stack.enter_context(p)
+        ctx = make_ctx(symbol="USDJPYm", m15_candles=_pullback_m15_candles())
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    assert "STRAT-JPY" in {r.rule_id for r in results}
+
+
+def test_evaluate_direction_verbose_relabels_market_hours_for_btc():
+    with ExitStack() as stack:
+        for p in _all_checks_passing_patches():
+            stack.enter_context(p)
+        ctx = make_ctx(symbol="BTCUSDm", m15_candles=_pullback_m15_candles())
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    by_id = {r.rule_id: r for r in results}
+    assert by_id["STRAT-00"].label == "24/7 market"
+
+
+def test_evaluate_direction_verbose_does_not_repeat_the_session_override_text():
+    # Leaves check_strat_00_market_hours/check_strat_01_session_filter
+    # real (both short-circuit identically on the override) — every
+    # other check is mocked out as usual.
+    patches = _all_checks_passing_patches()
+    with ExitStack() as stack:
+        for p in (patches[1], *patches[3:]):
+            stack.enter_context(p)
+        ctx = make_ctx(
+            symbol="XAUUSDm", m15_candles=_pullback_m15_candles(),
+            settings={**DEFAULT_SETTINGS, "ignore_session_window": True},
+        )
+        results = engine.evaluate_direction_verbose(ctx, "buy")
+    texts = [r.reason for r in results if "override" in r.reason.lower()]
+    assert len(texts) == 1

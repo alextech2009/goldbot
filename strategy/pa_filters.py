@@ -32,11 +32,13 @@ def _enabled(ctx, name: str) -> bool:
 
 def check_direction_filters(ctx, direction: str):
     """Filters that need only the trend direction and the AI vote.
-    Returns (passed, reason, filter_name).
+    Returns (passed, reason, filter_name). Screenshot-fixes round item 6:
+    every branch, including the trivial passes, states its real result —
+    the day type and why it didn't block — instead of a blank reason.
     """
     label = yesterday_type(ctx.pa)
     if label is None:
-        return True, "", None
+        return True, "Not applicable — not enough daily candle history to classify yesterday.", None
 
     if label in _STRONG_DIRECTION and _enabled(ctx, "strong_day") and direction != _STRONG_DIRECTION[label]:
         need = ctx.settings.get("pa_strong_day_min_conf", 75.0)
@@ -70,7 +72,7 @@ def check_direction_filters(ctx, direction: str):
                 f"Yesterday was a choppy day; ADX {value:.1f} doesn't clearly pass (needs {adx_min:.0f}).",
                 "choppy_day",
             )
-    return True, "", None
+    return True, f"Yesterday was a {label.replace('_', ' ')} day; no extra restriction applies to a {direction} trade.", None
 
 
 def nearest_level_ahead(levels: dict, direction: str, entry_price: float):

@@ -20,6 +20,11 @@ STATUS_CHOICES = [
     ("cancelled", "Cancelled"),
     ("rejected", "Rejected"),
     ("ambiguous", "Ambiguous"),
+    # Real-time-page amendment round 2: the always-show card's own
+    # "Refresh signal" button replaces a stale frozen setup with a fresh
+    # one and archives the old one under this status, same spirit as
+    # expired/cancelled.
+    ("replaced_stale", "Replaced (stale)"),
 ]
 
 RISK_STATUS_CHOICES = [("GREEN", "Green"), ("AMBER", "Amber"), ("RED", "Red")]
@@ -40,6 +45,11 @@ SOURCE_CHOICES = [
     ("block_suggestion", "Block suggestion"),
     ("momentum_filter_block", "Momentum filter block"),
     ("manual_override", "Manual override (Place anyway)"),
+    # Real-time-page amendment round 2: the always-show card itself never
+    # publishes anything — this marks the one History row it creates when
+    # one of its own frozen setups resolves (TP/SL hit, expires, or is
+    # replaced for being stale), purely so it stays visible/auditable.
+    ("card_preview", "Always-show card (not published)"),
 ]
 
 
@@ -169,6 +179,12 @@ class SignalCardState(models.Model):
     volume = models.FloatField()
     forced_min_lot = models.BooleanField(default=False)
     created_at = models.DateTimeField()
+    # Real-time-page amendment round 2: the latest GREEN/AMBER/RED status
+    # and its reason, refreshed every build_signal_card call — kept only
+    # so a resolution (TP/SL hit, expired, replaced-stale) can log an
+    # accurate snapshot to Signal history; never read for gating.
+    risk_status = models.CharField(max_length=5, blank=True, default="")
+    status_reason = models.TextField(blank=True, default="")
 
 
 class SignalEvent(models.Model):

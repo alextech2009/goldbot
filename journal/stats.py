@@ -32,14 +32,26 @@ def week_start_balance(current_balance, today=None):
     return earliest.starting_balance if earliest else current_balance
 
 
-def trades_opened_today_count(today=None):
+def trades_opened_today_count(today=None, account_login=None):
     today = today or timezone.localdate()
-    return Trade.objects.filter(opened_at__date=today).count()
+    qs = Trade.objects.filter(opened_at__date=today)
+    if account_login is not None:
+        qs = qs.filter(account_login=account_login)
+    return qs.count()
 
 
-def consecutive_losses():
+def consecutive_losses(account_login=None):
+    """Screenshot-fixes round item 1: scoped to one MT5 account when
+    given one — a losing streak on an old account no longer pauses a
+    freshly connected one that's never lost a trade. `account_login`
+    stays optional (unscoped = every account) since older Trade rows,
+    written before this field existed, have it as None.
+    """
+    qs = Trade.objects.filter(closed_at__isnull=False)
+    if account_login is not None:
+        qs = qs.filter(account_login=account_login)
     count = 0
-    for trade in Trade.objects.filter(closed_at__isnull=False).order_by("-closed_at"):
+    for trade in qs.order_by("-closed_at"):
         if trade.is_loss:
             count += 1
         else:
@@ -47,8 +59,10 @@ def consecutive_losses():
     return count
 
 
-def last_loss_at(symbol=None):
+def last_loss_at(symbol=None, account_login=None):
     qs = Trade.objects.filter(closed_at__isnull=False, pnl__lt=0)
+    if account_login is not None:
+        qs = qs.filter(account_login=account_login)
     if symbol:
         qs = qs.filter(symbol=symbol)
     trade = qs.order_by("-closed_at").first()

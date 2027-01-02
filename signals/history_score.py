@@ -51,6 +51,23 @@ def adx_band(adx_value: float | None) -> str:
     return "40+"
 
 
+def _matching_signals(
+    symbol: str, direction: str, *, session: str, adx_band_label: str,
+    confidence_band_label: str, prev_day_type, now,
+) -> list:
+    since = now - timedelta(days=LOOKBACK_DAYS)
+    candidates = Signal.objects.filter(
+        symbol=symbol, direction=direction, session_label=session,
+        created_at__gte=since, resolved_at__isnull=False, result_r__isnull=False,
+    )
+    return [
+        s for s in candidates
+        if adx_band(s.adx_at_creation) == adx_band_label
+        and _confidence_band_label(s.confidence_pct) == confidence_band_label
+        and (s.pa_context or {}).get("prev_day_type") == prev_day_type
+    ]
+
+
 def maths_score(
     symbol: str, direction: str, *, session: str, adx_band_label: str,
     confidence_band_label: str, prev_day_type, now=None,
@@ -60,18 +77,27 @@ def maths_score(
     `MIN_SAMPLES` matches — never a guess from a smaller sample.
     """
     now = now or timezone.now()
-    since = now - timedelta(days=LOOKBACK_DAYS)
-    candidates = Signal.objects.filter(
-        symbol=symbol, direction=direction, session_label=session,
-        created_at__gte=since, resolved_at__isnull=False, result_r__isnull=False,
+    matches = _matching_signals(
+        symbol, direction, session=session, adx_band_label=adx_band_label,
+        confidence_band_label=confidence_band_label, prev_day_type=prev_day_type, now=now,
     )
-    matches = [
-        s for s in candidates
-        if adx_band(s.adx_at_creation) == adx_band_label
-        and _confidence_band_label(s.confidence_pct) == confidence_band_label
-        and (s.pa_context or {}).get("prev_day_type") == prev_day_type
-    ]
     if len(matches) < MIN_SAMPLES:
         return None
     wins = sum(1 for s in matches if s.result_r > 0)
     return wins / len(matches) * 100.0
+
+
+def maths_score_sample_count(
+    symbol: str, direction: str, *, session: str, adx_band_label: str,
+    confidence_band_label: str, prev_day_type, now=None,
+) -> int:
+    """Screenshot-fixes round item 9: how many matching past signals exist
+    so far for this exact bucket — shown as "Not enough history yet (N
+    similar trades, needs 30)" instead of a bare "—" while maths_score()
+    is still None.
+    """
+    now = now or timezone.now()
+    return len(_matching_signals(
+        symbol, direction, session=session, adx_band_label=adx_band_label,
+        confidence_band_label=confidence_band_label, prev_day_type=prev_day_type, now=now,
+    ))

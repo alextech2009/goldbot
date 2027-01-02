@@ -458,6 +458,25 @@ class TradeViewTests(TestCase):
         self.assertEqual(order.sl, 2590.0)
         self.assertEqual(order.tp, 2620.0)
 
+    def test_place_limit_order_rounds_prices_to_the_symbols_tick_size(self):
+        # screenshot-fixes round item 3: BTC's tick is 0.01 — every price
+        # landing on the order, including the user's own hand-typed
+        # limit_price, is rounded to it.
+        Tick.objects.create(symbol="BTCUSDm", bid=47214.0, ask=47215.0)
+        SymbolSpec.objects.create(
+            symbol="BTCUSDm", point=0.01, contract_size=1.0, tick_value=0.01,
+            trade_stops_level=50, volume_min=0.01, volume_max=100.0, volume_step=0.01,
+        )
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "BTCUSDm", "direction": "sell",
+            "entry_price": "47215.0", "sl_price": "47215.10294", "tp_price": "47190.0", "volume": "0.01",
+            "card_status": "GREEN", "limit_price": "47220.10294",
+        })
+        order = PendingOrder.objects.get()
+        self.assertEqual(order.limit_price, 47220.10)
+        self.assertEqual(order.sl, 47220.21)
+
     def test_place_limit_order_rejects_a_buy_limit_above_the_current_price(self):
         Tick.objects.create(symbol="XAUUSDm", bid=2649.0, ask=2650.0)
         self.client.force_login(self.user)

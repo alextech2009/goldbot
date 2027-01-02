@@ -15,11 +15,11 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from core.models import AccountSnapshot, NotificationEvent
+from core.models import AccountRiskState, NotificationEvent
 from core.notifications import notify
-from core.settings_store import get_setting, set_setting
+from core.settings_store import get_setting
 from execution.controls import close_all
-from journal.stats import get_or_create_daily_stats, week_start_balance
+from journal.stats import get_or_create_daily_stats
 from mt5.mock_client import MockMT5Client
 from risk.engine import (
     RiskContext,
@@ -36,17 +36,21 @@ def _build_minimal_context(mt5_client, *, now) -> RiskContext:
     uses for a context built around one rule).
     """
     account = mt5_client.account_info()
-    snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
-    peak_equity = snapshot.peak_equity if snapshot else account.equity
-    today_stats = get_or_create_daily_stats(account.balance, is_mock=type(mt5_client) is MockMT5Client)
+    # Screenshot-fixes round item 1: same per-account risk state the
+    # other two context builders use.
+    risk_state = AccountRiskState.sync(account.login, balance=account.balance, equity=account.equity, now=now)
+    # Kept purely for the data-purge mock/real record (FR-SET purge item
+    # 1) — its own starting-balance value no longer feeds any risk check,
+    # AccountRiskState above does that now, per-account.
+    get_or_create_daily_stats(account.balance, is_mock=type(mt5_client) is MockMT5Client)
 
     return RiskContext(
-        now=now, balance=account.balance, equity=account.equity, peak_equity=peak_equity,
+        now=now, balance=account.balance, equity=account.equity, peak_equity=risk_state.peak_equity,
         margin_used=account.margin, margin_free=account.margin_free, required_margin=0.0,
         point=0.0, tick_value=0.0, trade_stops_level_points=0, spread_points=0.0, atr14=0.0,
-        today_start_balance=today_stats.starting_balance,
-        week_start_balance=week_start_balance(account.balance),
-        kill_switch_locked=get_setting("risk_kill_switch_locked"),
+        today_start_balance=risk_state.daily_start_balance,
+        week_start_balance=risk_state.weekly_start_balance,
+        kill_switch_locked=risk_state.kill_switch_locked,
         settings={
             "drawdown_pct": get_setting("risk_drawdown_pct"),
             "daily_loss_pct": get_setting("risk_daily_loss_pct"),
@@ -74,7 +78,10 @@ def check_and_engage_limits(mt5_client, *, now=None) -> None:
 
     if not ctx.kill_switch_locked and is_drawdown_kill_switch_triggered(ctx):
         close_all(mt5_client)
-        set_setting("risk_kill_switch_locked", True)
+        account_login = mt5_client.account_info().login
+        AccountRiskState.objects.filter(account_login=account_login).update(
+            kill_switch_locked=True, kill_switch_locked_at=now, updated_at=now,
+        )
         notify(
             "kill_switch",
             "Drawdown kill switch engaged — every position was closed. "

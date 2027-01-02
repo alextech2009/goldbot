@@ -50,7 +50,9 @@ from core.backups import create_backup, list_backups, restore_backup
 from core.build_flavor import is_customer_build
 from core.data_purge import preview_mock_data, purge_mock_data
 from core.diagnostics import export_diagnostics
+from core.formatting import round_to_tick
 from core.models import (
+    AccountRiskState,
     AccountSnapshot,
     AuditLog,
     BrokerAccount,
@@ -86,7 +88,7 @@ from news.symbols import CANONICAL_SYMBOLS, canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from priceaction.stats import stats_by_day_type, stats_by_mode, stats_by_pattern_presence
 from risk.settings_gate import set_risk_setting
-from signals.card import build_signal_card, check_both_sides
+from signals.card import build_signal_card, check_both_sides, refresh_signal_card, reprice_preview
 from signals.models import STATUS_CHOICES, SignalEvent, Watch
 from signals.models import Signal as SignalsSignal
 from signals.stats import signal_csv_rows, signal_stats
@@ -327,7 +329,7 @@ def _cancel_watch_from_post(request) -> None:
     )
 
 
-def _create_pending_order_from_post(request) -> str | None:
+def _create_pending_order_from_post(request) -> tuple[bool, str]:
     """The signal card's "Place limit order" button (message-1 item 6).
     Keeps the card's own SL/TP *distance* from its market entry_price,
     re-anchored to the user's chosen limit_price, so the R:R shown on
@@ -335,20 +337,22 @@ def _create_pending_order_from_post(request) -> str | None:
     confirm_amber gating as "Place"/"Place anyway" — the authoritative
     risk-engine check happens when run_bot actually sends it to the
     broker (execution.pipeline._place_pending_limit_order), same as
-    every other manual trade. Returns the success message, or None if
-    the form was incomplete or the price is on the wrong side of the
-    market for a limit order.
+    every other manual trade. Returns (queued, message) — queued is False
+    for an incomplete form, or when price has already passed the chosen
+    limit level (real-time-page amendment round 2: a limit order at a
+    level price has already passed would fill immediately, so this warns
+    and points at "Place trade" instead rather than silently failing).
     """
     symbol = request.POST.get("symbol", "").strip()
     direction = request.POST.get("direction", "").strip()
     if not symbol or direction not in ("buy", "sell"):
-        return None
+        return False, "Couldn't queue that limit order — check the price and try again."
 
     card_status = request.POST.get("card_status", "").strip()
     if card_status in ("RED", "WAIT"):
-        return None
+        return False, "Couldn't queue that limit order — check the price and try again."
     if card_status == "AMBER" and not request.POST.get("confirm_amber"):
-        return None
+        return False, "Couldn't queue that limit order — check the price and try again."
 
     try:
         entry_price = float(request.POST.get("entry_price", ""))
@@ -357,20 +361,36 @@ def _create_pending_order_from_post(request) -> str | None:
         volume = float(request.POST.get("volume", ""))
         limit_price = float(request.POST.get("limit_price", ""))
     except ValueError:
-        return None
+        return False, "Couldn't queue that limit order — check the price and try again."
 
     tick = Tick.objects.filter(symbol=symbol).order_by("-created_at").first()
     current_price = (tick.ask if direction == "buy" else tick.bid) if tick else None
     if current_price is not None:
-        if direction == "buy" and limit_price >= current_price:
-            return None
-        if direction == "sell" and limit_price <= current_price:
-            return None
+        passed_level = (
+            (direction == "buy" and limit_price >= current_price)
+            or (direction == "sell" and limit_price <= current_price)
+        )
+        if passed_level:
+            return False, (
+                f"Price ({current_price:g}) has already passed your limit level ({limit_price:g}) — "
+                "it would fill immediately. Use \"Place trade\" for a market order instead."
+            )
 
     sl_distance = abs(entry_price - sl_price)
     tp_distance = abs(tp_price - entry_price)
     new_sl = limit_price - sl_distance if direction == "buy" else limit_price + sl_distance
     new_tp = limit_price + tp_distance if direction == "buy" else limit_price - tp_distance
+
+    # Screenshot-fixes round item 3: the user's own typed limit_price, and
+    # the distance-based re-anchoring above, both carry raw float
+    # precision — round every price landing on the order to this
+    # symbol's own tick size, same as strategy.sltp.resolve_sl_tp already
+    # does for a market order.
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    if spec is not None and spec.point:
+        limit_price = round_to_tick(limit_price, spec.point)
+        new_sl = round_to_tick(new_sl, spec.point)
+        new_tp = round_to_tick(new_tp, spec.point)
 
     expiry_minutes = get_setting("sig_expiry_minutes")
     PendingOrder.objects.create(
@@ -378,7 +398,7 @@ def _create_pending_order_from_post(request) -> str | None:
         limit_price=limit_price, sl=new_sl, tp=new_tp,
         expires_at=timezone.now() + timedelta(minutes=expiry_minutes),
     )
-    return (
+    return True, (
         f"Queued a {direction.upper()} limit order on {symbol} at {limit_price:g} "
         f"(SL {new_sl:g}, TP {new_tp:g}), expiring in {expiry_minutes:g} min if unfilled."
     )
@@ -475,6 +495,14 @@ class TradeView(LoginRequiredMixin, View):
             context["check_both_sides_symbol"] = check_both_sides_symbol
             context["both_sides"] = check_both_sides(check_both_sides_symbol)
 
+        # Real-time-page amendment round 2: a stale card's Place button
+        # links here instead of submitting straight away, so the old vs.
+        # new numbers can be shown before anything is queued.
+        reprice_symbol = request.GET.get("reprice_symbol", "").strip()
+        if reprice_symbol:
+            context["reprice_symbol"] = reprice_symbol
+            context["reprice"] = reprice_preview(reprice_symbol)
+
         return render(request, self.template_name, context)
 
     def post(self, request):
@@ -536,17 +564,25 @@ class TradeView(LoginRequiredMixin, View):
             _cancel_watch_from_post(request)
             messages.success(request, "Watch cancelled.")
         elif action == "place_limit_order":
-            message = _create_pending_order_from_post(request)
-            if message is None:
-                messages.error(request, "Couldn't queue that limit order — check the price and try again.")
-            else:
+            queued, message = _create_pending_order_from_post(request)
+            if queued:
                 messages.success(request, message)
+            else:
+                messages.error(request, message)
         elif action == "cancel_limit_order":
             pending_id = request.POST.get("pending_order_id", "").strip()
             updated = PendingOrder.objects.filter(
                 id=pending_id, status__in=("pending", "cancel_requested"),
             ).update(status="cancel_requested")
             messages.success(request, "Cancel requested." if updated else "That limit order is no longer pending.")
+        elif action == "refresh_signal":
+            # Real-time-page amendment round 2: replaces a stale frozen
+            # setup with a fresh one, archiving the old one to Signals
+            # History as "Replaced (stale)".
+            if refresh_signal_card(symbol):
+                messages.success(request, f"Replaced the stale {symbol} signal with a fresh one.")
+            else:
+                messages.error(request, "There was no frozen signal to refresh for that symbol.")
         else:
             messages.error(request, "Unknown action.")
 
@@ -639,8 +675,8 @@ class SignalsView(LoginRequiredMixin, View):
             direction = request.POST.get("direction", "").strip()
             if symbol not in get_setting("active_symbols"):
                 messages.error(request, "Pick one of the active symbols.")
-            elif direction not in ("buy", "sell", "both"):
-                messages.error(request, "Pick Buy, Sell or Both.")
+            elif direction not in ("buy", "sell", "both", "auto"):
+                messages.error(request, "Pick Auto, Buy, Sell or Both.")
             else:
                 # The dashboard process has no MT5 connection (only run_bot
                 # does) — queue a Command the same way "Take this trade"
@@ -648,13 +684,17 @@ class SignalsView(LoginRequiredMixin, View):
                 # queues one buy and one sell Command rather than teaching
                 # generate_manual_signal a third direction — each is sized
                 # and risk-checked independently, exactly as if generated
-                # one at a time.
+                # one at a time. "Auto" (screenshot-fixes round item 10)
+                # passes straight through — generate_manual_signal resolves
+                # the best side itself, once it has a live strategy context.
                 directions = ("buy", "sell") if direction == "both" else (direction,)
                 for one_direction in directions:
                     Command.objects.create(
                         created_by=request.user, action="generate_signal", symbol=symbol, direction=one_direction,
                     )
-                label = "a buy and a sell signal" if direction == "both" else f"a {direction} signal"
+                label = {"both": "a buy and a sell signal", "auto": "the best-side signal"}.get(
+                    direction, f"a {direction} signal",
+                )
                 messages.success(request, f"Queued generating {label} for {symbol}.")
             return redirect(reverse("dashboard:signals"))
 
@@ -1122,6 +1162,15 @@ class SettingsView(LoginRequiredMixin, View):
 
     def get(self, request):
         groups = self._visible_schema_groups()
+        # Screenshot-fixes round item 1: the kill switch is per-account
+        # now (AccountRiskState) — shown (and reset) for whichever
+        # account is actually connected right now, not a global flag.
+        current_snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
+        current_account_login = current_snapshot.account_login if current_snapshot else None
+        current_account_risk_state = (
+            AccountRiskState.objects.filter(account_login=current_account_login).first()
+            if current_account_login is not None else None
+        )
         context = {
             "groups": groups,
             "tabs": self.TABS,
@@ -1133,7 +1182,8 @@ class SettingsView(LoginRequiredMixin, View):
             # warning on the one-time enable-live-trading dialog instead.
             "demo_trades_completed": demo_trades_completed_count(),
             "min_demo_trades_for_live": get_setting("risk_min_demo_trades_for_live"),
-            "kill_switch_locked": get_setting("risk_kill_switch_locked"),
+            "kill_switch_locked": bool(current_account_risk_state and current_account_risk_state.kill_switch_locked),
+            "kill_switch_account_login": current_account_login,
             "has_finnhub_key": bool(get_secret("news_finnhub_api_key")),
             "has_gemini_key": bool(get_secret("ai_gemini_api_key")),
             "has_claude_api_key": bool(get_secret("ai_claude_api_key")),
@@ -1300,9 +1350,29 @@ class SettingsView(LoginRequiredMixin, View):
             if not password_confirmed(request):
                 messages.error(request, "Enter your password to reset the kill switch.")
                 return redirect(reverse("dashboard:settings"))
-            set_setting("risk_kill_switch_locked", False, user=request.user)
-            AuditLog.objects.create(user=request.user, action="kill_switch_reset", detail="")
-            messages.success(request, "Kill switch reset — the bot can trade again.")
+            if request.POST.get("kill_switch_confirm", "").strip().upper() != "RESET":
+                messages.error(request, 'Type "RESET" to confirm resetting the kill switch.')
+                return redirect(reverse("dashboard:settings"))
+            # Screenshot-fixes round item 1: resets only the currently
+            # connected account's own lock (AccountRiskState) — an old
+            # account's lock, if any, is untouched.
+            snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
+            account_login = snapshot.account_login if snapshot else None
+            now = timezone.now()
+            updated = (
+                AccountRiskState.objects.filter(account_login=account_login).update(
+                    kill_switch_locked=False, kill_switch_reset_at=now, kill_switch_reset_by=request.user,
+                    updated_at=now,
+                )
+                if account_login is not None else 0
+            )
+            AuditLog.objects.create(
+                user=request.user, action="kill_switch_reset", detail=f"account_login={account_login}",
+            )
+            if updated:
+                messages.success(request, "Kill switch reset — the bot can trade again.")
+            else:
+                messages.error(request, "Couldn't find a risk state for the connected account to reset.")
             return redirect(reverse("dashboard:settings"))
 
         if action == "check_updates":

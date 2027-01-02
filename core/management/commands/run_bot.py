@@ -67,6 +67,11 @@ RECONNECT_BACKOFF_MAX_SECONDS = 120  # FR-SET-04
 EABRIDGE_RELAUNCH_MIN_INTERVAL_SECONDS = 120  # SETUP-07: don't call `open -a` every backoff tick
 SIGNAL_EXPIRY_CHECK_SECONDS = 60  # SIG-05
 SIGNAL_OUTCOME_CHECK_SECONDS = 60  # SIG-16 to SIG-19
+# Screenshot-fixes round item 2: checked far more often than the AI risk
+# view's own staleness interval, so refresh_risk_views' own "the signal is
+# newer than its last view" check can fire within seconds of a fresh
+# signal instead of waiting up to a full ai_briefing_interval_minutes.
+AI_RISK_VIEW_CHECK_SECONDS = 15
 NEWS_EXIT_CHECK_SECONDS = 60  # NX-01
 WATCH_CHECK_SECONDS = 60  # "Watch and tell me"
 
@@ -336,7 +341,7 @@ class Command(BaseCommand):
                     refresh_trade_plans_and_briefings(client)
                     last_ai_refresh = loop_start
 
-                if loop_start - last_ai_risk_view_refresh >= ai_refresh_seconds:  # message-2 item 4
+                if loop_start - last_ai_risk_view_refresh >= AI_RISK_VIEW_CHECK_SECONDS:  # message-2 item 4
                     refresh_risk_views()
                     last_ai_risk_view_refresh = loop_start
 

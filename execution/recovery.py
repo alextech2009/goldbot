@@ -16,6 +16,7 @@ def recover_open_positions(mt5_client) -> int:
     """
     magic = get_setting("exec_magic_number")
     tracked_tickets = set(Trade.objects.filter(ticket__isnull=False).values_list("ticket", flat=True))
+    account = mt5_client.account_info()
 
     recovered = 0
     for position in mt5_client.positions_get():
@@ -25,7 +26,7 @@ def recover_open_positions(mt5_client) -> int:
             ticket=position.ticket, symbol=position.symbol, direction=position.direction,
             volume=position.volume, open_price=position.open_price, sl=position.sl, tp=position.tp,
             initial_sl_distance=abs(position.open_price - position.sl) if position.sl else None,
-            opened_at=timezone.now(),
+            opened_at=timezone.now(), is_demo=account.is_demo, account_login=account.login,
         )
         recovered += 1
     return recovered

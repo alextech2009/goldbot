@@ -4,8 +4,8 @@ from unittest.mock import patch
 import pytest
 
 from ai.models import TradePlan
-from core.models import AccountSnapshot, Tick
-from core.settings_store import get_setting, set_setting
+from core.models import AccountRiskState, AccountSnapshot, Tick
+from core.settings_store import get_setting
 from marketdata.models import CandleBar, SymbolSpec
 from signals import card
 from strategy.engine import CheckResult
@@ -20,6 +20,7 @@ _NOW = datetime(2025, 6, 4, 14, 0, tzinfo=UTC)
 def seed_analysis_cache(symbol="EURUSDm"):
     AccountSnapshot.objects.update_or_create(
         pk=1, defaults={
+            "account_login": 1,
             "balance": 1000.0, "equity": 1000.0, "currency": "USD", "peak_equity": 1000.0,
             "margin_used": 0.0, "margin_free": 1000.0, "margin_level_pct": 0.0, "leverage": 100,
         },
@@ -110,6 +111,35 @@ def test_green_when_strategy_and_risk_both_pass():
     assert not result.risk_rejections
 
 
+def test_pullback_limit_price_is_the_rounded_m15_ema20_from_the_checklist():
+    # screenshot-fixes round item 4: the "Limit price" pre-fill.
+    seed_analysis_cache()
+    seed_m15_candles()
+    checklist = [
+        *_passing_checklist(),
+        CheckResult("STRAT-06", "Entry trigger (pullback)", True, "ok", {"m15_ema20": 1.050127}),
+    ]
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=checklist),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.pullback_limit_price == pytest.approx(1.05013)
+
+
+def test_pullback_limit_price_is_none_without_a_strat_06_result():
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        result = card.build_signal_card("EURUSDm", now=_NOW)
+    assert result.pullback_limit_price is None
+
+
 def test_amber_when_a_strategy_check_fails_but_risk_passes():
     seed_analysis_cache()
     seed_m15_candles()
@@ -131,7 +161,7 @@ def test_amber_when_a_risk_rule_only_warns():
     # "I ACCEPT"), it's just AMBER instead of hidden.
     seed_analysis_cache()
     seed_m15_candles()
-    set_setting("risk_kill_switch_locked", True)
+    AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
     with (
         patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
         patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),

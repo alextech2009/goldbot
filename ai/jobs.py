@@ -63,7 +63,11 @@ def refresh_risk_views(*, now=None):
     symbol's current signal card (signals.card.build_signal_card — cached
     data only, no mt5_client needed here either). Skipped entirely for a
     WAIT card (no direction): there's nothing concrete yet for the AI to
-    explain. Same staleness interval as trade plans/briefings above.
+    explain. Same staleness interval as trade plans/briefings above, PLUS
+    — screenshot-fixes round item 2 — regenerated immediately once the
+    signal itself is newer than its last risk view (a fresh freeze or a
+    Refresh signal), so it's never still explaining a stale setup for up
+    to a full interval after a brand new one appears.
     """
     now = now or timezone.now()
     interval_minutes = get_setting("ai_briefing_interval_minutes")
@@ -80,7 +84,10 @@ def refresh_risk_views(*, now=None):
         latest_view = (
             RiskView.objects.filter(symbol=canonical, direction=card.direction).order_by("-created_at").first()
         )
-        if _is_stale(latest_view, now, interval_minutes):
+        signal_is_newer = (
+            card.created_at is not None and latest_view is not None and latest_view.created_at < card.created_at
+        )
+        if signal_is_newer or _is_stale(latest_view, now, interval_minutes):
             get_risk_view(card, canonical, now=now)
 
 

@@ -6,7 +6,7 @@ itself stays a pure function of (TradeRequest, RiskContext).
 
 from django.utils import timezone
 
-from core.models import AccountSnapshot, InstrumentSettings
+from core.models import AccountRiskState, InstrumentSettings
 from core.settings_store import get_setting
 from journal.stats import (
     consecutive_losses,
@@ -15,7 +15,6 @@ from journal.stats import (
     last_closed_trade,
     last_loss_at,
     trades_opened_today_count,
-    week_start_balance,
 )
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
@@ -120,17 +119,21 @@ def build_context(
         for p in mt5_client.positions_get()
     ]
 
-    snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
-    peak_equity = snapshot.peak_equity if snapshot else account.equity
-
-    today_stats = get_or_create_daily_stats(account.balance, is_mock=type(mt5_client) is MockMT5Client)
+    # Screenshot-fixes round item 1: peak equity, the daily/weekly
+    # starting balance and the kill-switch lock are all per-login now
+    # (AccountRiskState) — never carried over from a different MT5
+    # account that happened to connect before this one.
+    risk_state = AccountRiskState.sync(account.login, balance=account.balance, equity=account.equity, now=now)
+    # Kept purely for the data-purge mock/real record (FR-SET purge item
+    # 1) — see risk/limit_monitor.py's identical call for why.
+    get_or_create_daily_stats(account.balance, is_mock=type(mt5_client) is MockMT5Client)
     last_closed = last_closed_trade(symbol)
 
     return RiskContext(
         now=now,
         balance=account.balance,
         equity=account.equity,
-        peak_equity=peak_equity,
+        peak_equity=risk_state.peak_equity,
         margin_used=account.margin,
         margin_free=account.margin_free,
         required_margin=required_margin,
@@ -140,18 +143,18 @@ def build_context(
         spread_points=spread_points,
         atr14=atr14,
         open_positions=open_positions,
-        today_start_balance=today_stats.starting_balance,
-        week_start_balance=week_start_balance(account.balance),
-        consecutive_losses=consecutive_losses(),
-        last_loss_at=last_loss_at(),
-        last_loss_at_for_symbol=last_loss_at(symbol),
+        today_start_balance=risk_state.daily_start_balance,
+        week_start_balance=risk_state.weekly_start_balance,
+        consecutive_losses=consecutive_losses(account.login),
+        last_loss_at=last_loss_at(account_login=account.login),
+        last_loss_at_for_symbol=last_loss_at(symbol, account_login=account.login),
         last_closed_trade_volume_for_symbol=last_closed.volume if last_closed else None,
         last_closed_trade_was_loss_for_symbol=last_closed.is_loss if last_closed else False,
         demo_trades_completed=demo_trades_completed_count(),
-        trades_opened_today=trades_opened_today_count(),
+        trades_opened_today=trades_opened_today_count(account_login=account.login),
         live_trading_enabled=get_setting("live_trading_enabled"),
         news_blackout_active=news_blackout_active,
-        kill_switch_locked=get_setting("risk_kill_switch_locked"),
+        kill_switch_locked=risk_state.kill_switch_locked,
         is_24_7=canonical_symbol(symbol) == "BTCUSD",
         settings=load_settings(symbol),
     )

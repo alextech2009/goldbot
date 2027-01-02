@@ -54,6 +54,12 @@ class Trade(models.Model):
     # on its own field rather than crammed into the 25-char `source`.
     # Blank whenever `source` isn't "manual_override".
     override_reason = models.TextField(blank=True, default="")
+    # Screenshot-fixes round item 1: the MT5 login this trade was opened
+    # on, so the losing-streak cooldown (FR-RISK-10) and today's-trade-
+    # count (FR-RISK-21) can be scoped to one account — null for a trade
+    # opened before this field existed, or recovered (execution.recovery)
+    # without a fresh account_info() call.
+    account_login = models.BigIntegerField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-opened_at"]

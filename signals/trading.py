@@ -141,7 +141,7 @@ def take_signal_trade(mt5_client, signal: Signal, *, confirmed_amber: bool = Fal
         ticket=order_result.ticket, symbol=signal.symbol, direction=signal.direction, volume=volume,
         open_price=current_entry, sl=signal.sl_price, tp=targets[0].price,
         initial_sl_distance=abs(current_entry - signal.sl_price), opened_at=now, is_demo=account.is_demo,
-        pa_context=signal.pa_context,
+        pa_context=signal.pa_context, account_login=account.login,
     )
     signal.trade = trade
     signal.status = "entry_triggered"

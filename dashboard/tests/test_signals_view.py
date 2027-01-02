@@ -141,7 +141,7 @@ class SignalsViewTests(TestCase):
         response = self.client.post(self.url, {"action": "generate", "symbol": "EURUSDm", "direction": "sideways"}, follow=True)
 
         self.assertFalse(Command.objects.filter(action="generate_signal").exists())
-        self.assertContains(response, "Pick Buy, Sell or Both.")
+        self.assertContains(response, "Pick Auto, Buy, Sell or Both.")
 
     def test_generate_action_both_queues_a_buy_and_a_sell_command(self):
         self.client.force_login(self.user)

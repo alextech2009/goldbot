@@ -6,15 +6,24 @@ Every write here is the ONLY path to MT5 data for the rest of the app
 (architecture section 2): the web process never calls an MT5Client itself.
 """
 
+import logging
+
 from django.utils import timezone
 
-from core.models import AccountSnapshot, BotHeartbeat, Tick
+from core.models import AccountRiskState, AccountSnapshot, BotHeartbeat, Tick
 from core.settings_store import get_setting
 from marketdata.models import CandleBar, SymbolSpec
 from mt5.client import TIMEFRAMES
 from mt5.mock_client import MockMT5Client
 
+logger = logging.getLogger(__name__)
+
 STALE_AFTER_SECONDS = 10
+# Screenshot-fixes round item 7: the minimum bars refresh_candles always
+# asks for, regardless of the caller's own `count` — so a short answer
+# from the broker is always measured against the same 300-bar floor the
+# strategy layer actually wants, not whatever a caller happened to pass.
+MIN_BACKFILL_COUNT = 300
 
 
 def stream_ticks(client, symbols):
@@ -33,20 +42,25 @@ def stream_ticks(client, symbols):
 
 def update_account_snapshot(client):
     account = client.account_info()
-    existing_peak = AccountSnapshot.objects.filter(pk=1).values_list("peak_equity", flat=True).first() or 0.0
+    # Screenshot-fixes round item 1: peak equity, the daily/weekly
+    # starting balance and the kill-switch lock all live per-login in
+    # AccountRiskState now, keyed off account.login — never carried over
+    # from whichever account happened to connect before this one.
+    risk_state = AccountRiskState.sync(account.login, balance=account.balance, equity=account.equity)
     AccountSnapshot.objects.update_or_create(
         pk=1,
         defaults={
             "balance": account.balance,
             "equity": account.equity,
             "currency": account.currency,
-            "peak_equity": max(existing_peak, account.equity),
+            "peak_equity": risk_state.peak_equity,
             "margin_used": account.margin,
             "margin_free": account.margin_free,
             "margin_level_pct": account.margin_level,
             "leverage": account.leverage,
             "is_mock": type(client) is MockMT5Client,
             "is_demo": account.is_demo,
+            "account_login": account.login,
         },
     )
 
@@ -81,6 +95,16 @@ def refresh_candles(client, symbols, timeframes=TIMEFRAMES, count=300):
     for symbol in symbols:
         for timeframe in timeframes:
             bars = client.copy_rates(symbol, timeframe, count)
+            if len(bars) < count:
+                # Screenshot-fixes round item 7: the real cause (how many
+                # bars the broker/EA bridge actually returned vs asked
+                # for), logged instead of silently caching a short
+                # history and leaving "Not enough ATR history" as the
+                # only visible symptom downstream.
+                logger.warning(
+                    "Candle backfill short for %s %s: got %d of %d bars requested.",
+                    symbol, timeframe, len(bars), count,
+                )
             CandleBar.objects.filter(symbol=symbol, timeframe=timeframe).delete()
             CandleBar.objects.bulk_create(
                 CandleBar(

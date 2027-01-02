@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from ai.models import TradePlan
 from core.models import (
+    AccountRiskState,
     AccountSnapshot,
     InstrumentSettings,
     NotificationEvent,
@@ -244,7 +245,7 @@ def test_risk_engine_rejection_skips_without_a_trade():
     client = connected_client()
     seed_small_atr_candles()
     set_setting("trading_mode", "auto")
-    set_setting("risk_kill_switch_locked", True)
+    AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
         trade = consider_new_trade(client, "EURUSDm", now=_NOW)
     assert trade is None
@@ -537,7 +538,7 @@ def test_manual_trade_places_past_a_risk_warning_and_tags_it_as_an_override():
     # "manual_override" with the warning recorded for the report card.
     client = connected_client()
     seed_small_atr_candles()
-    set_setting("risk_kill_switch_locked", True)
+    AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
     assert trade is not None
     assert trade.source == "manual_override"
@@ -720,6 +721,63 @@ def test_generate_manual_signal_blocked_by_the_duplicate_guard_logs_a_strategy_b
     assert logged is not None
     assert logged.explanation["mine"]["direction"] == "buy"
     assert logged.explanation["opposite"]["direction"] == "sell"
+
+
+# --- screenshot-fixes round item 10: direction-mismatch / "best side" ------
+
+def test_generate_manual_signal_leads_with_the_mismatch_when_the_click_disagrees_with_the_trend():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    with patch("execution.pipeline.pick_best_direction", return_value="sell"):
+        created = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
+    assert created is not None
+    assert created.direction == "buy"
+    assert created.reason.startswith("You clicked BUY, but the trend is SELL.")
+
+
+def test_generate_manual_signal_has_no_mismatch_lead_in_when_the_click_agrees_with_the_trend():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    with patch("execution.pipeline.pick_best_direction", return_value="buy"):
+        created = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
+    assert created is not None
+    assert not created.reason.startswith("You clicked")
+
+
+def test_generate_manual_signal_auto_resolves_to_the_best_side():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    with patch("execution.pipeline.pick_best_direction", return_value="sell"):
+        created = generate_manual_signal(client, "EURUSDm", "auto", now=_NOW)
+    assert created is not None
+    assert created.direction == "sell"
+    assert created.reason.startswith("Best side right now: SELL.")
+
+
+def test_generate_manual_signal_auto_with_no_clear_side_logs_and_skips():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    with patch("execution.pipeline.pick_best_direction", return_value=None):
+        created = generate_manual_signal(client, "EURUSDm", "auto", now=_NOW)
+    assert created is None
+    assert Signal.objects.filter(reason__icontains="No clear best side").exists()
+
+
+def test_generate_manual_signal_mismatch_explanation_flags_the_suggested_side():
+    client = connected_client()
+    seed_small_atr_candles()
+    seed_analysis_cache()
+    generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)  # first, to trigger the duplicate guard
+    with patch("execution.pipeline.pick_best_direction", return_value="sell"):
+        created_second = generate_manual_signal(client, "EURUSDm", "buy", now=_NOW)
+    assert created_second is None
+    logged = Signal.objects.filter(reason__icontains="strategy breakdown").first()
+    assert logged is not None
+    assert logged.explanation["suggested_side_first"] is True
 
 
 # --- _news_ai_inputs() — feeds FR-STRAT-02/05/10 and FR-RISK-15 -------------
@@ -949,7 +1007,7 @@ def test_pending_limit_order_is_not_blocked_by_a_mere_risk_warning():
     # message-2 amendment: the kill switch is a warning, not a block,
     # for a manual trade — a limit order still gets placed, tagged.
     client = connected_client()
-    set_setting("risk_kill_switch_locked", True)
+    AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
     order = PendingOrder.objects.create(
         symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
         sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),
@@ -1049,7 +1107,7 @@ def test_pending_limit_order_fill_creates_a_trade_and_marks_it_filled():
 
 def test_pending_limit_order_fill_carries_its_override_tag_onto_the_trade():
     client = connected_client()
-    set_setting("risk_kill_switch_locked", True)
+    AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
     order = PendingOrder.objects.create(
         symbol="EURUSDm", direction="buy", volume=0.1, limit_price=1.0400,
         sl=1.0390, tp=1.0420, expires_at=timezone.now() + timezone.timedelta(minutes=60),

@@ -1,7 +1,6 @@
 import pytest
 
-from core.models import AccountSnapshot, NotificationEvent
-from core.settings_store import get_setting
+from core.models import AccountRiskState, NotificationEvent
 from journal.models import DailyStats
 from mt5.mock_client import MockMT5Client
 from risk.limit_monitor import check_and_engage_limits
@@ -19,7 +18,7 @@ def test_no_notification_when_everything_is_within_limits():
     client = connected_client()
     check_and_engage_limits(client)
     assert NotificationEvent.objects.count() == 0
-    assert get_setting("risk_kill_switch_locked") is False
+    assert AccountRiskState.objects.get(account_login=1).kill_switch_locked is False
 
 
 def test_daily_stats_row_is_tagged_mock_for_the_simulator():
@@ -51,19 +50,23 @@ def test_weekly_loss_limit_notifies_once():
 
 def test_drawdown_engages_kill_switch_and_closes_everything():
     client = connected_client()
-    AccountSnapshot.objects.create(balance=100.0, equity=100.0, currency="USD", peak_equity=100.0)
+    # This account's own past peak (100) — not AccountSnapshot, which no
+    # longer feeds the drawdown check (screenshot-fixes round item 1:
+    # peak equity is per-login, AccountRiskState, so a different account
+    # never inherits this one's peak).
+    AccountRiskState.objects.create(account_login=1, peak_equity=100.0)
     client.open_position("XAUUSDm", "buy", 0.1, 2650.0, profit=-80.0)  # equity 33-80 = -47, way past a 100 peak's floor
 
     check_and_engage_limits(client)
 
-    assert get_setting("risk_kill_switch_locked") is True
+    assert AccountRiskState.objects.get(account_login=1).kill_switch_locked is True
     assert client.positions_get() == []
     assert NotificationEvent.objects.filter(kind="kill_switch").count() == 1
 
 
 def test_already_locked_kill_switch_does_not_close_again():
     client = connected_client()
-    AccountSnapshot.objects.create(balance=100.0, equity=100.0, currency="USD", peak_equity=100.0)
+    AccountRiskState.objects.create(account_login=1, peak_equity=100.0)
     client.open_position("XAUUSDm", "buy", 0.1, 2650.0, profit=-80.0)
 
     check_and_engage_limits(client)

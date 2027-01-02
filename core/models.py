@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -176,6 +178,87 @@ class AccountSnapshot(models.Model):
     # brand-new install with no snapshot yet never shows the live banner
     # by mistake.
     is_demo = models.BooleanField(default=True)
+    # Screenshot-fixes round: the MT5 login number of the account this
+    # snapshot is actually for — so the dashboard can show "risk limits
+    # for account {account_login}" and so AccountRiskState (below) can be
+    # looked up for the right account. Null only for a snapshot written
+    # before this field existed.
+    account_login = models.BigIntegerField(null=True, blank=True, db_index=True)
+
+
+class AccountRiskState(models.Model):
+    """Per-MT5-account risk state (FR-RISK-07/08/09/10) — screenshot-fixes
+    round item 1. Before this, peak equity (AccountSnapshot.peak_equity),
+    the weekly/daily starting balance (journal.DailyStats, date-keyed
+    only) and the kill-switch lock (the global "risk_kill_switch_locked"
+    setting) were all shared across every MT5 account a user ever
+    connected: switching from a ~$100 demo account to a fresh $10 one
+    carried the $100 account's peak equity and weekly floor straight
+    over, instantly tripping FR-RISK-08/09 against a brand-new account
+    that had never actually lost anything.
+
+    One row per MT5 login number, fresh the first time this login is
+    seen (peak_equity = that account's own current equity, kill switch
+    unlocked, daily/weekly baselines = its own current balance) — an old
+    login's row is kept, never deleted, so switching back to it later
+    resumes its own history instead of starting over again.
+    """
+
+    account_login = models.BigIntegerField(unique=True, db_index=True)
+    peak_equity = models.FloatField(default=0.0)
+    daily_start_balance = models.FloatField(default=0.0)
+    daily_start_date = models.DateField(null=True, blank=True)
+    # The Monday of the week this balance was recorded for — re-seeded
+    # to the current balance whenever "today" has moved past that week.
+    weekly_start_balance = models.FloatField(default=0.0)
+    weekly_start_date = models.DateField(null=True, blank=True)
+    kill_switch_locked = models.BooleanField(default=False)
+    kill_switch_locked_at = models.DateTimeField(null=True, blank=True)
+    kill_switch_reset_at = models.DateTimeField(null=True, blank=True)
+    kill_switch_reset_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    @classmethod
+    def sync(cls, account_login: int, *, balance: float, equity: float, now=None) -> "AccountRiskState":
+        """Called every update_account_snapshot tick (and from the cached
+        preview path indirectly, via the row this writes): creates this
+        login's row fresh the first time it's seen, raises peak_equity
+        same as before but scoped to this login, and re-seeds the daily/
+        weekly starting balance once the calendar has actually moved on
+        — never on every call, or a losing day would keep resetting its
+        own floor upward.
+        """
+        now = now or timezone.now()
+        today = timezone.localdate(now)
+        monday = today - timedelta(days=today.weekday())
+
+        state, created = cls.objects.get_or_create(
+            account_login=account_login,
+            defaults={
+                "peak_equity": equity, "daily_start_balance": balance, "daily_start_date": today,
+                "weekly_start_balance": balance, "weekly_start_date": monday,
+            },
+        )
+        if created:
+            return state
+
+        updates = {}
+        if equity > state.peak_equity:
+            updates["peak_equity"] = equity
+        if state.daily_start_date != today:
+            updates["daily_start_balance"] = balance
+            updates["daily_start_date"] = today
+        if state.weekly_start_date != monday:
+            updates["weekly_start_balance"] = balance
+            updates["weekly_start_date"] = monday
+        if updates:
+            updates["updated_at"] = now
+            cls.objects.filter(pk=state.pk).update(**updates)
+            for field, value in updates.items():
+                setattr(state, field, value)
+        return state
 
 
 class RecoveryCode(models.Model):
@@ -370,7 +453,10 @@ class Command(models.Model):
         ("test_account", "Test account connection"), ("switch_account", "Switch active account"),
         ("take_signal", "Take signal"), ("generate_signal", "Generate signal"),
     ]
-    DIRECTION_CHOICES = [("buy", "Buy"), ("sell", "Sell")]
+    # "auto" (screenshot-fixes round item 10): "Generate signal" with no
+    # side picked — resolved to the best side (or refused with no signal)
+    # at execution time, via strategy.engine.pick_best_direction.
+    DIRECTION_CHOICES = [("buy", "Buy"), ("sell", "Sell"), ("auto", "Auto (best side)")]
     STATUS_CHOICES = [("pending", "Pending"), ("done", "Done"), ("failed", "Failed")]
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)

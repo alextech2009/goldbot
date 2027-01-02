@@ -33,18 +33,22 @@ from datetime import datetime, timedelta
 from django.utils import timezone
 
 from ai.models import RiskView
+from ai.risk_view import parse_risk_view_text
 from analysis.trade_impact import analyze_trade
+from core.formatting import round_to_tick
 from core.models import AccountSnapshot, Tick
 from core.settings_store import get_setting
 from execution.pipeline import _news_ai_inputs
 from execution.sizing import calculate_volume
+from marketdata.indicators import atr
 from marketdata.models import CandleBar, SymbolSpec
 from news.scoring import compute_news_score
 from news.symbols import canonical_symbol
 from priceaction.models import PriceActionSnapshot
 from risk.engine import HARD_BLOCK_FOR_MANUAL_RULES
-from signals.history_score import adx_band, maths_score, session_label
-from signals.models import SignalCardState
+from signals.history_score import MIN_SAMPLES, adx_band, maths_score, maths_score_sample_count, session_label
+from signals.models import Signal as SignalsSignal
+from signals.models import SignalCardState, SignalTarget
 from signals.scoring import overall_score
 from signals.stats import _confidence_band_label
 from signals.targets import pick_target_prices, split_volume
@@ -62,6 +66,15 @@ _TARGET_SETTINGS_KEYS = (
     "sig_max_targets", "sig_target2_min_r", "sig_target3_min_r", "sig_min_net_r_after_spread",
     "sig_split_pct_1", "sig_split_pct_2", "sig_split_pct_3",
 )
+# Real-time-page amendment round 2: which Signal history status a frozen
+# card's resolution maps to — "Replaced (stale)" is this feature's own
+# addition (signals.models.STATUS_CHOICES), the rest already existed.
+_LIFECYCLE_STATUS = {
+    "Hit take-profit": "tp1_hit",
+    "Hit stop loss": "sl_hit",
+    "Expired": "expired",
+    "Replaced (stale)": "replaced_stale",
+}
 
 
 @dataclass
@@ -91,11 +104,28 @@ class SignalCard:
     warnings: list = field(default_factory=list)
     ai_score_pct: float | None = None
     maths_score_pct: float | None = None
+    # Screenshot-fixes round item 9: why maths_score_pct is None, e.g.
+    # "Not enough history yet (4 similar trades, needs 30)" — None once
+    # maths_score_pct itself has a real value.
+    maths_score_message: str | None = None
     checklist_score_pct: float | None = None
     news_score_pct: float | None = None
     overall_score_pct: float | None = None
     ai_risk_view_text: str | None = None
     ai_risk_view_age_minutes: float | None = None
+    # Screenshot-fixes round item 2: the risk view, parsed into readable
+    # parts instead of a raw JSON dump — verdict as a badge, reasoning as
+    # the paragraph, key_risks as bullets. ai_risk_view_text above stays
+    # the full original text (still used as the fallback when the model
+    # answered in plain prose, with nothing further to pull apart).
+    ai_risk_view_verdict: str | None = None
+    ai_risk_view_reasoning: str | None = None
+    ai_risk_view_key_risks: list = field(default_factory=list)
+    # A confidence number the AI volunteered *inside* the risk-view text
+    # itself — distinct from ai_score_pct (the AI's trade-plan/decision
+    # confidence, shown as "AI decision confidence"); labelled "AI
+    # risk-review confidence" wherever shown, never just "confidence".
+    ai_risk_view_confidence_pct: float | None = None
     # message-2 item 6: informational only — TP1 is always the real order's
     # one and only take-profit (matching signals.trading.take_signal_trade's
     # own TP1-only execution); TP2/TP3 and the lot split just preview what
@@ -113,6 +143,26 @@ class SignalCard:
     # is disabled the same as RED/WAIT, and lifecycle_note says why.
     active: bool = True
     lifecycle_note: str = ""
+    # Real-time-page amendment round 2: the live tick next to the frozen
+    # entry, and the gap between them — in raw price, in ATR, and in $ for
+    # this card's own lot. gap_usd/gap_favorable are signed by whether the
+    # move actually helps this trade (a sell profiting from a price drop
+    # is still "favorable" even though gap_price is negative).
+    live_price: float | None = None
+    gap_price: float | None = None
+    gap_atr: float | None = None
+    gap_usd: float | None = None
+    gap_favorable: bool | None = None
+    # True once price has moved too far from the frozen entry (or too far
+    # towards TP1) to still trust the frozen numbers without a reprice —
+    # Place is replaced by a reprice-and-confirm flow while this is set.
+    # Never true on an already-inactive (resolved/expired) card.
+    is_stale: bool = False
+    stale_reason: str | None = None
+    # Screenshot-fixes round item 4: pre-fills the "Limit price" box on
+    # the "Place limit order" form — the M15 EMA20 pullback level,
+    # already tick-rounded. None when there isn't enough M15 history yet.
+    pullback_limit_price: float | None = None
 
 
 def _recent_candles(symbol: str, timeframe: str, count: int):
@@ -132,7 +182,10 @@ def build_cached_context(symbol: str, now) -> tuple[StrategyContext, float | Non
         spread_points=(tick.ask - tick.bid) / spec.point if spec.point else 0.0, point=spec.point,
         h1_candles=_recent_candles(symbol, "H1", 250),
         m15_candles=_recent_candles(symbol, "M15", 150),
-        m5_candles=_recent_candles(symbol, "M5", 10),
+        # Screenshot-fixes round item 7: see strategy.context_builder's
+        # identical fix — 10 M5 candles can never clear atr()'s own
+        # period+1=15 minimum.
+        m5_candles=_recent_candles(symbol, "M5", 20),
         news_blackout_active=blackout, news_bias=bias, news_confidence_pct=confidence,
         ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp, settings=load_strategy_settings(symbol),
     )
@@ -157,6 +210,192 @@ def check_both_sides(symbol: str, *, now=None) -> dict | None:
         return None
     ctx, _confidence, _provider = built
     return {"symbol": symbol, "buy": explain_direction(ctx, "buy"), "sell": explain_direction(ctx, "sell")}
+
+
+def _price_gap(direction: str, entry_price: float, current_price: float, atr_m15: float, volume: float, spec) -> tuple:
+    """Real-time-page amendment round 2: the live tick against the frozen
+    entry — raw price gap (signed, reflects the actual tick), its size in
+    ATR (unsigned — the sign is already on gap_price), and its $ value for
+    this card's own lot, signed by whether the move actually helps this
+    trade (gap_usd/gap_favorable use the direction-aware sign; gap_price
+    and gap_atr show the plain market move).
+    """
+    gap_price = current_price - entry_price
+    favor_sign = 1 if direction == "buy" else -1
+    favorable_gap = gap_price * favor_sign
+    gap_atr = (abs(gap_price) / atr_m15) if atr_m15 else None
+    gap_usd = (favorable_gap / spec.point * spec.tick_value * volume) if spec.point else None
+    return gap_price, gap_atr, gap_usd, favorable_gap >= 0, favorable_gap
+
+
+def _staleness(favorable_gap: float, gap_atr: float | None, tp_distance: float) -> tuple[bool, str | None]:
+    """The three stale triggers from the real-time-page amendment round 2:
+    moved too far either way (favorable or adverse), or already covered
+    most of the distance to TP1 — in all three cases the frozen numbers
+    no longer describe a trade worth taking blind, so Place switches to a
+    reprice-and-confirm flow instead of sending the old numbers.
+    """
+    if gap_atr is None:
+        return False, None
+    mult = get_setting("sig_price_moved_atr_mult")
+    if gap_atr > mult:
+        moved = abs(favorable_gap)
+        if favorable_gap > 0:
+            return True, f"Price has moved {moved:.5g} ({gap_atr:.2f}x ATR) in your favor since entry — the setup has moved on."
+        return True, f"Price has moved {moved:.5g} ({gap_atr:.2f}x ATR) against you, towards the stop, since entry."
+
+    if tp_distance and favorable_gap > 0:
+        progress_pct = favorable_gap / tp_distance * 100
+        if progress_pct >= get_setting("sig_stale_tp_progress_pct"):
+            return True, f"Price has already covered {progress_pct:.0f}% of the way to TP1 — the easy part of the move is gone."
+
+    return False, None
+
+
+def _evaluate_risk_and_warnings(*, checklist, impact, forced_min_lot, entry_price, sl_price, volume, spec, snapshot):
+    """Shared by build_signal_card and reprice_preview: the hard-block/
+    warning split (message-2 amendment) plus the message-3 amendment's
+    "smallest possible trade" phrasing when the lot was forced to
+    volume_min. Returns (hard_rejections, warnings) — warnings already
+    includes the strategy checklist failures.
+    """
+    risk_rejections = (
+        [{"rule_id": c.rule_id, "message": c.message} for c in impact.risk_checks if not c.passed]
+        if impact.available else []
+    )
+    hard_rejections = [r for r in risk_rejections if r["rule_id"] in HARD_BLOCK_FOR_MANUAL_RULES]
+    risk_warnings = [r for r in risk_rejections if r["rule_id"] not in HARD_BLOCK_FOR_MANUAL_RULES]
+    strategy_warnings = [{"rule_id": c.rule_id, "message": f"{c.label}: {c.reason}"} for c in checklist if not c.passed]
+
+    if forced_min_lot:
+        risk_warnings = [r for r in risk_warnings if r["rule_id"] != "FR-RISK-03"]
+        min_lot_risk_usd = abs(entry_price - sl_price) / spec.point * spec.tick_value * volume
+        pct_of_balance = (min_lot_risk_usd / snapshot.balance * 100) if snapshot.balance else 0.0
+        configured_pct = get_setting("risk_max_risk_pct")
+        risk_warnings = [{
+            "rule_id": "FR-RISK-03",
+            "message": (
+                f"Smallest possible trade ({volume:g} lot) risks ${min_lot_risk_usd:.2f} = "
+                f"{pct_of_balance:.1f}% of your ${snapshot.balance:.2f} balance "
+                f"(your setting is {configured_pct:.1f}%)."
+            ),
+        }] + risk_warnings
+
+    return hard_rejections, risk_warnings + strategy_warnings
+
+
+def _log_resolved_preview(*, symbol: str, direction: str, state: SignalCardState, lifecycle_note: str, now) -> None:
+    """Real-time-page amendment round 2: the always-show card never
+    publishes anything on its own, but a resolved/expired/replaced
+    frozen setup is still worth keeping visible — this writes one
+    `signals.Signal` row (source="card_preview") using the frozen
+    snapshot, so it shows up on the Signals page's History tab same as
+    any other signal. Never read back by this module or any gating path.
+    """
+    risk_distance = abs(state.entry_price - state.sl_price)
+    result_r = None
+    if lifecycle_note == "Hit take-profit" and risk_distance:
+        result_r = abs(state.tp_price - state.entry_price) / risk_distance
+    elif lifecycle_note == "Hit stop loss":
+        result_r = -1.0
+
+    result_usd = None
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    if result_r is not None and spec is not None:
+        result_usd = result_r * risk_distance / spec.point * spec.tick_value * state.volume
+
+    sig = SignalsSignal.objects.create(
+        symbol=symbol, direction=direction, entry_price=state.entry_price, sl_price=state.sl_price,
+        reason=f"Always-show card preview — {lifecycle_note}.",
+        risk_status=state.risk_status or "AMBER", risk_reason=state.status_reason or lifecycle_note,
+        suggested_volume=state.volume, status=_LIFECYCLE_STATUS[lifecycle_note],
+        expires_at=now, mode=get_setting("trading_mode"), source="card_preview",
+        resolved_at=now, result_r=result_r, result_usd=result_usd,
+    )
+    SignalsSignal.objects.filter(pk=sig.pk).update(created_at=state.created_at)
+    SignalTarget.objects.create(
+        signal=sig, target_index=1, price=state.tp_price, close_pct=100.0,
+        r_multiple=abs(state.tp_price - state.entry_price) / risk_distance if risk_distance else None,
+        lot=state.volume,
+    )
+
+
+def refresh_signal_card(symbol: str, *, now=None) -> bool:
+    """The stale card's "Refresh signal" button: archives the current
+    frozen setup to Signals History as "Replaced (stale)" and drops it,
+    so the very next build_signal_card call freezes a brand-new one from
+    the live price. Returns False if there was nothing frozen to refresh.
+    """
+    state = SignalCardState.objects.filter(symbol=symbol).first()
+    if state is None:
+        return False
+    _log_resolved_preview(
+        symbol=symbol, direction=state.direction, state=state, lifecycle_note="Replaced (stale)",
+        now=now or timezone.now(),
+    )
+    state.delete()
+    return True
+
+
+def reprice_preview(symbol: str, *, now=None) -> dict | None:
+    """The stale card's Place button: recomputes entry/SL/TP/volume fresh
+    from the current price — same SL/TP logic, same sizing, same risk
+    engine as build_signal_card itself — so the confirm box can show the
+    old frozen numbers next to the new ones before anything is queued.
+    None when there's no frozen setup for this symbol, or not enough
+    cached data to reprice it right now.
+    """
+    state = SignalCardState.objects.filter(symbol=symbol).first()
+    if state is None:
+        return None
+    now = now or timezone.now()
+    built = build_cached_context(symbol, now)
+    if built is None:
+        return None
+    ctx, _confidence, _provider = built
+    direction = state.direction
+
+    spec = SymbolSpec.objects.filter(symbol=symbol).first()
+    snapshot = AccountSnapshot.objects.order_by("-updated_at").first()
+    old = {"entry": state.entry_price, "sl": state.sl_price, "tp": state.tp_price, "volume": state.volume}
+    if spec is None or snapshot is None:
+        return {"symbol": symbol, "direction": direction, "old": old, "blocked": True,
+                "block_reason": "Not enough cached account/symbol data to reprice this right now."}
+
+    new_entry = ctx.ask if direction == "buy" else ctx.bid
+    new_sl, new_tp, _note = resolve_sl_tp(ctx, direction, new_entry)
+    if new_sl is None:
+        return {"symbol": symbol, "direction": direction, "old": old, "blocked": True,
+                "block_reason": "Not enough ATR history to size a stop loss right now."}
+
+    risk_budget = snapshot.balance * get_setting("risk_max_risk_pct") / 100
+    new_volume, _message = calculate_volume(
+        risk_budget, abs(new_entry - new_sl), spec.tick_value, spec.volume_min, spec.volume_max,
+        spec.volume_step, spec.point,
+    )
+    forced_min_lot = not new_volume
+    if forced_min_lot:
+        new_volume = spec.volume_min
+
+    checklist = evaluate_direction_verbose(ctx, direction)
+    impact = analyze_trade(
+        symbol=symbol, direction=direction, entry_price=new_entry, sl_price=new_sl, tp_price=new_tp,
+        volume=new_volume, news_blackout_active=ctx.news_blackout_active, now=now,
+    )
+    hard_rejections, warnings = _evaluate_risk_and_warnings(
+        checklist=checklist, impact=impact, forced_min_lot=forced_min_lot, entry_price=new_entry,
+        sl_price=new_sl, volume=new_volume, spec=spec, snapshot=snapshot,
+    )
+    new_status = "RED" if hard_rejections else "AMBER" if warnings else "GREEN"
+    risk = abs(new_entry - new_sl)
+    new_r = abs(new_tp - new_entry) / risk if risk > 0 else None
+
+    return {
+        "symbol": symbol, "direction": direction, "old": old,
+        "new": {"entry": new_entry, "sl": new_sl, "tp": new_tp, "volume": new_volume, "r_multiple": new_r},
+        "status": new_status, "warnings": warnings, "blocked": bool(hard_rejections),
+        "block_reason": f"{hard_rejections[0]['rule_id']}: {hard_rejections[0]['message']}" if hard_rejections else None,
+    }
 
 
 def _pick_direction(ctx: StrategyContext) -> str | None:
@@ -241,6 +480,12 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
     if snapshot is None or spec is None:
         return None
 
+    # Screenshot-fixes round item 4: the "Limit price" box's pre-fill —
+    # the same M15 EMA20 pullback level check_strat_06_entry_trigger
+    # already computes, rounded to this symbol's own tick size.
+    m15_ema20 = next((c.data.get("m15_ema20") for c in checklist if c.rule_id == "STRAT-06"), None)
+    pullback_limit_price = round_to_tick(m15_ema20, spec.point) if m15_ema20 is not None else None
+
     # Real-time-page amendment: freeze this symbol's entry/SL/TP/lot the
     # moment a real direction first gets a sizeable setup, and keep
     # reusing that exact frozen setup (same numbers, same "generated at"
@@ -264,9 +509,11 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         expired = now - created_at >= timedelta(minutes=get_setting("sig_expiry_minutes"))
         if hit_tp or hit_sl or expired:
             # Shown exactly as it was, one last time, marked inactive —
-            # then cleared so the next poll can freeze a fresh setup.
+            # then archived to Signals History and cleared so the next
+            # poll can freeze a fresh setup.
             active = False
             lifecycle_note = "Hit take-profit" if hit_tp else "Hit stop loss" if hit_sl else "Expired"
+            _log_resolved_preview(symbol=symbol, direction=direction, state=state, lifecycle_note=lifecycle_note, now=now)
             state.delete()
     else:
         entry_price = current_price
@@ -313,34 +560,10 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
     # a failed strategy check — is a warning shown with its exact
     # numbers, needing "I ACCEPT" (trade.html) rather than hiding the
     # trade outright.
-    risk_rejections = (
-        [{"rule_id": c.rule_id, "message": c.message} for c in impact.risk_checks if not c.passed]
-        if impact.available else []
+    hard_rejections, warnings = _evaluate_risk_and_warnings(
+        checklist=checklist, impact=impact, forced_min_lot=forced_min_lot, entry_price=entry_price,
+        sl_price=sl, volume=volume, spec=spec, snapshot=snapshot,
     )
-    hard_rejections = [r for r in risk_rejections if r["rule_id"] in HARD_BLOCK_FOR_MANUAL_RULES]
-    risk_warnings = [r for r in risk_rejections if r["rule_id"] not in HARD_BLOCK_FOR_MANUAL_RULES]
-    strategy_warnings = [{"rule_id": c.rule_id, "message": f"{c.label}: {c.reason}"} for c in checklist if not c.passed]
-
-    # message-3 amendment: replace the generic FR-RISK-03 wording with the
-    # specific "smallest possible trade" warning the user asked for —
-    # FR-RISK-03 is guaranteed to have failed here (calculate_volume only
-    # falls back to volume_min when volume_min's own risk exceeds the
-    # budget), so this is strictly more specific, not an extra warning.
-    if forced_min_lot:
-        risk_warnings = [r for r in risk_warnings if r["rule_id"] != "FR-RISK-03"]
-        min_lot_risk_usd = abs(entry_price - sl) / spec.point * spec.tick_value * volume
-        pct_of_balance = (min_lot_risk_usd / snapshot.balance * 100) if snapshot.balance else 0.0
-        configured_pct = get_setting("risk_max_risk_pct")
-        risk_warnings = [{
-            "rule_id": "FR-RISK-03",
-            "message": (
-                f"Smallest possible trade ({volume:g} lot) risks ${min_lot_risk_usd:.2f} = "
-                f"{pct_of_balance:.1f}% of your ${snapshot.balance:.2f} balance "
-                f"(your setting is {configured_pct:.1f}%)."
-            ),
-        }] + risk_warnings
-
-    warnings = risk_warnings + strategy_warnings
 
     if hard_rejections:
         status = "RED"
@@ -351,6 +574,26 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
     else:
         status = "GREEN"
         status_reason = "Passes every strategy check and the risk engine."
+
+    if active:
+        # So a later resolution (TP/SL hit, expired, replaced-stale) can
+        # log an accurate risk_status/status_reason snapshot — never read
+        # back for gating, just for signals/card.py's own History entry.
+        SignalCardState.objects.filter(symbol=symbol, direction=direction).update(
+            risk_status=status, status_reason=status_reason,
+        )
+
+    # Real-time-page amendment round 2: the live tick next to the frozen
+    # entry, and whether the frozen numbers are still trustworthy.
+    atr_m15 = atr(ctx.m15_candles, period=14)
+    gap_price, gap_atr, gap_usd, gap_favorable = (None, None, None, None)
+    is_stale, stale_reason = False, None
+    if active:
+        gap_price, gap_atr, gap_usd, gap_favorable, favorable_gap = _price_gap(
+            direction, entry_price, current_price, atr_m15, volume, spec,
+        )
+        tp_distance = abs(tp - entry_price)
+        is_stale, stale_reason = _staleness(favorable_gap, gap_atr, tp_distance)
 
     canonical = canonical_symbol(symbol)
     news_raw = (
@@ -365,6 +608,15 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         symbol, direction, session=session_label(now), adx_band_label=adx_band(adx_value),
         confidence_band_label=_confidence_band_label(confidence), prev_day_type=prev_day_type, now=now,
     )
+    # Screenshot-fixes round item 9: a real reason for "—" instead of a
+    # bare dash, while there isn't yet enough matching history.
+    maths_score_message = None
+    if maths_pct is None:
+        sample_count = maths_score_sample_count(
+            symbol, direction, session=session_label(now), adx_band_label=adx_band(adx_value),
+            confidence_band_label=_confidence_band_label(confidence), prev_day_type=prev_day_type, now=now,
+        )
+        maths_score_message = f"Not enough history yet ({sample_count} similar trades, needs {MIN_SAMPLES})"
     weights = {key: get_setting(key) for key in _SCORE_WEIGHT_KEYS}
     overall_pct = overall_score(
         ai_pct=confidence, maths_pct=maths_pct, checklist_pct=checklist_pct, news_pct=news_pct, weights=weights,
@@ -375,6 +627,10 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
 
     ai_risk_view_text = None
     ai_risk_view_age_minutes = None
+    ai_risk_view_verdict = None
+    ai_risk_view_reasoning = None
+    ai_risk_view_key_risks: list = []
+    ai_risk_view_confidence_pct = None
     if canonical:
         # Never a fresh AI call from here (this runs in the dashboard
         # process too) — the same cached-read pattern as
@@ -384,6 +640,14 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         if latest_view is not None:
             ai_risk_view_text = latest_view.text
             ai_risk_view_age_minutes = (now - latest_view.created_at).total_seconds() / 60
+            # Screenshot-fixes round item 2: parsed into readable parts —
+            # see ai.risk_view.parse_risk_view_text for why this is needed
+            # even though the prompt asks for plain prose.
+            parsed = parse_risk_view_text(latest_view.text)
+            ai_risk_view_verdict = parsed["verdict"]
+            ai_risk_view_reasoning = parsed["reasoning"]
+            ai_risk_view_key_risks = parsed["key_risks"]
+            ai_risk_view_confidence_pct = parsed["confidence_pct"]
 
     target_prices, target_lots, copy_text = _build_targets_and_copy_text(
         symbol=symbol, direction=direction, entry_price=entry_price, sl_price=sl, tp_price=tp, volume=volume,
@@ -397,9 +661,15 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
         ev_usd=impact.ev.get("ev_per_trade_usd") if impact.available else None,
         money=impact.money if impact.available else {}, risk_rejections=hard_rejections,
         warnings=warnings,
-        ai_score_pct=confidence, maths_score_pct=maths_pct, checklist_score_pct=checklist_pct,
+        ai_score_pct=confidence, maths_score_pct=maths_pct, maths_score_message=maths_score_message,
+        checklist_score_pct=checklist_pct,
         news_score_pct=news_pct, overall_score_pct=overall_pct,
         ai_risk_view_text=ai_risk_view_text, ai_risk_view_age_minutes=ai_risk_view_age_minutes,
+        ai_risk_view_verdict=ai_risk_view_verdict, ai_risk_view_reasoning=ai_risk_view_reasoning,
+        ai_risk_view_key_risks=ai_risk_view_key_risks, ai_risk_view_confidence_pct=ai_risk_view_confidence_pct,
         target_prices=target_prices, target_lots=target_lots, copy_text=copy_text,
         created_at=created_at, active=active, lifecycle_note=lifecycle_note,
+        live_price=current_price, gap_price=gap_price, gap_atr=gap_atr, gap_usd=gap_usd,
+        gap_favorable=gap_favorable, is_stale=is_stale, stale_reason=stale_reason,
+        pullback_limit_price=pullback_limit_price,
     )

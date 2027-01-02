@@ -24,8 +24,23 @@
                   <details style="margin-top:4px;">
                     <summary style="cursor:pointer;">Why, and what would fix it</summary>
                     <div style="font-size:0.82rem;margin-top:6px;">
+                      {# Screenshot-fixes round item 10: the suggested side's #}
+                      {# breakdown first when the clicked side wasn't the #}
+                      {# trend-favoured one (signal.explanation.suggested_side_first). #}
+                      {% if signal.explanation.suggested_side_first %}
+                        {% with other=signal.explanation.opposite %}
+                          <strong>{{ other.direction|upper }} (suggested side):</strong>
+                          <div>
+                            {% if other.one_line %}
+                              <span class="text-green">{{ other.one_line }}</span>
+                            {% else %}
+                              <span class="text-muted">{{ other.reason }}</span>
+                            {% endif %}
+                          </div>
+                        {% endwith %}
+                      {% endif %}
                       {% with mine=signal.explanation.mine %}
-                        <strong>{{ mine.direction|upper }} on {{ signal.symbol }}:</strong>
+                        <strong>{{ mine.direction|upper }} on {{ signal.symbol }}{% if signal.explanation.suggested_side_first %} (clicked){% endif %}:</strong>
                         {% if mine.near_miss %}<div class="text-amber">{{ mine.near_miss }}</div>{% endif %}
                         <ul style="margin:4px 0 8px 18px;padding:0;">
                           {% for check in mine.checks %}
@@ -36,16 +51,18 @@
                           {% endfor %}
                         </ul>
                       {% endwith %}
-                      {% with other=signal.explanation.opposite %}
-                        <strong>{{ other.direction|upper }} (the other side):</strong>
-                        <div>
-                          {% if other.one_line %}
-                            <span class="text-green">{{ other.one_line }}</span>
-                          {% else %}
-                            <span class="text-muted">{{ other.reason }}</span>
-                          {% endif %}
-                        </div>
-                      {% endwith %}
+                      {% if not signal.explanation.suggested_side_first %}
+                        {% with other=signal.explanation.opposite %}
+                          <strong>{{ other.direction|upper }} (the other side):</strong>
+                          <div>
+                            {% if other.one_line %}
+                              <span class="text-green">{{ other.one_line }}</span>
+                            {% else %}
+                              <span class="text-muted">{{ other.reason }}</span>
+                            {% endif %}
+                          </div>
+                        {% endwith %}
+                      {% endif %}
                     </div>
                   </details>
                 {% endif %}

@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from core.models import AccountSnapshot, InstrumentSettings
+from core.models import AccountRiskState, InstrumentSettings
 from core.settings_store import set_setting
 from journal.models import DailyStats, Trade
 from marketdata.indicators import atr
@@ -139,7 +139,7 @@ def test_build_context_computes_required_margin():
 
 def test_build_context_uses_peak_equity_from_latest_snapshot():
     client = connected_client()
-    AccountSnapshot.objects.create(balance=33.0, equity=33.0, currency="USD", peak_equity=500.0)
+    AccountRiskState.objects.create(account_login=1, peak_equity=500.0)
     ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
     assert ctx.peak_equity == 500.0
 
@@ -155,6 +155,7 @@ def test_build_context_pulls_journal_stats():
     Trade.objects.create(
         symbol="XAUUSDm", direction="buy", volume=0.1, open_price=2600.0, close_price=2590.0,
         opened_at=now - timedelta(hours=2), closed_at=now - timedelta(hours=1), pnl=-10.0, is_demo=True,
+        account_login=1,
     )
     client = connected_client()
     ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)

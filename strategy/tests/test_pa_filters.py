@@ -36,7 +36,10 @@ def test_yesterday_type_reads_label_or_none():
 
 def test_no_pa_data_means_every_filter_auto_passes():
     ctx = _ctx(pa=None)
-    assert check_direction_filters(ctx, "buy") == (True, "", None)
+    passed, reason, blocked = check_direction_filters(ctx, "buy")
+    assert passed is True
+    assert blocked is None
+    assert "not applicable" in reason.lower()
 
 
 class TestStrongDayFilter:
@@ -84,8 +87,14 @@ class TestChoppyDayFilter:
 
 def test_normal_day_is_never_blocked():
     ctx = _ctx(pa=_pa("normal"))
-    assert check_direction_filters(ctx, "buy") == (True, "", None)
-    assert check_direction_filters(ctx, "sell") == (True, "", None)
+    passed, reason, blocked = check_direction_filters(ctx, "buy")
+    assert passed is True
+    assert blocked is None
+    assert "normal day" in reason.lower()
+    passed, reason, blocked = check_direction_filters(ctx, "sell")
+    assert passed is True
+    assert blocked is None
+    assert "normal day" in reason.lower()
 
 
 class TestNearestLevelAhead:

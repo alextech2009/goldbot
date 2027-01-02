@@ -57,6 +57,21 @@ def test_build_context_loads_candles_per_timeframe():
     assert ctx.h1_candles[0].time < ctx.h1_candles[-1].time
 
 
+def test_build_context_fetches_enough_m5_candles_for_an_atr_reading():
+    # Screenshot-fixes round item 7: atr() needs period+1=15 candles —
+    # fetching only 10 (the old count) could never produce a non-zero
+    # M5 ATR, regardless of how much history was actually backfilled.
+    from marketdata.indicators import atr
+
+    client = connected_client()
+    seed_candles("XAUUSDm", "H1", 30)
+    seed_candles("XAUUSDm", "M15", 40)
+    seed_candles("XAUUSDm", "M5", 30)
+    ctx = build_context(client, "XAUUSDm")
+    assert len(ctx.m5_candles) >= 15
+    assert atr(ctx.m5_candles, period=14) > 0
+
+
 def test_build_context_defaults_news_fields_to_inactive():
     client = connected_client()
     ctx = build_context(client, "XAUUSDm")

@@ -9,6 +9,9 @@ is parsed into a number that could feed back into risk or strategy
 logic, and there's no mechanism for it to touch one even if it tried.
 """
 
+import json
+import re
+
 from django.utils import timezone
 
 from ai.context_text import recent_scored_news, upcoming_events
@@ -46,7 +49,10 @@ Upcoming calendar events affecting {symbol}:
 Write 2-4 sentences: what the numbers above actually mean for this trade, \
 in plain English — not a restatement of the numbers, an explanation. You \
 may not change, soften, or recommend overriding any risk number, level \
-or rule; you only explain and advise.
+or rule; you only explain and advise. Do not invent your own confidence \
+number or verdict label, and do not put JSON, a nested object, or a \
+code block inside your answer — "view" must be one plain paragraph of \
+prose and nothing else.
 
 Respond with ONLY a JSON object of this exact shape:
 {{"view": "..."}}
@@ -62,6 +68,50 @@ def _failed_checks_block(card) -> str:
     if not failed:
         return "(none — every strategy check passes)"
     return "\n".join(f"- {c['label']}: {c['reason']}" for c in failed)
+
+
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+def parse_risk_view_text(text: str) -> dict:
+    """Screenshot-fixes round item 2: despite the prompt's instruction to
+    answer in plain prose, a model sometimes answers with a JSON object
+    anyway (verdict/reasoning/key_risks, occasionally its own confidence
+    number) — previously shown to the user completely raw. Always returns
+    the four display fields; when `text` is genuinely plain prose (the
+    normal case), "reasoning" is just that text unchanged and the rest
+    are empty/None.
+    """
+    candidate = text.strip()
+    match = _CODE_FENCE_RE.match(candidate)
+    if match:
+        candidate = match.group(1).strip()
+
+    parsed = None
+    if candidate.startswith("{"):
+        try:
+            parsed = json.loads(candidate)
+        except ValueError:
+            parsed = None
+
+    if not isinstance(parsed, dict):
+        return {"verdict": None, "reasoning": text.strip(), "key_risks": [], "confidence_pct": None}
+
+    key_risks = parsed.get("key_risks") or []
+    if not isinstance(key_risks, list):
+        key_risks = [str(key_risks)]
+    confidence = parsed.get("confidence") or parsed.get("confidence_pct")
+    try:
+        confidence_pct = float(confidence) if confidence is not None else None
+    except (TypeError, ValueError):
+        confidence_pct = None
+
+    return {
+        "verdict": str(parsed["verdict"]).strip() if parsed.get("verdict") else None,
+        "reasoning": str(parsed.get("reasoning") or parsed.get("view") or "").strip(),
+        "key_risks": [str(r).strip() for r in key_risks if str(r).strip()],
+        "confidence_pct": confidence_pct,
+    }
 
 
 def build_prompt(card, canonical_symbol: str, *, now=None) -> str:

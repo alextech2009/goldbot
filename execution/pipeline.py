@@ -30,7 +30,7 @@ from risk.context_builder import risk_budget_usd_for_symbol
 from risk.engine import TradeRequest, evaluate_trade
 from signals.pipeline import publish_signal_from_pipeline
 from strategy.context_builder import build_context as build_strategy_context
-from strategy.engine import SignalResult, evaluate_direction_verbose, evaluate_signal
+from strategy.engine import SignalResult, evaluate_direction_verbose, evaluate_signal, pick_best_direction
 from strategy.models import Signal
 from strategy.pa_filters import build_pa_context
 from strategy.sltp import resolve_sl_tp
@@ -260,7 +260,7 @@ def _execute_signal(
         ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
         open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
         initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
-        pa_context=signal.pa_context, override_reason=override_reason,
+        pa_context=signal.pa_context, override_reason=override_reason, account_login=account.login,
         # Data-purge item 1: the simulator is tagged even when a caller
         # already set a more specific source, so a mock-sourced override
         # is never mistaken for a real one — "mock" always wins here.
@@ -398,6 +398,14 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
     GREEN/AMBER/RED verdict) instead of placing a real order. Always
     published with mode="signals_only": it's a row to review and
     optionally "Take this trade" on, never an immediate trade.
+
+    Screenshot-fixes round item 10: `direction="auto"` resolves to
+    `pick_best_direction` itself (the "Best side right now" case — no
+    signal at all, and no ATR/sizing work, when neither AI bias nor H1/
+    M15 trend agreement backs a side yet). An explicit "buy"/"sell" that
+    isn't the trend-favoured side still generates exactly as asked, but
+    its reason leads with the mismatch, never silently agreeing with the
+    click.
     """
     now = now or _broker_now(mt5_client, symbol)
     blackout, bias, confidence, ai_sl, ai_tp, provider = _news_ai_inputs(symbol, now)
@@ -405,15 +413,34 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
         mt5_client, symbol, now=now, news_blackout_active=blackout, news_bias=bias,
         news_confidence_pct=confidence, ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp,
     )
+    best_direction = pick_best_direction(strategy_ctx)
+
+    if direction == "auto":
+        if best_direction is None:
+            _log_signal(
+                symbol, "No clear best side right now — H1/M15 trend disagrees and there's no AI opinion yet.",
+                direction="", pa_context=build_pa_context(strategy_ctx, None),
+            )
+            return None
+        direction = best_direction
+        lead_in = f"Best side right now: {direction.upper()}."
+    elif best_direction is not None and best_direction != direction:
+        lead_in = f"You clicked {direction.upper()}, but the trend is {best_direction.upper()}."
+    else:
+        lead_in = None
+
     entry_price = strategy_ctx.ask if direction == "buy" else strategy_ctx.bid
     sl, tp, note = resolve_sl_tp(strategy_ctx, direction, entry_price)
     pa_context = build_pa_context(strategy_ctx, None)
     if sl is None:
-        _log_signal(symbol, "Not enough ATR history to size a stop loss.", direction=direction, pa_context=pa_context)
+        reason = "Not enough ATR history to size a stop loss."
+        _log_signal(symbol, f"{lead_in} {reason}" if lead_in else reason, direction=direction, pa_context=pa_context)
         return None
 
+    reason = f"{lead_in} " if lead_in else ""
+    reason += "Manually generated signal." + (f" {note}" if note else "")
     signal = SignalResult(
-        symbol=symbol, direction=direction, reason="Manually generated signal." + (f" {note}" if note else ""),
+        symbol=symbol, direction=direction, reason=reason,
         entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=pa_context,
     )
     created = publish_signal_from_pipeline(
@@ -425,8 +452,12 @@ def generate_manual_signal(mt5_client, symbol: str, direction: str, *, now=None)
             mt5_client, strategy_ctx, direction, confidence=confidence, provider=provider, now=now,
             news_blackout_active=blackout,
         )
+        # Screenshot-fixes round item 10: the suggested side's breakdown
+        # shown first when the clicked side wasn't the trend-favoured one.
+        explanation["suggested_side_first"] = best_direction is not None and best_direction != direction
+        no_signal_reason = "No signal published — see the strategy breakdown below for what each side looks like."
         _log_signal(
-            symbol, "No signal published — see the strategy breakdown below for what each side looks like.",
+            symbol, f"{lead_in} {no_signal_reason}" if lead_in else no_signal_reason,
             direction=direction, pa_context=pa_context, explanation=explanation,
         )
     return created
@@ -678,6 +709,7 @@ def _resolve_pending_limit_orders(mt5_client, *, now=None) -> None:
                     volume=position.volume, open_price=position.open_price, sl=position.sl, tp=position.tp,
                     initial_sl_distance=abs(position.open_price - position.sl) if position.sl else None,
                     opened_at=now, is_demo=account.is_demo, source=row.source, override_reason=row.override_reason,
+                    account_login=account.login,
                 )
                 row.status = "filled"
                 row.result_detail = f"Filled — opened as ticket #{position.ticket}."

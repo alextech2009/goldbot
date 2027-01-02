@@ -26,6 +26,7 @@ the final, authoritative gate.
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 
+from core.formatting import ordinal
 from marketdata.indicators import adx, atr, atr_series, ema, percentile_rank, rsi
 from news.symbols import canonical_symbol
 from strategy.pa_filters import apply_sluggish_cap, build_pa_context, check_direction_filters
@@ -199,8 +200,12 @@ def check_strat_03_regime_filter(ctx):
     lo = ctx.settings.get("atr_percentile_min", 20.0)
     hi = ctx.settings.get("atr_percentile_max", 90.0)
     if not (lo <= pct <= hi):
+        reason = (
+            f"ATR is at the {ordinal(round(pct))} percentile of its last 100 bars, "
+            f"outside {lo:.0f}-{hi:.0f}%."
+        )
         return (
-            False, f"ATR is at the {pct:.0f}th percentile of its last 100 bars, outside {lo:.0f}-{hi:.0f}%.",
+            False, reason,
             {"adx": adx_value, "atr_percentile": pct, "atr_percentile_min": lo, "atr_percentile_max": hi},
         )
 
@@ -234,6 +239,21 @@ def check_strat_04_trend_agreement(ctx):
     if h1_direction is None or h1_direction != m15_direction:
         return False, "H1 and M15 trend don't agree.", {}
     return True, f"H1 and M15 trend agree: {h1_direction}.", {"direction": h1_direction}
+
+
+def pick_best_direction(ctx) -> str | None:
+    """Screenshot-fixes round item 10 ("Best side right now"): a side is
+    only ever picked when something real backs it — AI's own
+    freshness-checked bias first, else H1/M15 trend agreement, else None
+    (no clear side). Never a coin flip. The same logic signals.card's
+    always-show card already used privately; factored out here so
+    execution.pipeline.generate_manual_signal (a live-MT5-data
+    StrategyContext, not the card's cached one) can reuse it too.
+    """
+    if ctx.news_bias in ("buy", "sell"):
+        return ctx.news_bias
+    passed, _reason, data = check_strat_04_trend_agreement(ctx)
+    return data["direction"] if passed else None
 
 
 def _trend_agreement_for_direction(ctx, direction: str):
@@ -333,13 +353,18 @@ def check_strat_06_entry_trigger(ctx, direction):
     if m15_ema20 is None or atr_m15 <= 0:
         return False, "Not enough M15 history for the entry trigger.", {}
 
+    # screenshot-fixes round item 4: the pullback level itself, so a
+    # caller (the signal card's "Limit price" pre-fill) always has it
+    # regardless of which branch below this check actually returns from.
+    data = {"m15_ema20": m15_ema20}
+
     rsi_m15 = rsi(ctx.m15_candles, period=14)
     overbought = ctx.settings.get("rsi_overbought", 75.0)
     oversold = ctx.settings.get("rsi_oversold", 25.0)
     if direction == "buy" and rsi_m15 > overbought:
-        return False, f"RSI {rsi_m15:.0f} is overbought.", {"rsi": rsi_m15, "rsi_limit": overbought}
+        return False, f"RSI {rsi_m15:.0f} is overbought.", {**data, "rsi": rsi_m15, "rsi_limit": overbought}
     if direction == "sell" and rsi_m15 < oversold:
-        return False, f"RSI {rsi_m15:.0f} is oversold.", {"rsi": rsi_m15, "rsi_limit": oversold}
+        return False, f"RSI {rsi_m15:.0f} is oversold.", {**data, "rsi": rsi_m15, "rsi_limit": oversold}
 
     last_m15 = ctx.m15_candles[-1]
     touch_distance = ctx.settings.get("pullback_atr_mult", 0.3) * atr_m15
@@ -347,17 +372,17 @@ def check_strat_06_entry_trigger(ctx, direction):
     if distance > touch_distance:
         return (
             False, "Price hasn't pulled back to the M15 EMA20 yet.",
-            {"distance": distance, "touch_distance": touch_distance},
+            {**data, "distance": distance, "touch_distance": touch_distance},
         )
 
     if not ctx.m5_candles:
-        return False, "Not enough M5 history to confirm the entry candle.", {}
+        return False, "Not enough M5 history to confirm the entry candle.", data
     last_m5 = ctx.m5_candles[-1]
     closed_back_in_direction = (last_m5.close > last_m5.open) if direction == "buy" else (last_m5.close < last_m5.open)
     if not closed_back_in_direction:
-        return False, "The latest M5 candle hasn't closed back in the trend direction yet.", {}
+        return False, "The latest M5 candle hasn't closed back in the trend direction yet.", data
 
-    return True, "Pullback entry trigger confirmed.", {}
+    return True, "Pullback entry trigger confirmed.", data
 
 
 def check_strat_07_spread_filter(ctx):
@@ -391,10 +416,25 @@ def evaluate_direction_verbose(ctx, direction: str) -> list[CheckResult]:
     detection. Never used to decide whether to actually place a trade;
     `evaluate_signal` (the real, short-circuiting gate) is untouched.
     """
+    # Screenshot-fixes round item 5: only show checks relevant to this
+    # symbol. STRAT-JPY always auto-passes for every symbol but USD/JPY —
+    # showing that "not applicable" row for every other symbol was just
+    # noise, so it's left out entirely here rather than shown passing.
+    is_247_symbol = canonical_symbol(ctx.symbol) == "BTCUSD"
+    market_hours_label = "24/7 market" if is_247_symbol else "Market hours"
+    market_hours_passed, market_hours_reason, market_hours_data = check_strat_00_market_hours(ctx)
+    session_passed, session_reason, session_data = check_strat_01_session_filter(ctx)
+
     results = [
-        CheckResult("STRAT-00", "Market hours", *check_strat_00_market_hours(ctx)),
-        CheckResult("STRAT-JPY", "Intervention-risk pause", *check_strat_jpy_intervention_pause(ctx)),
-        CheckResult("STRAT-01", "Trading session", *check_strat_01_session_filter(ctx)),
+        CheckResult("STRAT-00", market_hours_label, market_hours_passed, market_hours_reason, market_hours_data),
+    ]
+    if canonical_symbol(ctx.symbol) == "USDJPY":
+        results.append(CheckResult("STRAT-JPY", "Intervention-risk pause", *check_strat_jpy_intervention_pause(ctx)))
+    # Same "session window override is on" sentence from both checks —
+    # show it once, under "Trading session," not twice.
+    if not (market_hours_reason == session_reason and market_hours_passed and session_passed):
+        results.append(CheckResult("STRAT-01", "Trading session", session_passed, session_reason, session_data))
+    results += [
         CheckResult("STRAT-02", "News blackout", *check_strat_02_news_blackout(ctx)),
         CheckResult("STRAT-03", "Market regime (ADX/ATR)", *check_strat_03_regime_filter(ctx)),
         CheckResult("STRAT-04", "H1/M15 trend agreement", *_trend_agreement_for_direction(ctx, direction)),

@@ -7,6 +7,7 @@ both the same way. "My dollar targets" (FR-STRAT-09's third mode) is a
 dashboard-driven input, not something the bot computes, and still waits.
 """
 
+from core.formatting import round_to_tick
 from marketdata.indicators import atr, recent_swing_high, recent_swing_low
 from strategy.pa_filters import nearest_level_ahead
 
@@ -119,10 +120,17 @@ def clamp_ai_levels(ctx, direction: str, entry_price: float, ai_sl, ai_tp):
 def resolve_sl_tp(ctx, direction: str, entry_price: float):
     """Picks ATR/structure or AI-clamped levels per `strategy_sltp_mode`
     (FR-STRAT-09), shared by the automated signal path and manual trades so
-    both price SL/TP the same way. Returns (sl, tp, note).
+    both price SL/TP the same way. Returns (sl, tp, note) — sl/tp rounded
+    to this symbol's own tick size (screenshot-fixes round item 3): every
+    caller (cards, confirm boxes, copy text, the order itself) goes
+    through here, so rounding once at this one choke point is enough.
     """
     mode = ctx.settings.get("sltp_mode", "atr_structure")
     if mode == "ai_levels":
-        return clamp_ai_levels(ctx, direction, entry_price, ctx.ai_suggested_sl, ctx.ai_suggested_tp)
-    sl, tp = compute_sl_tp(ctx, direction, entry_price)
-    return sl, tp, None
+        sl, tp, note = clamp_ai_levels(ctx, direction, entry_price, ctx.ai_suggested_sl, ctx.ai_suggested_tp)
+    else:
+        sl, tp = compute_sl_tp(ctx, direction, entry_price)
+        note = None
+    sl = round_to_tick(sl, ctx.point) if sl is not None else None
+    tp = round_to_tick(tp, ctx.point) if tp is not None else None
+    return sl, tp, note

@@ -9,7 +9,7 @@ from django.urls import reverse
 from ai.claude_code_client import ClaudeCodeUsageLimitedError
 from ai.skill_manager import default_skill_text, is_default, read_skill, write_skill
 from config import DEFAULTS
-from core.models import AuditLog
+from core.models import AccountRiskState, AccountSnapshot, AuditLog
 from core.paths import get_lan_access_flag_path
 from core.secrets_store import get_secret
 from core.settings_store import get_setting, set_setting
@@ -235,14 +235,18 @@ class SettingsViewTests(TestCase):
         self.assertFalse(get_setting("live_trading_enabled"))
 
     def test_reset_kill_switch_requires_password_confirmation(self):
-        set_setting("risk_kill_switch_locked", True, user=self.user)
+        AccountSnapshot.objects.create(
+            account_login=1, balance=100.0, equity=100.0, currency="USD",
+        )
+        AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
         self.client.post(reverse("dashboard:settings"), {"action": "reset_kill_switch"})
-        self.assertTrue(get_setting("risk_kill_switch_locked"))
+        self.assertTrue(AccountRiskState.objects.get(account_login=1).kill_switch_locked)
 
         self.client.post(reverse("dashboard:settings"), {
             "action": "reset_kill_switch", "confirm_password": "correct-horse-battery",
+            "kill_switch_confirm": "RESET",
         })
-        self.assertFalse(get_setting("risk_kill_switch_locked"))
+        self.assertFalse(AccountRiskState.objects.get(account_login=1).kill_switch_locked)
 
     @patch("dashboard.views.check_for_updates")
     def test_check_updates_shows_result_on_next_load(self, mock_check):

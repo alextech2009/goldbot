@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from ai.models import RiskView
-from ai.risk_view import build_data_package, build_prompt, generate_risk_view
+from ai.risk_view import build_data_package, build_prompt, generate_risk_view, parse_risk_view_text
 from signals.card import SignalCard
 
 pytestmark = pytest.mark.django_db
@@ -72,3 +72,41 @@ def test_build_data_package_never_includes_passing_checks_as_failed():
     assert len(package["failed_checks"]) == 1
     assert package["failed_checks"][0]["rule_id"] == "STRAT-03"
     assert package["scores"]["ai_confidence_pct"] == 65.0
+
+
+# Screenshot-fixes round item 2: the model sometimes answers with JSON
+# instead of the requested plain prose — parse_risk_view_text turns that
+# into the same readable parts a plain-prose answer would give.
+
+
+def test_parse_risk_view_text_passes_plain_prose_through_as_reasoning():
+    parsed = parse_risk_view_text("A reasonable trade with one soft spot: ADX is just under the floor.")
+    assert parsed["verdict"] is None
+    assert parsed["reasoning"] == "A reasonable trade with one soft spot: ADX is just under the floor."
+    assert parsed["key_risks"] == []
+    assert parsed["confidence_pct"] is None
+
+
+def test_parse_risk_view_text_extracts_verdict_reasoning_and_key_risks_from_json():
+    raw = (
+        '{"verdict": "SELL", "confidence": 28, "reasoning": "Momentum has turned down.", '
+        '"key_risks": ["Low liquidity", "News event in 2 hours"]}'
+    )
+    parsed = parse_risk_view_text(raw)
+    assert parsed["verdict"] == "SELL"
+    assert parsed["reasoning"] == "Momentum has turned down."
+    assert parsed["key_risks"] == ["Low liquidity", "News event in 2 hours"]
+    assert parsed["confidence_pct"] == 28.0
+
+
+def test_parse_risk_view_text_handles_a_markdown_code_fence():
+    raw = '```json\n{"verdict": "BUY", "reasoning": "Trend is up."}\n```'
+    parsed = parse_risk_view_text(raw)
+    assert parsed["verdict"] == "BUY"
+    assert parsed["reasoning"] == "Trend is up."
+
+
+def test_parse_risk_view_text_falls_back_gracefully_on_malformed_json():
+    parsed = parse_risk_view_text("{not really json")
+    assert parsed["verdict"] is None
+    assert parsed["reasoning"] == "{not really json"

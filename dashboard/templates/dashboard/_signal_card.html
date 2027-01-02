@@ -1,4 +1,4 @@
-<div class="card" style="margin-bottom:10px;">
+<div class="card" style="margin-bottom:10px;{% if card.is_stale %}opacity:0.75;{% endif %}">
   <div style="display:flex;justify-content:space-between;align-items:center;">
     <strong>{{ card.symbol }}{% if card.direction %} — {{ card.direction|upper }}{% endif %}</strong>
     <span class="verdict-badge verdict-{{ card.status|lower }}">{{ card.status }}</span>
@@ -10,6 +10,19 @@
       {% if not card.active %}
         <span class="text-red" style="font-weight:600;">— {{ card.lifecycle_note }}, no longer active</span>
       {% endif %}
+    </p>
+  {% endif %}
+  {% if card.live_price and card.active %}
+    <p style="font-size:0.78rem;margin:0 0 4px;" class="{% if card.gap_favorable %}text-green{% else %}text-red{% endif %}">
+      Live {{ card.live_price|floatformat:5 }}
+      {% if card.gap_price is not None %}
+        ({{ card.gap_price|floatformat:2 }}{% if card.gap_atr is not None %}, {{ card.gap_atr|floatformat:2 }} ATR{% endif %}{% if card.gap_usd is not None %}, {% if card.gap_usd >= 0 %}+{% endif %}${{ card.gap_usd|floatformat:2 }}{% endif %})
+      {% endif %}
+    </p>
+  {% endif %}
+  {% if card.is_stale %}
+    <p class="text-amber" style="font-size:0.8rem;font-weight:600;margin:0 0 4px;">
+      ⚠ Stale: price has moved — {{ card.stale_reason }}
     </p>
   {% endif %}
   {% if card.near_miss %}
@@ -69,6 +82,18 @@
         <button type="button" class="btn btn-secondary" disabled title="This signal already {{ card.lifecycle_note|lower }} — reload to see the current one.">
           Place trade
         </button>
+      {% elif card.is_stale %}
+        <a href="?reprice_symbol={{ card.symbol|urlencode }}#reprice-{{ card.symbol }}" class="btn btn-amber">
+          Reprice &amp; place
+        </a>
+        <form method="post" style="display:inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="refresh_signal">
+          <input type="hidden" name="symbol" value="{{ card.symbol }}">
+          <button type="submit" class="btn btn-secondary" title="Replace this stale signal with a fresh one from the current price">
+            Refresh signal
+          </button>
+        </form>
       {% elif card.status == "RED" or card.status == "WAIT" %}
         <button type="button" class="btn btn-secondary" disabled title="{% if card.status == 'WAIT' %}No sizeable trade right now — see the reason above.{% else %}Blocked — can't be placed.{% endif %}">
           Place trade
@@ -131,7 +156,8 @@
         <input type="hidden" name="card_status" value="{{ card.status }}">
         <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
           Limit price
-          <input type="number" step="any" name="limit_price" required style="width:110px;">
+          <input type="number" step="any" name="limit_price" required style="width:110px;"
+                 value="{% if card.pullback_limit_price is not None %}{{ card.pullback_limit_price }}{% endif %}">
         </label>
         {% if card.status == "AMBER" %}
           <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
@@ -145,11 +171,49 @@
         </button>
       </form>
     {% endif %}
+
+    {% if reprice_symbol == card.symbol and reprice %}
+      <div id="reprice-{{ card.symbol }}" class="card" style="margin:8px 0;background:rgba(255,255,255,0.04);">
+        <strong style="font-size:0.82rem;">Reprice from the current price</strong>
+        <p style="font-size:0.8rem;margin:4px 0;">
+          Old: {{ reprice.old.entry|floatformat:5 }} / SL {{ reprice.old.sl|floatformat:5 }} / TP {{ reprice.old.tp|floatformat:5 }} / {{ reprice.old.volume|floatformat:2 }} lot
+        </p>
+        {% if reprice.blocked %}
+          <p class="text-red" style="font-size:0.82rem;font-weight:600;">⚠ Can't reprice — {{ reprice.block_reason }}</p>
+        {% else %}
+          <p style="font-size:0.8rem;margin:4px 0;">
+            New: {{ reprice.new.entry|floatformat:5 }} / SL {{ reprice.new.sl|floatformat:5 }} / TP {{ reprice.new.tp|floatformat:5 }} / {{ reprice.new.volume|floatformat:2 }} lot
+            — <span class="verdict-badge verdict-{{ reprice.status|lower }}">{{ reprice.status }}</span>
+          </p>
+          {% if reprice.warnings %}
+            <div class="text-red" style="font-size:0.8rem;margin:4px 0;">
+              {% for warning in reprice.warnings %}
+                <p style="margin:2px 0;">⚠ {{ warning.rule_id }}: {{ warning.message }}</p>
+              {% endfor %}
+            </div>
+          {% endif %}
+          <form method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="{{ reprice.direction }}">
+            <input type="hidden" name="symbol" value="{{ reprice.symbol }}">
+            <input type="hidden" name="entry_price" value="{{ reprice.new.entry }}">
+            <input type="hidden" name="card_status" value="{{ reprice.status }}">
+            {% if reprice.status == "AMBER" %}
+              <label style="font-size:0.78rem;display:flex;gap:4px;align-items:center;">
+                <input type="checkbox" name="confirm_amber" value="1" required>
+                I ACCEPT — I've read the new warning(s) above
+              </label>
+            {% endif %}
+            <button type="submit" class="btn btn-amber">Confirm — place with the new numbers</button>
+          </form>
+        {% endif %}
+      </div>
+    {% endif %}
   {% endif %}
 
   <div style="font-size:0.78rem;display:flex;gap:12px;flex-wrap:wrap;margin:8px 0 2px;">
-    <span>AI {% if card.ai_score_pct is not None %}{{ card.ai_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
-    <span>Maths {% if card.maths_score_pct is not None %}{{ card.maths_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+    <span>AI decision confidence {% if card.ai_score_pct is not None %}{{ card.ai_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+    <span>Maths {% if card.maths_score_pct is not None %}{{ card.maths_score_pct|floatformat:0 }}%{% else %}{{ card.maths_score_message|default:"—" }}{% endif %}</span>
     <span>Checklist {% if card.checklist_score_pct is not None %}{{ card.checklist_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
     <span>News {% if card.news_score_pct is not None %}{{ card.news_score_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
     <strong>Overall {% if card.overall_score_pct is not None %}{{ card.overall_score_pct|floatformat:0 }}%{% else %}—{% endif %}</strong>
@@ -157,10 +221,23 @@
   <p class="text-muted" style="font-size:0.72rem;margin:0 0 6px;">Estimates, not guarantees.</p>
 
   {% if card.ai_risk_view_text %}
-    <p class="text-muted" style="font-size:0.8rem;margin:6px 0;">
+    <div class="text-muted" style="font-size:0.8rem;margin:6px 0;">
       <strong>AI risk view{% if card.ai_risk_view_age_minutes is not None %} ({{ card.ai_risk_view_age_minutes|floatformat:0 }} min old){% endif %}:</strong>
-      {{ card.ai_risk_view_text }}
-    </p>
+      {% if card.ai_risk_view_verdict %}
+        <span class="badge" style="display:inline-block;margin:2px 4px;padding:1px 8px;border-radius:10px;background:#333;">{{ card.ai_risk_view_verdict }}</span>
+      {% endif %}
+      {% if card.ai_risk_view_confidence_pct is not None %}
+        <span>AI risk-review confidence {{ card.ai_risk_view_confidence_pct|floatformat:0 }}%</span>
+      {% endif %}
+      <p style="margin:4px 0;">{{ card.ai_risk_view_reasoning }}</p>
+      {% if card.ai_risk_view_key_risks %}
+        <ul style="margin:4px 0 0 18px;padding:0;">
+          {% for risk in card.ai_risk_view_key_risks %}
+            <li>{{ risk }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </div>
   {% endif %}
 
   {% if card.checklist %}

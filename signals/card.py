@@ -103,7 +103,7 @@ def _build_context(symbol: str, now) -> tuple[StrategyContext, float | None, str
         m15_candles=_recent_candles(symbol, "M15", 150),
         m5_candles=_recent_candles(symbol, "M5", 10),
         news_blackout_active=blackout, news_bias=bias, news_confidence_pct=confidence,
-        ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp, settings=load_strategy_settings(),
+        ai_suggested_sl=ai_sl, ai_suggested_tp=ai_tp, settings=load_strategy_settings(symbol),
     )
     return ctx, confidence, provider
 

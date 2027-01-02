@@ -14,7 +14,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from analysis.trade_impact import analyze_trade
-from core.models import Tick
+from core.models import InstrumentSettings, Tick
 from core.settings_store import get_setting
 from execution.sizing import calculate_volume
 from news.scoring import compute_news_score
@@ -124,7 +124,11 @@ def publish_signal_from_pipeline(
     now = now or timezone.now()
     window_minutes = get_setting("sig_expiry_minutes")
 
-    min_confidence = get_setting("sig_min_confidence_pct")
+    canonical = canonical_symbol(signal.symbol)
+    min_confidence = (
+        InstrumentSettings.for_symbol(canonical).effective_min_confidence_pct()
+        if canonical else get_setting("sig_min_confidence_pct")
+    )
     if confidence is not None and confidence < min_confidence:
         _log_skip(
             signal.symbol, f"AI confidence {confidence:.0f}% is below the {min_confidence:.0f}% publish minimum.",

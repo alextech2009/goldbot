@@ -253,7 +253,7 @@ def _default_trade_candidate(symbol: str, direction: str):
     ctx = StrategyContext(
         symbol=symbol, now=timezone.now(), bid=tick.bid, ask=tick.ask,
         spread_points=(tick.ask - tick.bid) / spec.point if spec.point else 0.0, point=spec.point,
-        m15_candles=m15_candles, settings=load_strategy_settings(),
+        m15_candles=m15_candles, settings=load_strategy_settings(symbol),
     )
     entry_price = tick.ask if direction == "buy" else tick.bid
     sl, tp = compute_sl_tp(ctx, direction, entry_price)
@@ -795,10 +795,7 @@ class InstrumentsView(LoginRequiredMixin, View):
 
     def get(self, request):
         active_symbols = get_setting("active_symbols")
-        strategy_settings = load_strategy_settings()
         now_local = timezone.localtime()
-        window_start, window_end, _max_run_until = _session_window_for_today(now_local, strategy_settings)
-        in_session_window = bool(strategy_settings.get("ignore_session_window")) or (window_start <= now_local < window_end)
 
         today = now_local.date()
         today_trades = Trade.objects.filter(closed_at__date=today, symbol__in=active_symbols)
@@ -813,6 +810,18 @@ class InstrumentsView(LoginRequiredMixin, View):
                 spec = SymbolSpec.objects.filter(symbol=broker_symbol).first()
                 if tick is not None and spec is not None and spec.point:
                     spread_points = (tick.ask - tick.bid) / spec.point
+
+            # Per-symbol settings (this instrument's own session-window
+            # override narrows the global one — InstrumentSettings.
+            # effective_session_window, applied inside load_strategy_settings
+            # when given a symbol) so this badge can never say "open" while
+            # the real strategy pipeline, which loads its settings the same
+            # way, would say "outside the window", or vice versa.
+            strategy_settings = load_strategy_settings(broker_symbol or symbol)
+            window_start, window_end, _max_run_until = _session_window_for_today(now_local, strategy_settings)
+            in_session_window = (
+                bool(strategy_settings.get("ignore_session_window")) or (window_start <= now_local < window_end)
+            )
 
             # BTC/USD's 24/7 weekend exception lives only in the
             # weekday/weekend half of this check — the time-of-day session

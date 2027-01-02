@@ -2,7 +2,8 @@ import pytest
 from django.utils import timezone
 
 from analysis.risk_preview import build_cached_risk_context, preview_risk_check
-from core.models import AccountSnapshot, Tick
+from core.models import AccountSnapshot, InstrumentSettings, Tick
+from core.settings_store import set_setting
 from journal.models import Trade
 from marketdata.models import CandleBar, SymbolSpec
 
@@ -58,6 +59,53 @@ def test_preview_risk_check_runs_the_real_engine():
 def test_preview_risk_check_returns_none_without_cache():
     result = preview_risk_check("XAUUSDm", "buy", 0.01, entry_price=2650.3, sl_price=2600.0, tp_price=2750.0)
     assert result is None
+
+
+@pytest.mark.django_db
+def test_risk_context_narrows_max_risk_pct_with_an_instrument_override():
+    _seed_cache(balance=1000.0)
+    set_setting("risk_max_risk_pct", 2.0)
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_risk_pct = 1.0
+    instrument.save()
+
+    ctx = build_cached_risk_context("XAUUSDm", "buy", 0.1)
+
+    assert ctx.settings["max_risk_pct"] == 1.0
+
+
+@pytest.mark.django_db
+def test_preview_risk_check_reflects_the_narrower_instrument_risk_cap():
+    """Proves the Trade page's own risk preview — not just a raw
+    RiskContext — actually changes when an instrument override tightens
+    max_risk_pct: a $15 risk passes the global 2%-of-$1000 budget but
+    fails the preview once the per-symbol cap narrows it to 1%.
+    """
+    _seed_cache(balance=1000.0)
+    set_setting("risk_max_risk_pct", 2.0)
+    set_setting("risk_max_risk_abs_usd", 1000.0)
+    # point 0.01, tick_value 1.0 -> 150 points * 1.0 * 0.1 lots = $15 risk
+    result = preview_risk_check("XAUUSDm", "buy", 0.1, entry_price=2650.3, sl_price=2648.8, tp_price=2750.0)
+    assert next(c for c in result.checks if c.rule_id == "FR-RISK-03").passed is True
+
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_risk_pct = 1.0
+    instrument.save()
+    narrowed_result = preview_risk_check("XAUUSDm", "buy", 0.1, entry_price=2650.3, sl_price=2648.8, tp_price=2750.0)
+
+    assert next(c for c in narrowed_result.checks if c.rule_id == "FR-RISK-03").passed is False
+
+
+@pytest.mark.django_db
+def test_risk_context_narrows_spread_cap_with_an_instrument_override():
+    _seed_cache(balance=1000.0)
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 20
+    instrument.save()
+
+    ctx = build_cached_risk_context("XAUUSDm", "buy", 0.1)
+
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 20
 
 
 @pytest.mark.django_db

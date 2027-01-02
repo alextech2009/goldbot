@@ -33,8 +33,28 @@ _SETTING_KEYS = [
 ]
 
 
-def load_settings() -> dict:
-    return {key: get_setting(f"risk_{key}") for key in _SETTING_KEYS}
+def load_settings(symbol: str | None = None) -> dict:
+    """`symbol` (a broker symbol, e.g. "XAUUSDm") applies that instrument's
+    own InstrumentSettings overrides — max_risk_pct and spread_max_points —
+    on top of the global settings below, so the risk engine's own checks
+    (FR-RISK-03's per-trade cap, FR-RISK-14's spread limit) see the same
+    tighter-of-the-two numbers that the strategy layer's
+    load_strategy_settings(symbol) and sizing's risk_budget_usd_for_symbol
+    already use. Omit it for a purely global view. Only ever narrows: both
+    overrides are already clamped to their own global ceiling/floor by
+    InstrumentSettings' own effective_* methods.
+    """
+    settings = {key: get_setting(f"risk_{key}") for key in _SETTING_KEYS}
+    if symbol:
+        canonical = canonical_symbol(symbol)
+        if canonical:
+            instrument = InstrumentSettings.for_symbol(canonical)
+            settings["max_risk_pct"] = instrument.effective_max_risk_pct()
+            settings["spread_max_points"] = dict(settings["spread_max_points"])
+            settings["spread_max_points"][symbol] = instrument.effective_max_spread_points(
+                settings["spread_max_points"].get(symbol),
+            )
+    return settings
 
 
 def risk_budget_usd_for_symbol(balance: float, symbol: str) -> float:
@@ -43,13 +63,7 @@ def risk_budget_usd_for_symbol(balance: float, symbol: str) -> float:
     BTC/USD's default 1% — multi-instrument addon) — this can only lower
     the budget, never raise it above the global cap.
     """
-    budget = risk_budget_usd(balance, load_settings())
-    canonical = canonical_symbol(symbol)
-    if canonical is None:
-        return budget
-    instrument = InstrumentSettings.for_symbol(canonical)
-    instrument_budget = balance * instrument.effective_max_risk_pct() / 100
-    return min(budget, instrument_budget)
+    return risk_budget_usd(balance, load_settings(symbol))
 
 
 def _position_risk_usd(position, spec) -> float:
@@ -138,5 +152,5 @@ def build_context(
         news_blackout_active=news_blackout_active,
         kill_switch_locked=get_setting("risk_kill_switch_locked"),
         is_24_7=canonical_symbol(symbol) == "BTCUSD",
-        settings=load_settings(),
+        settings=load_settings(symbol),
     )

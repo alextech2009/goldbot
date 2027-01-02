@@ -96,3 +96,85 @@ def test_effective_max_risk_pct_uses_a_lower_override():
     instrument = InstrumentSettings.for_symbol("BTCUSD")
 
     assert instrument.effective_max_risk_pct() == 1.0
+
+
+def test_effective_min_confidence_pct_falls_back_to_the_global_floor():
+    set_setting("sig_min_confidence_pct", 60.0)
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+
+    assert instrument.effective_min_confidence_pct() == 60.0
+
+
+def test_effective_min_confidence_pct_is_never_below_the_global_floor():
+    set_setting("sig_min_confidence_pct", 60.0)
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.min_confidence_pct = 40.0  # below the global floor
+    instrument.save()
+
+    assert instrument.effective_min_confidence_pct() == 60.0
+
+
+def test_effective_min_confidence_pct_uses_a_higher_override():
+    set_setting("sig_min_confidence_pct", 60.0)
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.min_confidence_pct = 80.0
+    instrument.save()
+
+    assert instrument.effective_min_confidence_pct() == 80.0
+
+
+def test_effective_max_spread_points_falls_back_to_the_global_value():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    assert instrument.effective_max_spread_points(50) == 50
+
+
+def test_effective_max_spread_points_is_never_looser_than_the_global_value():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 80  # looser than the global 50
+    instrument.save()
+
+    assert instrument.effective_max_spread_points(50) == 50
+
+
+def test_effective_max_spread_points_uses_a_tighter_override():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 30
+    instrument.save()
+
+    assert instrument.effective_max_spread_points(50) == 30
+
+
+def test_effective_max_spread_points_with_no_global_cap_uses_the_override():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 30
+    instrument.save()
+
+    assert instrument.effective_max_spread_points(None) == 30
+
+
+def test_effective_max_spread_points_with_neither_set_stays_uncapped():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    assert instrument.effective_max_spread_points(None) is None
+
+
+def test_effective_session_window_falls_back_to_the_global_window():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    assert instrument.effective_session_window("14:00", "18:00") == ("14:00", "18:00")
+
+
+def test_effective_session_window_can_only_narrow_the_global_window():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.session_start = "10:00"  # earlier than the global 14:00
+    instrument.session_end = "20:00"  # later than the global 18:00
+    instrument.save()
+
+    assert instrument.effective_session_window("14:00", "18:00") == ("14:00", "18:00")
+
+
+def test_effective_session_window_uses_a_narrower_override():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.session_start = "15:00"
+    instrument.session_end = "17:00"
+    instrument.save()
+
+    assert instrument.effective_session_window("14:00", "18:00") == ("15:00", "17:00")

@@ -275,6 +275,43 @@ class InstrumentSettings(models.Model):
             return global_cap
         return min(self.max_risk_pct, global_cap)
 
+    def effective_min_confidence_pct(self) -> float:
+        """SIG-11's publish-confidence floor, per symbol — the mirror image
+        of effective_max_risk_pct: a per-symbol override can only raise
+        this floor (demand more confidence before publishing), never lower
+        it below the global minimum.
+        """
+        from core.settings_store import get_setting
+
+        global_floor = get_setting("sig_min_confidence_pct")
+        if self.min_confidence_pct is None:
+            return global_floor
+        return max(self.min_confidence_pct, global_floor)
+
+    def effective_max_spread_points(self, global_max_points: float | None) -> float | None:
+        """FR-STRAT-07/FR-RISK-14's per-symbol spread ceiling (`global_max_points`
+        is this symbol's own entry from the risk_spread_max_points setting,
+        looked up by the caller since that dict is keyed by broker symbol,
+        not the canonical symbol this row is keyed by). None means no cap
+        at all; a per-symbol override can only tighten an existing cap,
+        never loosen or invent one where the global setting has none.
+        """
+        if self.max_spread_points is None:
+            return global_max_points
+        if global_max_points is None:
+            return self.max_spread_points
+        return min(self.max_spread_points, global_max_points)
+
+    def effective_session_window(self, global_start: str, global_end: str) -> tuple[str, str]:
+        """FR-STRAT-01's session window, per symbol — an override can only
+        narrow the global window (start no earlier, end no later), never
+        widen it. Both "HH:MM" strings, same format/timezone (Africa/Lagos)
+        as the global strategy_session_start/end settings.
+        """
+        start = max(self.session_start, global_start) if self.session_start else global_start
+        end = min(self.session_end, global_end) if self.session_end else global_end
+        return start, end
+
 
 class NotificationEvent(models.Model):
     """FR-DASH-19: trade opened/closed, SL moved, a loss limit or the kill

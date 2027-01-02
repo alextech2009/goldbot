@@ -7,6 +7,7 @@ import math
 
 from django.utils import timezone
 
+from core.models import InstrumentSettings
 from core.settings_store import get_setting
 from marketdata.indicators import atr
 from marketdata.models import CandleBar, SymbolSpec
@@ -29,10 +30,29 @@ _SETTING_KEYS = [
 ]
 
 
-def load_strategy_settings() -> dict:
+def load_strategy_settings(symbol: str | None = None) -> dict:
+    """`symbol` (a broker symbol, e.g. "XAUUSDm") applies that instrument's
+    own InstrumentSettings overrides on top of the global settings below —
+    omit it for a purely global view (the Overview page's session badge,
+    the offline backtest). Only ever narrows: a per-symbol session window
+    stays inside the global one, and a per-symbol spread cap can only be
+    tighter than whatever risk_spread_max_points already says for this
+    symbol, never looser.
+    """
     settings = {key: get_setting(f"strategy_{key}") for key in _SETTING_KEYS}
-    settings["spread_max_points"] = get_setting("risk_spread_max_points")  # FR-STRAT-07/FR-RISK-14 share one limit
+    settings["spread_max_points"] = dict(get_setting("risk_spread_max_points"))  # FR-STRAT-07/FR-RISK-14 share one limit
     settings["reward_risk_min"] = get_setting("risk_reward_min")  # FR-STRAT-10 clamps against FR-RISK-06 too
+
+    if symbol:
+        canonical = canonical_symbol(symbol)
+        if canonical:
+            instrument = InstrumentSettings.for_symbol(canonical)
+            settings["session_start"], settings["session_end"] = instrument.effective_session_window(
+                settings["session_start"], settings["session_end"],
+            )
+            settings["spread_max_points"][symbol] = instrument.effective_max_spread_points(
+                settings["spread_max_points"].get(symbol),
+            )
     return settings
 
 
@@ -99,7 +119,7 @@ def build_context(
         raise ValueError(f"Unknown symbol {symbol!r}")
     tick = mt5_client.symbol_info_tick(symbol)
     spread_points = (tick.ask - tick.bid) / symbol_info.point if symbol_info.point else 0.0
-    settings = load_strategy_settings()
+    settings = load_strategy_settings(symbol)
     python_only = bool(settings.get("python_only"))
 
     return StrategyContext(

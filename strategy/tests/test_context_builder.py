@@ -1,8 +1,10 @@
 import pytest
 
+from core.models import InstrumentSettings
 from core.settings_store import set_setting
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
+from strategy import engine
 from strategy.context_builder import build_context, momentum_threshold_preview
 
 pytestmark = pytest.mark.django_db
@@ -75,6 +77,96 @@ def test_build_context_reuses_risk_spread_limits():
     client = connected_client()
     ctx = build_context(client, "XAUUSDm")
     assert ctx.settings["spread_max_points"] == {"XAUUSDm": 50, "EURUSDm": 20}
+
+
+# --- InstrumentSettings overrides, applied via load_strategy_settings(symbol) --
+
+def test_build_context_without_an_instrument_override_keeps_the_global_spread_cap():
+    client = connected_client()
+    InstrumentSettings.for_symbol("XAUUSD")  # created with max_spread_points=None
+    ctx = build_context(client, "XAUUSDm")
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 50
+
+
+def test_build_context_narrows_the_spread_cap_with_an_instrument_override():
+    client = connected_client()
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 20  # tighter than the global 50
+    instrument.save()
+
+    ctx = build_context(client, "XAUUSDm")
+
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 20
+
+
+def test_narrowed_spread_cap_actually_fails_the_strategy_spread_filter():
+    """Proves the override changes real behaviour, not just the settings
+    dict: the mock XAUUSDm tick has a 30-point spread, which passes the
+    global 50-point cap but fails once an instrument override tightens it
+    below 30.
+    """
+    client = connected_client()
+    ctx = build_context(client, "XAUUSDm")
+    assert engine.check_strat_07_spread_filter(ctx)[0] is True  # passes under the global cap
+
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 20
+    instrument.save()
+    narrowed_ctx = build_context(client, "XAUUSDm")
+
+    assert engine.check_strat_07_spread_filter(narrowed_ctx)[0] is False
+
+
+def test_build_context_narrows_the_session_window_with_an_instrument_override():
+    client = connected_client()
+    set_setting("strategy_session_start", "14:00")
+    set_setting("strategy_session_end", "18:00")
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.session_start = "15:00"
+    instrument.session_end = "17:00"
+    instrument.save()
+
+    ctx = build_context(client, "XAUUSDm")
+
+    assert ctx.settings["session_start"] == "15:00"
+    assert ctx.settings["session_end"] == "17:00"
+
+
+def test_narrowed_session_window_actually_fails_the_strategy_session_filter():
+    from datetime import UTC, datetime
+
+    client = connected_client()
+    set_setting("strategy_session_start", "14:00")
+    set_setting("strategy_session_end", "18:00")
+    set_setting("strategy_max_run_minutes", 60)
+    at_1430 = datetime(2026, 1, 7, 14, 30, tzinfo=UTC)
+
+    ctx = build_context(client, "XAUUSDm", now=at_1430)
+    assert engine.check_strat_01_session_filter(ctx)[0] is True  # within the global window
+
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.session_start = "15:00"  # narrower — pushes the start past 14:30
+    instrument.save()
+    narrowed_ctx = build_context(client, "XAUUSDm", now=at_1430)
+
+    assert engine.check_strat_01_session_filter(narrowed_ctx)[0] is False
+
+
+def test_build_context_widening_override_never_widens_the_global_window_or_cap():
+    client = connected_client()
+    set_setting("strategy_session_start", "14:00")
+    set_setting("strategy_session_end", "18:00")
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.session_start = "10:00"  # earlier than the global window
+    instrument.session_end = "20:00"  # later than the global window
+    instrument.max_spread_points = 80  # looser than the global 50
+    instrument.save()
+
+    ctx = build_context(client, "XAUUSDm")
+
+    assert ctx.settings["session_start"] == "14:00"
+    assert ctx.settings["session_end"] == "18:00"
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 50
 
 
 def test_build_context_settings_has_every_expected_key():

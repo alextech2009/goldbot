@@ -130,6 +130,42 @@ def test_no_ai_confidence_is_not_gated():
     assert created is not None
 
 
+def test_instrument_override_can_raise_the_confidence_floor_above_the_global_one():
+    """Proves InstrumentSettings.min_confidence_pct actually changes
+    publish behaviour: confidence 70% clears the 60% global floor but
+    not a per-symbol override that demands 80%.
+    """
+    from core.models import InstrumentSettings
+
+    client = connected_client()
+    seed_analysis_cache()
+    set_setting("sig_min_confidence_pct", 60.0)
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.min_confidence_pct = 80.0
+    instrument.save()
+
+    created = publish_signal_from_pipeline(client, buy_signal(), 70.0, "gemini", mode="signals_only")
+
+    assert created is None
+    assert Signal.objects.count() == 0
+
+
+def test_instrument_override_can_never_lower_the_confidence_floor_below_the_global_one():
+    from core.models import InstrumentSettings
+
+    client = connected_client()
+    seed_analysis_cache()
+    set_setting("sig_min_confidence_pct", 60.0)
+    instrument = InstrumentSettings.for_symbol("EURUSD")
+    instrument.min_confidence_pct = 30.0  # below the global floor
+    instrument.save()
+
+    created = publish_signal_from_pipeline(client, buy_signal(), 50.0, "gemini", mode="signals_only")
+
+    assert created is None
+    assert Signal.objects.count() == 0
+
+
 def test_duplicate_same_symbol_and_direction_within_window_is_skipped():
     client = connected_client()
     seed_analysis_cache()

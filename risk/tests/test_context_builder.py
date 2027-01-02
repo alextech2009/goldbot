@@ -3,18 +3,42 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from core.models import AccountSnapshot
+from core.models import AccountSnapshot, InstrumentSettings
+from core.settings_store import set_setting
 from journal.models import Trade
 from marketdata.indicators import atr
 from marketdata.models import CandleBar
 from mt5.mock_client import MockMT5Client
+from risk import engine
 from risk.context_builder import build_context
+from risk.engine import TradeRequest
 
 pytestmark = pytest.mark.django_db
 
 
 def connected_client():
     client = MockMT5Client()
+    client.connect(login=1, password="x", server="demo")
+    return client
+
+
+class BiggerBalanceClient(MockMT5Client):
+    """Mirrors execution.tests.test_pipeline's subclass of the same name —
+    the production mock's ~$33 demo balance makes round-number risk
+    budgets awkward to test against.
+    """
+
+    def account_info(self):
+        info = super().account_info()
+        delta = 1000.0 - info.balance
+        info.balance += delta
+        info.equity += delta
+        info.margin_free += delta
+        return info
+
+
+def connected_bigger_balance_client():
+    client = BiggerBalanceClient()
     client.connect(login=1, password="x", server="demo")
     return client
 
@@ -153,3 +177,101 @@ def test_build_context_settings_dict_has_every_expected_key():
     ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
     for key in ("max_risk_pct", "reward_min", "daily_loss_pct", "spread_max_points", "sl_atr_max_mult"):
         assert key in ctx.settings
+
+
+# --- InstrumentSettings overrides, applied via load_settings(symbol) -------
+
+def test_build_context_without_an_override_keeps_the_global_max_risk_pct():
+    set_setting("risk_max_risk_pct", 2.0)
+    InstrumentSettings.for_symbol("XAUUSD")  # created with max_risk_pct=None
+    client = connected_client()
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+    assert ctx.settings["max_risk_pct"] == 2.0
+
+
+def test_build_context_narrows_max_risk_pct_with_an_instrument_override():
+    set_setting("risk_max_risk_pct", 2.0)
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_risk_pct = 1.0
+    instrument.save()
+    client = connected_client()
+
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+
+    assert ctx.settings["max_risk_pct"] == 1.0
+
+
+def test_narrowed_max_risk_pct_actually_fails_fr_risk_03():
+    """Proves the override changes real behaviour, not just the settings
+    dict: a $15 risk passes the global 2%-of-$1000 ($20) budget but fails
+    once an instrument override tightens it to 1% ($10).
+    """
+    set_setting("risk_max_risk_pct", 2.0)
+    set_setting("risk_max_risk_abs_usd", 1000.0)
+    client = connected_bigger_balance_client()
+    # point 0.01, tick_value 1.0 -> 150 points * 1.0 * 0.1 lots = $15 risk;
+    # passes the global 2%-of-$1000 ($20) budget, fails the 1% one ($10).
+    request = TradeRequest(symbol="XAUUSDm", direction="buy", volume=0.1, entry_price=2650.0, sl_price=2648.5)
+
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+    assert engine.check_risk_03_max_risk_per_trade(request, ctx).passed is True
+
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_risk_pct = 1.0
+    instrument.save()
+    narrowed_ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+
+    assert engine.check_risk_03_max_risk_per_trade(request, narrowed_ctx).passed is False
+
+
+def test_build_context_without_an_override_keeps_the_global_spread_cap():
+    InstrumentSettings.for_symbol("XAUUSD")  # created with max_spread_points=None
+    client = connected_client()
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 50
+
+
+def test_build_context_narrows_the_spread_cap_with_an_instrument_override():
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 20
+    instrument.save()
+    client = connected_client()
+
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 20
+
+
+def test_narrowed_spread_cap_actually_fails_fr_risk_14():
+    """The mock XAUUSDm tick has a 30-point spread: passes the global
+    50-point cap but fails once an instrument override tightens it below
+    30, for the risk engine's own spread check (FR-RISK-14) — separate
+    from, and previously not covered by, the strategy layer's own spread
+    filter (which only gates automated signals, not manual trades).
+    """
+    client = connected_client()
+    request = TradeRequest(symbol="XAUUSDm", direction="buy", volume=0.1, entry_price=2650.0, sl_price=2648.5)
+
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+    assert engine.check_risk_14_spread(request, ctx).passed is True
+
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_spread_points = 20
+    instrument.save()
+    narrowed_ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+
+    assert engine.check_risk_14_spread(request, narrowed_ctx).passed is False
+
+
+def test_build_context_instrument_override_never_loosens_max_risk_pct_or_spread_cap():
+    set_setting("risk_max_risk_pct", 2.0)
+    instrument = InstrumentSettings.for_symbol("XAUUSD")
+    instrument.max_risk_pct = 10.0  # above the global cap
+    instrument.max_spread_points = 80  # above the global 50
+    instrument.save()
+    client = connected_client()
+
+    ctx = build_context(client, "XAUUSDm", "buy", 0.1, 2650.0)
+
+    assert ctx.settings["max_risk_pct"] == 2.0
+    assert ctx.settings["spread_max_points"]["XAUUSDm"] == 50

@@ -111,7 +111,7 @@ def build_cached_risk_context(symbol: str, direction: str, volume: float, *,
         news_blackout_active=news_blackout_active,
         kill_switch_locked=get_setting("risk_kill_switch_locked"),
         is_24_7=canonical_symbol(symbol) == "BTCUSD",
-        settings=load_settings(),
+        settings=load_settings(symbol),
     )
 
 

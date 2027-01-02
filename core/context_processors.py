@@ -7,9 +7,8 @@ from django.utils import timezone
 from core import bot_process
 from core.clock_sanity import check_clock_drift
 from core.git_info import current_git_commit
-from core.models import BotHeartbeat
+from core.models import AccountSnapshot, BotHeartbeat
 from core.settings_store import get_setting
-from execution.accounts import get_active_account
 
 
 def dashboard_globals(request):
@@ -57,6 +56,13 @@ def dashboard_globals(request):
     # 'LIVE ACCOUNT: real money' banner on every page and in every
     # confirm box." — one cheap lookup here puts it on every page at
     # once; individual views add it to their own confirm boxes too.
-    active_account = get_active_account()
-    context["nav_live_account"] = bool(active_account and not active_account.is_demo)
+    # Sourced from AccountSnapshot.is_demo (set every tick from the
+    # actually-connected broker's own account_info(), the same call the
+    # risk engine's FR-RISK-20 gate uses) rather than the separate
+    # BrokerAccount "saved credentials" table (FR-SET-03) — that table
+    # can hold zero rows (no saved profile needed for an eabridge/file
+    # connection already logged in on the MT5 terminal itself) while a
+    # real connection is live, which would silently hide this banner.
+    snapshot = AccountSnapshot.objects.filter(pk=1).first()
+    context["nav_live_account"] = bool(snapshot and not snapshot.is_demo)
     return context

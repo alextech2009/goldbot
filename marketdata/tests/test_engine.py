@@ -86,6 +86,22 @@ def test_peak_equity_never_shrinks(connected_client):
 
 
 @pytest.mark.django_db
+def test_update_account_snapshot_records_is_demo_from_the_broker(connected_client):
+    update_account_snapshot(connected_client)
+    assert AccountSnapshot.objects.get(pk=1).is_demo is True
+
+
+@pytest.mark.django_db
+def test_update_account_snapshot_records_a_live_account_as_not_demo():
+    class FakeLiveClient(FakeRealClient):
+        def account_info(self):
+            return AccountInfo(login=1, balance=1000.0, equity=1000.0, currency="USD", leverage=100, is_demo=False)
+
+    update_account_snapshot(FakeLiveClient())
+    assert AccountSnapshot.objects.get(pk=1).is_demo is False
+
+
+@pytest.mark.django_db
 def test_update_account_snapshot_caches_margin_fields(connected_client):
     update_account_snapshot(connected_client)
     snap = AccountSnapshot.objects.get(pk=1)

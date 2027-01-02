@@ -46,6 +46,7 @@ def update_account_snapshot(client):
             "margin_level_pct": account.margin_level,
             "leverage": account.leverage,
             "is_mock": type(client) is MockMT5Client,
+            "is_demo": account.is_demo,
         },
     )
 

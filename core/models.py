@@ -168,6 +168,14 @@ class AccountSnapshot(models.Model):
     updated_at = models.DateTimeField(default=timezone.now)
     # Data-purge item 1: see Tick.is_mock.
     is_mock = models.BooleanField(default=False)
+    # Message-2 amendment: the "LIVE ACCOUNT: real money" banner needs to
+    # know whether the account run_bot is actually connected to right now
+    # is demo or live — read straight from the broker via MT5Client.
+    # account_info() every tick, the same call update_account_snapshot
+    # already makes for balance/equity. Defaults to True (demo) so a
+    # brand-new install with no snapshot yet never shows the live banner
+    # by mistake.
+    is_demo = models.BooleanField(default=True)
 
 
 class RecoveryCode(models.Model):

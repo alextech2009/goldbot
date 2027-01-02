@@ -6,7 +6,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 
 from core.context_processors import dashboard_globals
-from core.models import BotHeartbeat, BotProcess
+from core.models import AccountSnapshot, BotHeartbeat, BotProcess
 
 pytestmark = pytest.mark.django_db
 
@@ -117,3 +117,20 @@ def test_commit_mismatch_is_never_flagged_for_a_heartbeat_from_before_this_field
         context = dashboard_globals(authenticated_request())
 
     assert context["nav_bot_commit_mismatch"] is False
+
+
+def test_no_snapshot_yet_means_no_live_account_banner():
+    context = dashboard_globals(authenticated_request())
+    assert context["nav_live_account"] is False
+
+
+def test_a_demo_account_snapshot_shows_no_live_banner():
+    AccountSnapshot.objects.create(balance=100.0, equity=100.0, currency="USD", is_demo=True)
+    context = dashboard_globals(authenticated_request())
+    assert context["nav_live_account"] is False
+
+
+def test_a_live_account_snapshot_shows_the_live_banner():
+    AccountSnapshot.objects.create(balance=100.0, equity=100.0, currency="USD", is_demo=False)
+    context = dashboard_globals(authenticated_request())
+    assert context["nav_live_account"] is True

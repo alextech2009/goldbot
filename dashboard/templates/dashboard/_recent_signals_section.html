@@ -1,0 +1,61 @@
+<div id="recent-signals-section">
+  <div class="card">
+    <h2 style="margin-top:0;">Recent signals</h2>
+    {% if recent_signals %}
+      <table class="data-table">
+        <thead>
+          <tr><th>Time</th><th>Symbol</th><th>Took trade?</th><th>Reason</th></tr>
+        </thead>
+        <tbody>
+          {% for signal in recent_signals %}
+            <tr>
+              <td>{{ signal.created_at|date:"M j, H:i:s" }}</td>
+              <td>{{ signal.symbol }}</td>
+              <td>
+                {% if signal.took_trade %}
+                  <span class="badge badge-{{ signal.direction }}">{{ signal.direction|upper }}</span>
+                {% else %}
+                  <span class="text-muted">No</span>
+                {% endif %}
+              </td>
+              <td class="text-muted">
+                {{ signal.reason }}
+                {% if signal.explanation %}
+                  <details style="margin-top:4px;">
+                    <summary style="cursor:pointer;">Why, and what would fix it</summary>
+                    <div style="font-size:0.82rem;margin-top:6px;">
+                      {% with mine=signal.explanation.mine %}
+                        <strong>{{ mine.direction|upper }} on {{ signal.symbol }}:</strong>
+                        {% if mine.near_miss %}<div class="text-amber">{{ mine.near_miss }}</div>{% endif %}
+                        <ul style="margin:4px 0 8px 18px;padding:0;">
+                          {% for check in mine.checks %}
+                            <li class="{% if check.passed %}text-green{% else %}text-red{% endif %}">
+                              {{ check.label }}: {{ check.reason }}
+                              {% if not check.passed and check.fix %}<br><span class="text-muted">Fix: {{ check.fix }}</span>{% endif %}
+                            </li>
+                          {% endfor %}
+                        </ul>
+                      {% endwith %}
+                      {% with other=signal.explanation.opposite %}
+                        <strong>{{ other.direction|upper }} (the other side):</strong>
+                        <div>
+                          {% if other.one_line %}
+                            <span class="text-green">{{ other.one_line }}</span>
+                          {% else %}
+                            <span class="text-muted">{{ other.reason }}</span>
+                          {% endif %}
+                        </div>
+                      {% endwith %}
+                    </div>
+                  </details>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No signals logged yet.</p>
+    {% endif %}
+  </div>
+</div>

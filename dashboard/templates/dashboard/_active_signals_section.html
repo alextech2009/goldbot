@@ -1,0 +1,82 @@
+<div id="active-signals-section">
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Active signals</h2>
+    <p class="text-muted" style="font-size:0.85rem;">
+      Published when the strategy finds a trade-worthy setup while trading
+      mode is "Signals only" or "Both" — sized and risk-checked the same
+      way a real order would be, but nothing is placed on its own.
+    </p>
+    {% if active_signals %}
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Created</th><th>Symbol</th><th>Dir</th><th>Entry</th><th>SL</th><th>Targets</th>
+            <th>Volume</th><th>Confidence</th><th>Risk</th><th>Expires</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sig in active_signals %}
+            <tr>
+              <td>{{ sig.created_at|date:"M j, H:i" }}</td>
+              <td>{{ sig.symbol }}</td>
+              <td><span class="badge badge-{{ sig.direction }}">{{ sig.direction|upper }}</span></td>
+              <td>{{ sig.entry_price }}</td>
+              <td>{{ sig.sl_price }}</td>
+              <td>{% for target in sig.targets.all %}TP{{ target.target_index }} {{ target.price }} ({{ target.close_pct|floatformat:0 }}%){% if not forloop.last %}, {% endif %}{% endfor %}</td>
+              <td>{{ sig.suggested_volume }}</td>
+              <td>{% if sig.confidence_pct != None %}{{ sig.confidence_pct|floatformat:0 }}%{% else %}<span class="text-muted">—</span>{% endif %}</td>
+              <td><span class="verdict-badge verdict-{{ sig.risk_status|lower }}">{{ sig.risk_status }}</span></td>
+              <td>{{ sig.expires_at|date:"M j, H:i" }}</td>
+              <td style="white-space:nowrap;">
+                <form method="post" style="display:inline;"
+                  {% if sig.risk_status == "AMBER" %}
+                    data-confirm="This signal is AMBER — passes every risk rule, but confidence is low, expected value is negative or uncertain, or news is against it. Take it anyway?"
+                  {% endif %}>
+                  {% csrf_token %}
+                  <input type="hidden" name="signal_id" value="{{ sig.id }}">
+                  <input type="hidden" name="action" value="take">
+                  {% if sig.risk_status == "AMBER" %}<input type="hidden" name="confirm_amber" value="1">{% endif %}
+                  <button type="submit" class="btn btn-primary" style="padding:2px 10px;font-size:0.78rem;">Take this trade</button>
+                </form>
+                <button type="button" class="btn btn-secondary" style="padding:2px 10px;font-size:0.78rem;"
+                  onclick="navigator.clipboard.writeText('{{ sig.copy_text|escapejs }}')">Copy</button>
+                <form method="post" style="display:inline;">
+                  {% csrf_token %}
+                  <input type="hidden" name="signal_id" value="{{ sig.id }}">
+                  <input type="hidden" name="action" value="cancel">
+                  <button type="submit" class="btn btn-secondary" style="padding:2px 10px;font-size:0.78rem;">Cancel</button>
+                </form>
+              </td>
+            </tr>
+            <tr>
+              <td colspan="11" style="border-bottom:1px solid var(--border);">
+                <details class="risk-detail">
+                  <summary>Why {{ sig.risk_status }}? {{ sig.reason }}</summary>
+                  <dl>
+                    <dt>Risk reason</dt>
+                    <dd>{{ sig.risk_reason }}</dd>
+                    <dt>Money</dt>
+                    <dd>
+                      {% if sig.money %}
+                        Loss at SL ${{ sig.money.loss_at_sl_usd|floatformat:2 }}, gain at TP ${{ sig.money.gain_at_tp_usd|floatformat:2 }},
+                        reward:risk {{ sig.money.reward_risk|floatformat:2 }}.
+                      {% else %}
+                        <span class="text-muted">—</span>
+                      {% endif %}
+                    </dd>
+                    {% if sig.news_score != None %}
+                      <dt>News score</dt>
+                      <dd>{{ sig.news_score|floatformat:0 }}</dd>
+                    {% endif %}
+                  </dl>
+                </details>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No active signals right now.</p>
+    {% endif %}
+  </div>
+</div>

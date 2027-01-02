@@ -1,0 +1,16 @@
+<div id="signal-cards-section">
+  {% if signal_cards %}
+    <div class="card" style="margin-bottom:16px;">
+      <h2 style="margin-top:0;">Current signal, every symbol</h2>
+      <p class="text-muted" style="font-size:0.82rem;">
+        Built and shown even when it wouldn't publish — GREEN passes every
+        strategy check and the risk engine, AMBER passes risk but a
+        strategy check fails, RED fails a risk rule, WAIT means no side
+        has a real direction yet.
+      </p>
+      {% for card in signal_cards %}
+        {% include "dashboard/_signal_card.html" with card=card %}
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>

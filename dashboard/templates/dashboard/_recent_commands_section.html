@@ -1,0 +1,25 @@
+<div id="recent-commands-section">
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin-top:0;">Recent commands</h2>
+    {% if recent_commands %}
+      <table class="data-table">
+        <thead>
+          <tr><th>Time</th><th>Action</th><th>Symbol</th><th>Status</th><th>Detail</th></tr>
+        </thead>
+        <tbody>
+          {% for command in recent_commands %}
+            <tr>
+              <td>{{ command.created_at|date:"M j, H:i:s" }}</td>
+              <td>{{ command.get_action_display }}</td>
+              <td>{{ command.symbol|default:"—" }}</td>
+              <td><span class="badge badge-{{ command.status }}">{{ command.get_status_display }}</span></td>
+              <td class="text-muted">{{ command.result_detail|default:"—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No commands queued yet.</p>
+    {% endif %}
+  </div>
+</div>

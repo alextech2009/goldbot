@@ -278,6 +278,30 @@ def _build_signal_cards(symbols):
     return [card for card in (build_signal_card(symbol) for symbol in symbols) if card is not None]
 
 
+def _build_open_trades():
+    """Shared by TradeView.get and dashboard.consumers' realtime snapshot
+    — an open trade's `risk` (its live R-multiple especially) is the one
+    number on this page that's actually worth pushing over a socket.
+    """
+    open_trades = list(Trade.objects.filter(closed_at__isnull=True).order_by("-opened_at")[:20])
+    now = timezone.now()
+    for trade in open_trades:
+        trade.risk = assess_open_trade(trade, now=now)
+    return open_trades
+
+
+def _build_active_signals():
+    """Shared by SignalsView.get (Active tab) and dashboard.consumers'
+    realtime snapshot.
+    """
+    active_signals = list(
+        SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets"),
+    )
+    for sig in active_signals:
+        sig.copy_text = copy_signal_text(sig)  # SIG-26
+    return active_signals
+
+
 def _price_moved_too_much(symbol: str, direction: str, submitted_entry_price: float):
     """message-2 item 6's "Place trade" re-check: the entry price the user
     saw on the signal card can be a little stale by the time they submit
@@ -320,16 +344,11 @@ class TradeView(LoginRequiredMixin, View):
     template_name = "dashboard/trade.html"
 
     def get(self, request):
-        open_trades = list(Trade.objects.filter(closed_at__isnull=True).order_by("-opened_at")[:20])
-        now = timezone.now()
-        for trade in open_trades:
-            trade.risk = assess_open_trade(trade, now=now)
-
         active_symbols = get_setting("active_symbols")
         context = {
             "active_symbols": active_symbols,
             "bot_paused": get_setting("bot_paused"),
-            "open_trades": open_trades,
+            "open_trades": _build_open_trades(),
             "recent_signals": Signal.objects.all()[:20],
             "recent_commands": Command.objects.all()[:20],
             "signal_cards": _build_signal_cards(active_symbols),
@@ -475,12 +494,7 @@ class SignalsView(LoginRequiredMixin, View):
         else:
             tab = "active"
             context["tab"] = "active"
-            active_signals = list(
-                SignalsSignal.objects.filter(status="active").order_by("-created_at").prefetch_related("targets"),
-            )
-            for sig in active_signals:
-                sig.copy_text = copy_signal_text(sig)  # SIG-26
-            context["active_signals"] = active_signals
+            context["active_signals"] = _build_active_signals()
             context["signal_cards"] = _build_signal_cards(context["active_symbols"])
         return render(request, self.template_name, context)
 

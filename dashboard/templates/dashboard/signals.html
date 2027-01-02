@@ -314,6 +314,36 @@
             {% endfor %}
           </tbody>
         </table>
+
+        <h3>Win rate by source</h3>
+        <p class="text-muted" style="font-size:0.82rem;">
+          The bot's own signals against manual Generates, block suggestions
+          and AMBER "Place anyway" overrides.
+        </p>
+        <table class="data-table">
+          <thead><tr><th>Source</th><th>Count</th><th>Win rate</th></tr></thead>
+          <tbody>
+            {% for key, row in stats.win_rate_by_source.items %}
+              <tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <h3>Win rate by score band</h3>
+        <p class="text-muted" style="font-size:0.82rem;">
+          Whether a high score on the signal card actually predicted a win,
+          for each of the four scores.
+        </p>
+        {% for score_name, bands in stats.win_rate_by_score_band.items %}
+          <table class="data-table" style="margin-bottom:8px;">
+            <thead><tr><th>{{ score_name|upper }}</th><th>Count</th><th>Win rate</th></tr></thead>
+            <tbody>
+              {% for key, row in bands.items %}
+                <tr><td>{{ key }}</td><td>{{ row.count }}</td><td>{{ row.win_rate_pct|floatformat:0 }}%</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endfor %}
       {% endif %}
       <p class="text-muted" style="font-size:0.78rem;margin-top:16px;">Past results, not a guarantee.</p>
     </div>

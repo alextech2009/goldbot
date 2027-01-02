@@ -333,6 +333,10 @@ class TradeView(LoginRequiredMixin, View):
             "recent_signals": Signal.objects.all()[:20],
             "recent_commands": Command.objects.all()[:20],
             "signal_cards": _build_signal_cards(active_symbols),
+            # message-2 item 7: a small aggregate, not the full
+            # trade_summary breakdown — just enough for one running line
+            # ("Your overrides: N trades, W% win rate").
+            "override_summary": trade_summary(Trade.objects.filter(source="manual_override")),
         }
 
         preview_symbol = request.GET.get("preview_symbol", "").strip()

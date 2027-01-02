@@ -71,6 +71,28 @@ def test_confidence_band_grouping():
     assert "No AI opinion" in stats["win_rate_by_confidence_band"]
 
 
+def test_win_rate_by_source_groups_by_display_label():
+    _make_signal(result_r=1.0, status="tp1_hit", source="pipeline")
+    _make_signal(result_r=-1.0, status="sl_hit", source="manual_override", targets=[(1, 1.0515, False)])
+    stats = signal_stats(Signal.objects.all())
+    assert stats["win_rate_by_source"]["Automatic pipeline"]["count"] == 1
+    assert stats["win_rate_by_source"]["Manual override (Place anyway)"]["win_rate_pct"] == 0.0
+
+
+def test_win_rate_by_score_band_covers_all_four_scores():
+    _make_signal(
+        result_r=1.0, status="tp1_hit", confidence_pct=65.0,
+        checklist_score_pct=100.0, maths_score_pct=None, news_score_pct=55.0,
+    )
+    stats = signal_stats(Signal.objects.all())
+    bands = stats["win_rate_by_score_band"]
+    assert set(bands) == {"ai", "maths", "checklist", "news"}
+    assert "60-70%" in bands["ai"]
+    assert "No score" in bands["maths"]
+    assert "80-100%" in bands["checklist"]
+    assert "50-60%" in bands["news"]
+
+
 def test_streaks_track_wins_and_losses_in_order():
     now = timezone.now()
     _make_signal(result_r=1.0, status="tp1_hit", resolved_at=now - timedelta(hours=3))

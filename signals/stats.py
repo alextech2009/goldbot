@@ -10,6 +10,10 @@ from collections import defaultdict
 from django.utils import timezone
 
 CONFIDENCE_BANDS = [(50.0, 60.0), (60.0, 70.0), (70.0, 80.0), (80.0, 100.0001)]
+# Wider than CONFIDENCE_BANDS (which starts at 50% since sig_min_confidence_pct
+# never lets a lower AI confidence publish) — maths/checklist/news scores have
+# no such floor, so their own band breakdown needs to cover the full 0-100%.
+SCORE_BANDS = [(0.0, 50.0), (50.0, 60.0), (60.0, 70.0), (70.0, 80.0), (80.0, 100.0001)]
 
 EMPTY_STATS = {
     "total_signals": 0,
@@ -30,6 +34,8 @@ EMPTY_STATS = {
     "win_rate_by_session_hour": {},
     "win_rate_by_prev_day_type": {},
     "win_rate_by_provider": {},
+    "win_rate_by_source": {},
+    "win_rate_by_score_band": {"ai": {}, "maths": {}, "checklist": {}, "news": {}},
     "single_vs_multi_target": None,
 }
 
@@ -39,6 +45,15 @@ def _confidence_band_label(confidence_pct) -> str:
         return "No AI opinion"
     for low, high in CONFIDENCE_BANDS:
         if low <= confidence_pct < high:
+            return f"{int(low)}-{int(min(high, 100))}%"
+    return "Other"
+
+
+def _score_band_label(score_pct) -> str:
+    if score_pct is None:
+        return "No score"
+    for low, high in SCORE_BANDS:
+        if low <= score_pct < high:
             return f"{int(low)}-{int(min(high, 100))}%"
     return "Other"
 
@@ -104,6 +119,35 @@ def single_vs_multi_target_comparison(resolved_with_targets) -> dict | None:
     }
 
 
+def win_rate_by_source(resolved) -> dict:
+    """message-2 item 7: the bot's own signals (source="pipeline") against
+    every other way a signal got published — a manual Generate, a
+    would-have-been-suggested opposite side (source="block_suggestion"),
+    a blocked-by-the-momentum-filter simulation (source="momentum_filter_block",
+    once that's logged this way elsewhere), or an AMBER "Place anyway"
+    confirm (source="manual_override"). Uses the model's own display
+    labels, matching SOURCE_CHOICES, rather than the raw stored value.
+    """
+    return _win_rate_by(resolved, lambda s: s.get_source_display())
+
+
+def win_rate_by_score_band(resolved) -> dict:
+    """message-2 item 7: one win-rate-by-band breakdown per score shown on
+    the always-show-signal card — AI, maths, checklist, news — so "does a
+    high score actually predict a win" becomes a checkable claim instead
+    of an assumption. AI reuses _confidence_band_label/CONFIDENCE_BANDS
+    (the same bands win_rate_by_confidence_band already uses, since it's
+    the same field, confidence_pct); the other three use the wider
+    SCORE_BANDS since they have no 50%-floor equivalent.
+    """
+    return {
+        "ai": _win_rate_by(resolved, lambda s: _confidence_band_label(s.confidence_pct)),
+        "maths": _win_rate_by(resolved, lambda s: _score_band_label(s.maths_score_pct)),
+        "checklist": _win_rate_by(resolved, lambda s: _score_band_label(s.checklist_score_pct)),
+        "news": _win_rate_by(resolved, lambda s: _score_band_label(s.news_score_pct)),
+    }
+
+
 def signal_stats(signals) -> dict:
     """`signals` is any iterable of Signal rows, ideally with `.targets`
     prefetched. Only resolved ones (result_r is not None — sl_hit/
@@ -155,6 +199,8 @@ def signal_stats(signals) -> dict:
         "win_rate_by_session_hour": _win_rate_by(resolved, lambda s: timezone.localtime(s.created_at).hour),
         "win_rate_by_prev_day_type": _win_rate_by(resolved, lambda s: (s.pa_context or {}).get("prev_day_type") or "Unknown"),
         "win_rate_by_provider": _win_rate_by(resolved, lambda s: s.provider or "None"),
+        "win_rate_by_source": win_rate_by_source(resolved),
+        "win_rate_by_score_band": win_rate_by_score_band(resolved),
         "single_vs_multi_target": single_vs_multi_target_comparison(resolved),
     }
 

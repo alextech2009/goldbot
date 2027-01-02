@@ -37,6 +37,32 @@ class TradeViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Manual trade")
 
+    def test_override_summary_is_not_shown_with_no_override_trades(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertNotContains(response, "Your overrides:")
+
+    def test_override_summary_shows_count_and_win_rate(self):
+        Trade.objects.create(
+            ticket=1, symbol="EURUSDm", direction="buy", volume=0.1, open_price=1.05,
+            close_price=1.06, sl=1.04, tp=1.06, opened_at=_NOW, closed_at=_NOW, pnl=10.0,
+            source="manual_override",
+        )
+        Trade.objects.create(
+            ticket=2, symbol="EURUSDm", direction="buy", volume=0.1, open_price=1.05,
+            close_price=1.04, sl=1.04, tp=1.06, opened_at=_NOW, closed_at=_NOW, pnl=-10.0,
+            source="manual_override",
+        )
+        # A plain bot trade (blank source) must never count toward this.
+        Trade.objects.create(
+            ticket=3, symbol="EURUSDm", direction="buy", volume=0.1, open_price=1.05,
+            close_price=1.06, sl=1.04, tp=1.06, opened_at=_NOW, closed_at=_NOW, pnl=10.0,
+        )
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertContains(response, "Your overrides: 2 trades")
+        self.assertContains(response, "50% win rate.")
+
     def test_recent_signal_with_explanation_renders_a_breakdown_disclosure(self):
         self.client.force_login(self.user)
         StrategyDecisionLog.objects.create(

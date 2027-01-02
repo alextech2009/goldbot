@@ -41,6 +41,7 @@ class SignalResult:
     sl_price: float | None = None
     tp_price: float | None = None
     pa_context: dict | None = None  # PA-13: day type/hour/energy/patterns/python-only at decision time
+    candidate_direction: str | None = None  # trend-agreed direction, even when a later check blocked the trade
 
     @property
     def took_trade(self) -> bool:
@@ -439,38 +440,40 @@ def evaluate_signal(ctx) -> SignalResult:
 
     passed, reason, _ = check_strat_recent_momentum(ctx, direction)
     if not passed:
-        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason, candidate_direction=direction)
 
     passed, reason, blocked_by = check_direction_filters(ctx, direction)
     if not passed:
         return SignalResult(
             symbol=ctx.symbol, direction=None, reason=reason, pa_context=build_pa_context(ctx, blocked_by),
+            candidate_direction=direction,
         )
 
     passed, reason, _ = check_strat_05_news_agreement(ctx, direction)
     if not passed:
-        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason, candidate_direction=direction)
 
     passed, reason, _ = check_strat_06_entry_trigger(ctx, direction)
     if not passed:
-        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason, candidate_direction=direction)
 
     passed, reason, _ = check_strat_07_spread_filter(ctx)
     if not passed:
-        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason)
+        return SignalResult(symbol=ctx.symbol, direction=None, reason=reason, candidate_direction=direction)
 
     entry_price = ctx.ask if direction == "buy" else ctx.bid
     sl, tp, note = resolve_sl_tp(ctx, direction, entry_price)
     if sl is None:
         return SignalResult(
             symbol=ctx.symbol, direction=None, reason="Not enough ATR history to size a stop loss.",
-            pa_context=build_pa_context(ctx, None),
+            pa_context=build_pa_context(ctx, None), candidate_direction=direction,
         )
 
     tp, skip_reason = apply_sluggish_cap(ctx, direction, entry_price, sl, tp)
     if skip_reason:
         return SignalResult(
             symbol=ctx.symbol, direction=None, reason=skip_reason, pa_context=build_pa_context(ctx, "sluggish_day"),
+            candidate_direction=direction,
         )
 
     reason = "All strategy layers agree." + (f" {note}" if note else "")

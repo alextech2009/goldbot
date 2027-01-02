@@ -519,6 +519,7 @@ def test_evaluate_signal_stops_at_trend_disagreement():
         result = engine.evaluate_signal(make_ctx())
     assert result.direction is None
     assert result.reason == "no trend agreement"
+    assert result.candidate_direction is None  # no side ever agreed on a direction
 
 
 def test_evaluate_signal_stops_at_recent_momentum():
@@ -531,6 +532,7 @@ def test_evaluate_signal_stops_at_recent_momentum():
         result = engine.evaluate_signal(make_ctx())
     assert result.direction is None
     assert result.reason == "sharp reversal"
+    assert result.candidate_direction == "buy"  # a real direction was agreed, just blocked here
 
 
 def test_evaluate_signal_stops_at_news_disagreement():
@@ -544,6 +546,7 @@ def test_evaluate_signal_stops_at_news_disagreement():
         result = engine.evaluate_signal(make_ctx())
     assert result.direction is None
     assert result.reason == "no news agreement"
+    assert result.candidate_direction == "buy"
 
 
 def test_evaluate_signal_stops_at_entry_trigger():
@@ -557,6 +560,7 @@ def test_evaluate_signal_stops_at_entry_trigger():
         result = engine.evaluate_signal(make_ctx())
     assert result.direction is None
     assert result.reason == "no entry trigger"
+    assert result.candidate_direction == "buy"
 
 
 def test_evaluate_signal_stops_at_spread_filter():
@@ -571,6 +575,7 @@ def test_evaluate_signal_stops_at_spread_filter():
         result = engine.evaluate_signal(make_ctx())
     assert result.direction is None
     assert result.reason == "spread too wide"
+    assert result.candidate_direction == "buy"
 
 
 def test_evaluate_signal_no_trade_when_sl_tp_cannot_be_sized():
@@ -588,6 +593,7 @@ def test_evaluate_signal_no_trade_when_sl_tp_cannot_be_sized():
 
     assert result.direction is None
     assert not result.took_trade
+    assert result.candidate_direction == "buy"
 
 
 # --- PA-10/PA-13: price-action filters wired into evaluate_signal ----------
@@ -605,6 +611,7 @@ def test_evaluate_signal_blocked_by_a_pa_direction_filter():
     assert result.direction is None
     assert result.pa_context["filter_blocked"] == "strong_day"
     assert result.pa_context["prev_day_type"] == "strong_bull"
+    assert result.candidate_direction == "sell"
 
 
 def test_evaluate_signal_records_pa_context_on_a_full_trade():

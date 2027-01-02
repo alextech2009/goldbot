@@ -29,7 +29,7 @@ from risk.context_builder import risk_budget_usd_for_symbol
 from risk.engine import TradeRequest, evaluate_trade
 from signals.pipeline import publish_signal_from_pipeline
 from strategy.context_builder import build_context as build_strategy_context
-from strategy.engine import SignalResult, evaluate_signal
+from strategy.engine import SignalResult, evaluate_direction_verbose, evaluate_signal
 from strategy.models import Signal
 from strategy.pa_filters import build_pa_context
 from strategy.sltp import resolve_sl_tp
@@ -153,6 +153,39 @@ def _build_block_explanation(mt5_client, ctx, direction, *, confidence, provider
     }
 
 
+def _log_momentum_filter_block(mt5_client, ctx, direction, *, confidence, provider, now, news_blackout_active):
+    """Momentum-filter item: when the recent-momentum check (STRAT-MOM) is
+    the *only* thing that blocked an otherwise-valid setup, publish it as
+    a real `signals.Signal` with source="momentum_filter_block" — never a
+    real trade, never shown as a suggestion anywhere — purely so
+    `signals.outcome.resolve_signal_outcomes` can simulate, from the same
+    cached candles every other signal is resolved against, whether this
+    would have won or lost had the filter not blocked it. Mirrors
+    `_opposite_side_outcome`'s own "only publish if every other check
+    passes on its own" rule, so a setup that would have failed on other
+    grounds too never gets counted as a momentum-filter casualty.
+    """
+    checks = evaluate_direction_verbose(ctx, direction)
+    failed = [c for c in checks if not c.passed]
+    if len(failed) != 1 or failed[0].rule_id != "STRAT-MOM":
+        return
+
+    entry_price = ctx.ask if direction == "buy" else ctx.bid
+    sl, tp, note = resolve_sl_tp(ctx, direction, entry_price)
+    if sl is None:
+        return
+
+    candidate = SignalResult(
+        symbol=ctx.symbol, direction=direction,
+        reason="Would have passed every other check — blocked only by the recent-momentum filter." + (f" {note}" if note else ""),
+        entry_price=entry_price, sl_price=sl, tp_price=tp, pa_context=build_pa_context(ctx, None),
+    )
+    publish_signal_from_pipeline(
+        mt5_client, candidate, confidence, provider, mode="signals_only", ctx=ctx, now=now,
+        news_blackout_active=news_blackout_active, source="momentum_filter_block",
+    )
+
+
 def _execute_signal(
     mt5_client, signal: SignalResult, *, is_manual: bool, now=None, news_blackout_active=False, explain=None,
     source="",
@@ -262,7 +295,24 @@ def consider_new_trade(mt5_client, symbol: str, *, is_manual: bool = False, now=
     )
     signal = evaluate_signal(strategy_ctx)
     if not signal.took_trade:
-        _log_signal(symbol, signal.reason, direction=signal.direction, pa_context=signal.pa_context)
+        explanation = None
+        if not is_manual and signal.candidate_direction:
+            # The automatic pipeline's own skip messages used to carry
+            # only evaluate_signal's single, first-failing reason — the
+            # same rich why/fix/near-miss/both-sides breakdown manual
+            # trades already get, once a real direction was determined.
+            explanation = _build_block_explanation(
+                mt5_client, strategy_ctx, signal.candidate_direction, confidence=confidence, provider=provider,
+                now=now, news_blackout_active=blackout,
+            )
+            _log_momentum_filter_block(
+                mt5_client, strategy_ctx, signal.candidate_direction, confidence=confidence, provider=provider,
+                now=now, news_blackout_active=blackout,
+            )
+        _log_signal(
+            symbol, signal.reason, direction=signal.direction, pa_context=signal.pa_context,
+            explanation=explanation,
+        )
         return None
 
     mode = "auto" if is_manual else get_setting("trading_mode")

@@ -2,6 +2,7 @@
 for each reason, a risk-engine rejection, and an MT5-side order failure.
 """
 
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from core.models import AccountSnapshot, InstrumentSettings, NotificationEvent, 
 from core.settings_store import set_setting
 from execution.pipeline import (
     _broker_now,
+    _log_momentum_filter_block,
     _news_ai_inputs,
     consider_new_trade,
     execute_manual_trade,
@@ -25,6 +27,7 @@ from mt5.client import Tick as MT5Tick
 from mt5.mock_client import MockMT5Client
 from news.models import CalendarEvent
 from signals.models import Signal as SignalsSignal
+from strategy.context import StrategyContext
 from strategy.engine import SignalResult
 from strategy.models import Signal
 
@@ -165,6 +168,55 @@ def test_no_trade_signal_logs_reason_and_opens_nothing():
     assert trade is None
     assert Trade.objects.count() == 0
     assert Signal.objects.filter(reason="Outside the session window.").exists()
+
+
+def test_no_candidate_direction_logs_no_explanation():
+    """Before trend agreement ever settles on a side (e.g. blocked by the
+    session window), there's no real direction to build a both-sides
+    breakdown for — matches signal.card's own WAIT definition.
+    """
+    client = connected_client()
+    no_trade = SignalResult(symbol="EURUSDm", direction=None, reason="Outside the session window.")
+    with patch("execution.pipeline.evaluate_signal", return_value=no_trade):
+        consider_new_trade(client, "EURUSDm", now=_NOW)
+    logged = Signal.objects.get(reason="Outside the session window.")
+    assert logged.explanation is None
+
+
+def test_automatic_pipeline_logs_a_rich_explanation_once_a_direction_was_agreed():
+    """The automatic bot loop's own skip messages used to carry only
+    evaluate_signal's single, first-failing reason. Once a real direction
+    is agreed but a later check blocks it, the same why/fix/near-miss/
+    both-sides breakdown manual trades already get should be attached too.
+    """
+    client = connected_client()
+    blocked = SignalResult(
+        symbol="EURUSDm", direction=None, reason="Spread too wide.", candidate_direction="buy",
+    )
+    with patch("execution.pipeline.evaluate_signal", return_value=blocked):
+        consider_new_trade(client, "EURUSDm", now=_NOW)
+    logged = Signal.objects.get(reason="Spread too wide.")
+    assert logged.explanation is not None
+    assert logged.explanation["mine"]["direction"] == "buy"
+    assert logged.explanation["mine"]["checks"]  # every check ran, not just the first failure
+    assert logged.explanation["opposite"]["direction"] == "sell"
+
+
+def test_is_manual_never_logs_an_explanation_or_a_momentum_filter_block_signal():
+    """The rich explanation and momentum-filter tracking are both gated
+    on `not is_manual` — a real manual trade goes through execute_manual_
+    trade instead, never consider_new_trade(is_manual=True), but this
+    keeps the gate itself honest regardless of caller.
+    """
+    client = connected_client()
+    blocked = SignalResult(
+        symbol="EURUSDm", direction=None, reason="Spread too wide.", candidate_direction="buy",
+    )
+    with patch("execution.pipeline.evaluate_signal", return_value=blocked):
+        consider_new_trade(client, "EURUSDm", is_manual=True, now=_NOW)
+    logged = Signal.objects.get(reason="Spread too wide.")
+    assert logged.explanation is None
+    assert not SignalsSignal.objects.filter(source="momentum_filter_block").exists()
 
 
 def test_account_too_small_for_the_stop_skips_without_a_trade():
@@ -463,6 +515,82 @@ def test_manual_trade_rejection_logs_a_strategy_breakdown_for_both_sides():
     assert logged.explanation["mine"]["checks"]  # every check ran, not just the first failure
     assert logged.explanation["opposite"]["direction"] == "sell"
     assert "reason" in logged.explanation["opposite"] or "one_line" in logged.explanation["opposite"]
+
+
+# --- _log_momentum_filter_block: tracked "would it have won" rows ---------
+
+_ALWAYS_PASS_CHECKS = (
+    "check_strat_00_market_hours", "check_strat_jpy_intervention_pause",
+    "check_strat_01_session_filter", "check_strat_02_news_blackout",
+    "check_strat_03_regime_filter", "check_strat_05_news_agreement",
+    "check_strat_06_entry_trigger", "check_strat_07_spread_filter",
+)
+
+
+def _momentum_block_ctx():
+    return StrategyContext(
+        symbol="EURUSDm", now=_NOW, bid=1.0500, ask=1.0501, spread_points=10.0, point=0.00001,
+        h1_candles=[], m15_candles=[], m5_candles=[],
+        news_blackout_active=False, news_bias=None, news_confidence_pct=None,
+        settings={"spread_max_points": {}},
+    )
+
+
+def test_logs_a_tracked_signal_when_momentum_is_the_only_thing_that_blocked_it():
+    client = connected_client()
+    seed_analysis_cache()
+    ctx = _momentum_block_ctx()
+
+    with ExitStack() as stack:
+        for name in _ALWAYS_PASS_CHECKS:
+            stack.enter_context(patch(f"strategy.engine.{name}", return_value=(True, "ok", {})))
+        stack.enter_context(
+            patch("strategy.engine._trend_agreement_for_direction", return_value=(True, "ok", {"direction": "buy"})),
+        )
+        stack.enter_context(patch("strategy.engine.check_direction_filters", return_value=(True, "ok", None)))
+        stack.enter_context(
+            patch("strategy.engine.check_strat_recent_momentum", return_value=(False, "sharp reversal", {})),
+        )
+        stack.enter_context(patch("strategy.engine.resolve_sl_tp", return_value=(1.0490, 1.0520, None)))
+        stack.enter_context(patch("execution.pipeline.resolve_sl_tp", return_value=(1.0490, 1.0520, None)))
+
+        _log_momentum_filter_block(
+            client, ctx, "buy", confidence=75.0, provider="gemini", now=_NOW, news_blackout_active=False,
+        )
+
+    created = SignalsSignal.objects.get(source="momentum_filter_block")
+    assert created.symbol == "EURUSDm"
+    assert created.direction == "buy"
+    assert created.mode == "signals_only"
+    assert created.trade is None
+
+
+def test_does_not_log_a_tracked_signal_when_something_else_also_blocked_it():
+    """Mirrors _opposite_side_outcome's own rule: only count this as a
+    momentum-filter casualty when nothing else would have stopped it.
+    """
+    client = connected_client()
+    seed_analysis_cache()
+    ctx = _momentum_block_ctx()
+
+    with ExitStack() as stack:
+        for name in _ALWAYS_PASS_CHECKS[:-1]:  # leave spread filter failing too
+            stack.enter_context(patch(f"strategy.engine.{name}", return_value=(True, "ok", {})))
+        stack.enter_context(patch("strategy.engine.check_strat_07_spread_filter", return_value=(False, "too wide", {})))
+        stack.enter_context(
+            patch("strategy.engine._trend_agreement_for_direction", return_value=(True, "ok", {"direction": "buy"})),
+        )
+        stack.enter_context(patch("strategy.engine.check_direction_filters", return_value=(True, "ok", None)))
+        stack.enter_context(
+            patch("strategy.engine.check_strat_recent_momentum", return_value=(False, "sharp reversal", {})),
+        )
+        stack.enter_context(patch("strategy.engine.resolve_sl_tp", return_value=(1.0490, 1.0520, None)))
+
+        _log_momentum_filter_block(
+            client, ctx, "buy", confidence=75.0, provider="gemini", now=_NOW, news_blackout_active=False,
+        )
+
+    assert not SignalsSignal.objects.filter(source="momentum_filter_block").exists()
 
 
 # --- _broker_now() — always the broker's clock, never this PC's -----------

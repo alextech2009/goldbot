@@ -13,6 +13,7 @@ logs a Signal row, per FR-STRAT's "every decision is logged" requirement.
 
 from datetime import UTC, datetime, timedelta
 
+from django.db import transaction
 from django.utils import timezone
 
 from ai.models import TradePlan
@@ -28,6 +29,10 @@ from risk.audit import record_risk_check_result
 from risk.context_builder import build_context as build_risk_context
 from risk.context_builder import risk_budget_usd_for_symbol
 from risk.engine import TradeRequest, evaluate_trade
+from signals.models import Signal as SignalsSignal
+from signals.models import SignalCardState
+from signals.models import SignalEvent as SignalsSignalEvent
+from signals.models import SignalTarget as SignalsSignalTarget
 from signals.pipeline import publish_signal_from_pipeline
 from strategy.context_builder import build_context as build_strategy_context
 from strategy.engine import SignalResult, evaluate_direction_verbose, evaluate_signal, pick_best_direction
@@ -187,6 +192,37 @@ def _log_momentum_filter_block(mt5_client, ctx, direction, *, confidence, provid
     )
 
 
+def _link_manual_trade_to_signal(trade, signal: SignalResult, *, opened_at, sl_distance, source, override_reason):
+    """Never-overwrite-signals feature, point 1: the always-show card's
+    Buy/Sell ("Place trade") button places a real Trade but never
+    created a signals.Signal row for it — so "Traded vs Not traded"
+    would silently miss every card trade, and the card's own later
+    resolution would wrongly log it a second time as "Not traded"
+    (signals.card._log_resolved_preview). This creates the missing
+    Signal row, using the exact levels actually sent (not re-derived),
+    already taken — and marks the frozen SignalCardState (if any) so
+    its own resolution check skips logging a duplicate.
+    """
+    risk_status = "AMBER" if source == "manual_override" else "GREEN"
+    risk_reason = override_reason or "Trade placed from the signal card."
+    created = SignalsSignal.objects.create(
+        symbol=signal.symbol, direction=signal.direction, entry_price=signal.entry_price, sl_price=signal.sl_price,
+        reason=signal.reason, pa_context=signal.pa_context, risk_status=risk_status, risk_reason=risk_reason,
+        suggested_volume=trade.volume, status="entry_triggered", entry_triggered_at=opened_at, trade=trade,
+        expires_at=opened_at + timedelta(minutes=get_setting("sig_expiry_minutes")), mode="auto",
+        source="manual_override" if source == "manual_override" else "card_trade",
+    )
+    SignalsSignalTarget.objects.create(
+        signal=created, target_index=1, price=signal.tp_price, close_pct=100.0, lot=trade.volume,
+        r_multiple=abs(signal.tp_price - signal.entry_price) / sl_distance if sl_distance else None,
+    )
+    SignalsSignalEvent.objects.create(signal=created, event_type="created", detail="Linked from a manual card trade.")
+    state = SignalCardState.objects.filter(symbol=signal.symbol, direction=signal.direction).first()
+    if state is not None:
+        state.taken_trade = trade
+        state.save(update_fields=["taken_trade"])
+
+
 def _execute_signal(
     mt5_client, signal: SignalResult, *, is_manual: bool, now=None, news_blackout_active=False, explain=None,
     source="",
@@ -256,16 +292,23 @@ def _execute_signal(
         source = "manual_override"
     override_reason = "; ".join(f"{w.rule_id}: {w.message}" for w in overridden_warnings)
 
-    trade = Trade.objects.create(
-        ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
-        open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
-        initial_sl_distance=sl_distance, opened_at=now or timezone.now(), is_demo=account.is_demo,
-        pa_context=signal.pa_context, override_reason=override_reason, account_login=account.login,
-        # Data-purge item 1: the simulator is tagged even when a caller
-        # already set a more specific source, so a mock-sourced override
-        # is never mistaken for a real one — "mock" always wins here.
-        source="mock" if type(mt5_client) is MockMT5Client else source,
-    )
+    opened_at = now or timezone.now()
+    with transaction.atomic():
+        trade = Trade.objects.create(
+            ticket=order_result.ticket, symbol=symbol, direction=signal.direction, volume=volume,
+            open_price=signal.entry_price, sl=signal.sl_price, tp=signal.tp_price,
+            initial_sl_distance=sl_distance, opened_at=opened_at, is_demo=account.is_demo,
+            pa_context=signal.pa_context, override_reason=override_reason, account_login=account.login,
+            # Data-purge item 1: the simulator is tagged even when a caller
+            # already set a more specific source, so a mock-sourced override
+            # is never mistaken for a real one — "mock" always wins here.
+            source="mock" if type(mt5_client) is MockMT5Client else source,
+        )
+        if is_manual:
+            _link_manual_trade_to_signal(
+                trade, signal, opened_at=opened_at, sl_distance=sl_distance,
+                source=source, override_reason=override_reason,
+            )
     _log_signal(
         symbol, "Trade opened." if not is_manual else "Manual trade opened.", direction=signal.direction,
         took_trade=True, entry_price=signal.entry_price, sl_price=signal.sl_price, tp_price=signal.tp_price,

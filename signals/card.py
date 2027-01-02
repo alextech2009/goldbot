@@ -517,7 +517,13 @@ def build_signal_card(symbol: str, *, now=None) -> SignalCard | None:
             # poll can freeze a fresh setup.
             active = False
             lifecycle_note = "Hit take-profit" if hit_tp else "Hit stop loss" if hit_sl else "Expired"
-            _log_resolved_preview(symbol=symbol, direction=direction, state=state, lifecycle_note=lifecycle_note, now=now)
+            # Never-overwrite-signals feature, point 1: a setup that was
+            # actually traded (taken_trade set — execution.pipeline's
+            # _link_manual_trade_to_signal) already has its own real,
+            # trade-linked Signal row as its History entry — logging a
+            # second "not traded" one here would double it up.
+            if state.taken_trade_id is None:
+                _log_resolved_preview(symbol=symbol, direction=direction, state=state, lifecycle_note=lifecycle_note, now=now)
             state.delete()
     else:
         entry_price = current_price

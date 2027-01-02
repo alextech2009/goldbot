@@ -473,7 +473,13 @@ def test_manual_trade_ignores_trading_mode_and_always_places_directly():
     with patch("execution.pipeline.evaluate_signal", return_value=buy_signal()):
         trade = consider_new_trade(client, "EURUSDm", is_manual=True, now=_NOW)
     assert trade is not None
-    assert SignalsSignal.objects.count() == 0
+    # Never-overwrite-signals feature, point 1: a manual trade now always
+    # gets its own linked Signal row (source="card_trade") regardless of
+    # `trading_mode` — `publish_signal_from_pipeline` (the "signals_only"
+    # path this test is really guarding against) is still never reached
+    # for a manual trade, so there's still exactly one, not a second.
+    assert SignalsSignal.objects.count() == 1
+    assert SignalsSignal.objects.get().source == "card_trade"
 
 
 # --- execute_manual_trade() — FR-EXEC-04 ------------------------------------
@@ -496,6 +502,49 @@ def test_manual_trade_tags_the_trade_with_the_given_source():
     trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW, source="manual_override")
     assert trade is not None
     assert trade.source == "manual_override"
+
+
+def test_manual_trade_creates_a_linked_signal_with_the_real_levels_sent():
+    # Never-overwrite-signals feature, point 1: a card Buy/Sell places a
+    # real Trade but, before this, never created a signals.Signal row at
+    # all — "Traded vs Not traded" would silently miss it.
+    client = connected_client()
+    seed_small_atr_candles()
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
+    assert trade is not None
+    sig = SignalsSignal.objects.get(trade=trade)
+    assert sig.status == "entry_triggered"
+    assert sig.source == "card_trade"
+    assert sig.entry_price == trade.open_price
+    assert sig.sl_price == trade.sl
+    assert sig.entry_triggered_at == trade.opened_at
+    assert sig.targets.get(target_index=1).price == trade.tp
+
+
+def test_manual_trade_past_a_risk_warning_links_the_signal_as_manual_override():
+    client = connected_client()
+    seed_small_atr_candles()
+    AccountRiskState.objects.create(account_login=1, kill_switch_locked=True)
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
+    assert trade is not None
+    sig = SignalsSignal.objects.get(trade=trade)
+    assert sig.source == "manual_override"
+    assert sig.risk_status == "AMBER"
+
+
+def test_manual_trade_marks_the_frozen_card_as_taken_so_it_isnt_logged_twice():
+    from signals.models import SignalCardState
+
+    client = connected_client()
+    seed_small_atr_candles()
+    state = SignalCardState.objects.create(
+        symbol="EURUSDm", direction="buy", entry_price=1.1000, sl_price=1.0950, tp_price=1.1100,
+        volume=0.01, created_at=_NOW,
+    )
+    trade = execute_manual_trade(client, "EURUSDm", "buy", now=_NOW)
+    assert trade is not None
+    state.refresh_from_db()
+    assert state.taken_trade_id == trade.id
 
 
 def test_manual_trade_tags_the_trade_as_mock_when_the_real_simulator_is_used():

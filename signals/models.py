@@ -50,6 +50,13 @@ SOURCE_CHOICES = [
     # one of its own frozen setups resolves (TP/SL hit, expires, or is
     # replaced for being stale), purely so it stays visible/auditable.
     ("card_preview", "Always-show card (not published)"),
+    # Never-overwrite-signals feature: a real Signal row created at the
+    # moment the always-show card's own Buy/Sell (or a card-placed limit
+    # order, once it fills) actually places a trade — the levels that
+    # were really sent, linked to the resulting journal.Trade. Counted
+    # as "mine" for the replace-instead-of-block feature, same as
+    # manual_generate/manual_override.
+    ("card_trade", "Card trade (Buy/Sell or filled limit order)"),
 ]
 
 
@@ -185,6 +192,17 @@ class SignalCardState(models.Model):
     # accurate snapshot to Signal history; never read for gating.
     risk_status = models.CharField(max_length=5, blank=True, default="")
     status_reason = models.TextField(blank=True, default="")
+    # Never-overwrite-signals feature: set the moment a real trade is
+    # placed against this exact frozen setup (instant Buy/Sell, or a
+    # card-placed limit order once it fills) — once set, this state's
+    # own later resolution (signals.card._log_resolved_preview) is
+    # skipped, since the linked Signal row created at trade time is
+    # already this setup's real History entry; logging a second,
+    # "not traded" one for something that was, in fact, traded would
+    # double it up.
+    taken_trade = models.ForeignKey(
+        "journal.Trade", null=True, blank=True, on_delete=models.SET_NULL,
+    )
 
 
 class SignalEvent(models.Model):

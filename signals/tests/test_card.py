@@ -365,6 +365,47 @@ def test_card_becomes_inactive_once_it_hits_take_profit_then_refreshes():
     assert fresh.entry_price == pytest.approx(1.0546)
 
 
+def test_a_taken_card_resolving_never_logs_a_second_not_traded_row():
+    # Never-overwrite-signals feature, point 1: once a card's setup was
+    # actually traded (taken_trade set), its own later resolution must
+    # not also log a "card_preview" ("Not traded") row for the same
+    # setup — the real, trade-linked Signal row already is its History
+    # entry.
+    from journal.models import Trade
+    from signals.models import Signal as SignalsSignal
+    from signals.models import SignalCardState
+
+    seed_analysis_cache()
+    seed_m15_candles()
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        card.build_signal_card("EURUSDm", now=_NOW)
+
+    trade = Trade.objects.create(
+        symbol="EURUSDm", direction="buy", volume=0.01, open_price=1.0501, sl=1.0490, tp=1.0530,
+        opened_at=_NOW, is_demo=True,
+    )
+    state = SignalCardState.objects.get(symbol="EURUSDm")
+    state.taken_trade = trade
+    state.save(update_fields=["taken_trade"])
+
+    Tick.objects.create(symbol="EURUSDm", bid=1.0545, ask=1.0546)
+    later = _NOW + timedelta(minutes=5)
+    with (
+        patch.object(card, "check_strat_04_trend_agreement", return_value=(True, "ok", {"direction": "buy"})),
+        patch.object(card, "evaluate_direction_verbose", return_value=_passing_checklist()),
+        patch.object(card, "resolve_sl_tp", return_value=(1.0490, 1.0530, "")),
+    ):
+        resolved = card.build_signal_card("EURUSDm", now=later)
+    assert resolved.active is False
+    assert resolved.lifecycle_note == "Hit take-profit"
+    assert not SignalsSignal.objects.filter(source="card_preview").exists()
+    assert not SignalCardState.objects.filter(symbol="EURUSDm").exists()
+
+
 def test_card_expires_and_refreshes_after_sig_expiry_minutes():
     seed_analysis_cache()
     seed_m15_candles()

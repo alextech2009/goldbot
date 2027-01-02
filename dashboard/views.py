@@ -345,7 +345,7 @@ def _create_pending_order_from_post(request) -> str | None:
         return None
 
     card_status = request.POST.get("card_status", "").strip()
-    if card_status == "RED":
+    if card_status in ("RED", "WAIT"):
         return None
     if card_status == "AMBER" and not request.POST.get("confirm_amber"):
         return None
@@ -497,6 +497,9 @@ class TradeView(LoginRequiredMixin, View):
             card_status = request.POST.get("card_status", "").strip()
             if card_status == "RED":
                 messages.error(request, "This signal fails a risk rule and can't be placed.")
+                return redirect(reverse("dashboard:trade"))
+            if card_status == "WAIT":
+                messages.error(request, "No sizeable trade is available for this symbol right now.")
                 return redirect(reverse("dashboard:trade"))
             if card_status == "AMBER" and not request.POST.get("confirm_amber"):
                 messages.error(request, "Check the confirmation box before placing an AMBER signal.")

@@ -57,8 +57,8 @@
       </p>
     {% endif %}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;">
-      {% if card.status == "RED" %}
-        <button type="button" class="btn btn-secondary" disabled title="Blocked — can't be placed.">
+      {% if card.status == "RED" or card.status == "WAIT" %}
+        <button type="button" class="btn btn-secondary" disabled title="{% if card.status == 'WAIT' %}No sizeable trade right now — see the reason above.{% else %}Blocked — can't be placed.{% endif %}">
           Place trade
         </button>
       {% elif card.status == "AMBER" %}
@@ -106,7 +106,7 @@
       {% endif %}
     </div>
 
-    {% if card.status != "RED" %}
+    {% if card.status != "RED" and card.status != "WAIT" %}
       <form method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 8px;">
         {% csrf_token %}
         <input type="hidden" name="action" value="place_limit_order">

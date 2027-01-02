@@ -203,6 +203,17 @@ class TradeViewTests(TestCase):
         self.client.post(self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "RED"})
         self.assertEqual(Command.objects.count(), 0)
 
+    def test_place_trade_from_a_wait_card_is_rejected(self):
+        """A WAIT card has no real signal (no entry/SL/TP at all) — the
+        template's "else" branch used to treat anything that wasn't
+        RED/AMBER as GREEN, so a WAIT card's Place button silently queued
+        a blind buy/sell with no price. Caught during the item-12
+        consolidated pass; this is the backend's half of the fix.
+        """
+        self.client.force_login(self.user)
+        self.client.post(self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "WAIT"})
+        self.assertEqual(Command.objects.count(), 0)
+
     def test_place_anyway_from_an_amber_card_without_confirmation_is_rejected(self):
         self.client.force_login(self.user)
         self.client.post(self.url, {"action": "buy", "symbol": "XAUUSDm", "card_status": "AMBER"})
@@ -463,6 +474,15 @@ class TradeViewTests(TestCase):
             "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
             "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
             "card_status": "RED", "limit_price": "2600.0",
+        })
+        self.assertFalse(PendingOrder.objects.exists())
+
+    def test_place_limit_order_wait_card_is_refused(self):
+        self.client.force_login(self.user)
+        self.client.post(self.url, {
+            "action": "place_limit_order", "symbol": "XAUUSDm", "direction": "buy",
+            "entry_price": "2650.0", "sl_price": "2640.0", "tp_price": "2670.0", "volume": "0.1",
+            "card_status": "WAIT", "limit_price": "2600.0",
         })
         self.assertFalse(PendingOrder.objects.exists())
 
